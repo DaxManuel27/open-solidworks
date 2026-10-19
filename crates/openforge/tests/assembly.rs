@@ -381,3 +381,92 @@ fn cli_info_and_export_read_assemblies() {
     );
     assert!(step.exists());
 }
+
+#[test]
+fn pmi_fits_and_stackups_over_rpc() {
+    let dir = Dir::new("mbd");
+    let mut core = Core::start();
+    let plate = dir.path("plate.ofp");
+    let pin = dir.path("pin.ofp");
+    part(
+        &mut core,
+        &plate,
+        &[
+            json!({"op": "rectangle", "a": [0, 0], "b": [100, 60]}),
+            json!({"op": "add_circle", "center": {"at": [30, 30]}, "radius": 5}),
+        ],
+        10.0,
+    );
+    part(
+        &mut core,
+        &pin,
+        &[json!({"op": "add_circle", "center": {"at": [0, 0]}, "radius": 5})],
+        40.0,
+    );
+    core.ok("asm.new", json!({}));
+    core.ok("doc.save", json!({"path": dir.path("pinned.ofa")}));
+    let p = core.ok("asm.insert", json!({"path": plate}))["key"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let r = core.ok(
+        "asm.insert",
+        json!({"path": pin, "transform": {"translation": [70, -20, 30], "rotation": [0, 0, 0, 1]}}),
+    );
+    let s = r["key"].as_str().unwrap().to_string();
+    let scene = r["scene"].clone();
+    let hole = find_face(&mut core, &p, &scene, |g| g["type"] == "cylinder");
+    let shaft = find_face(&mut core, &s, &scene, |g| g["type"] == "cylinder");
+    let left = find_face(&mut core, &p, &scene, |g| {
+        g["type"] == "plane" && g["normal"][0].as_f64() < Some(-0.9)
+    });
+    core.ok(
+        "asm.mate.add",
+        json!({"mate": {"type": "concentric", "a": hole, "b": shaft}}),
+    );
+
+    // H7/g6 on the pair, written into both parts.
+    let pr = core.ok("asm.pair_tolerances", json!({}));
+    let list = pr["proposals"].as_array().unwrap();
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0]["hole_class"], "H7");
+    let applied = core.ok("asm.apply_pair_tolerances", json!({}));
+    assert_eq!(applied["written"].as_array().unwrap().len(), 2);
+
+    // An assembly dimension from the plate's side to the pin.
+    let t = |c: &Value| json!({"type": "component", "component": c["component"], "reference": c["entity"]});
+    let added = core.ok(
+        "asm.pmi.add_annotation",
+        json!({"annotation": {"type": "location", "from": t(&left), "to": t(&shaft), "tolerance": {"type": "symmetric", "value": 0.2}}, "view": 1}),
+    );
+    let a = &added["pmi"]["annotations"][0];
+    assert_eq!(a["text"], json!(["30.00 ±0.20"]), "{a}");
+    assert_eq!(a["dangling"], false);
+
+    // The pin floats in its hole by half the fit's largest clearance.
+    let saved = core.ok(
+        "asm.stackup.save",
+        json!({"study": {"from": left, "to": shaft, "direction": [1, 0, 0]}}),
+    );
+    let id = saved["created"].clone();
+    assert_eq!(saved["stackups"].as_array().unwrap().len(), 1);
+    let run = core.ok("asm.stackup.run", json!({"id": id}));
+    assert!(
+        (run["nominal"].as_f64().unwrap() - 30.0).abs() < 1e-6,
+        "{run}"
+    );
+    let float = run["contributors"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["label"].as_str().unwrap().contains("clearance"))
+        .unwrap_or_else(|| panic!("{run}"));
+    // Ø10 H7 is 0/+0.015, g6 is −0.005/−0.014: (10.015 − 9.986) / 2.
+    assert!(
+        (float["tolerance"].as_f64().unwrap() - 0.0145).abs() < 1e-9,
+        "{float}"
+    );
+    core.ok("asm.stackup.delete", json!({"id": id}));
+    let info = core.ok("doc.info", json!({}));
+    assert!(info["stackups"].as_array().unwrap().is_empty());
+}

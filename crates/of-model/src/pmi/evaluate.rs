@@ -30,6 +30,8 @@ pub struct FeatureState {
     pub anchor: [f64; 3],
     /// The axis for round features, else the main face's normal.
     pub direction: [f64; 3],
+    /// What distances measure to: `axis`, `plane` or `point`.
+    pub form: &'static str,
 }
 
 /// One line of a feature control frame, ready to draw.
@@ -85,14 +87,14 @@ pub struct PmiState {
 
 /// A feature's geometry for distances: a plane, an axis or a point.
 #[derive(Debug, Clone, Copy, PartialEq)]
-enum Prim {
+pub enum Prim {
     Plane { p: DVec3, n: DVec3 },
     Axis { p: DVec3, d: DVec3 },
     Point(DVec3),
 }
 
 impl Prim {
-    fn point(&self) -> DVec3 {
+    pub fn point(&self) -> DVec3 {
         match *self {
             Prim::Plane { p, .. } | Prim::Axis { p, .. } | Prim::Point(p) => p,
         }
@@ -108,6 +110,8 @@ struct Ctx<'a> {
     shape: Option<&'a Shape>,
     features: BTreeMap<u32, FeatureState>,
     units: Units,
+    /// The body's box corners: labels sit on its outside in their view.
+    corners: Vec<DVec3>,
 }
 
 fn info(shape: &Shape, f: u32) -> Option<FaceInfo> {
@@ -349,15 +353,11 @@ impl Ctx<'_> {
         }
         let a = DVec3::from_array(f.anchor);
         let d = DVec3::from_array(f.direction);
-        Some(
-            match f.sizes.contains_key("diameter") || f.sizes.contains_key("counterbore_diameter") {
-                true => Prim::Axis { p: a, d },
-                false if f.sizes.contains_key("width") || f.faces.len() == 1 => {
-                    Prim::Plane { p: a, n: d }
-                }
-                false => Prim::Point(a),
-            },
-        )
+        Some(match f.form {
+            "axis" => Prim::Axis { p: a, d },
+            "plane" => Prim::Plane { p: a, n: d },
+            _ => Prim::Point(a),
+        })
     }
 
     fn target_prim(&self, t: &Target) -> Result<Prim, String> {
@@ -403,68 +403,15 @@ impl Ctx<'_> {
     }
 
     fn len(&self, mm: f64) -> String {
-        format!(
-            "{:.*}",
-            self.units.decimals as usize,
-            mm / self.units.length.mm()
-        )
+        format_length(self.units, mm)
     }
 
     fn angle(&self, rad: f64) -> String {
-        match self.units.angle {
-            crate::units::AngleUnit::Rad => format!("{rad:.4}"),
-            _ => format!(
-                "{:.*}°",
-                (self.units.decimals as usize).saturating_sub(1),
-                rad.to_degrees()
-            ),
-        }
+        format_angle(self.units, rad)
     }
 
-    /// The value with its tolerance, as text; `boxed` for basic values.
     fn toleranced(&self, value: f64, tol: &Tolerance, angle: bool) -> (String, bool) {
-        let v = if angle {
-            self.angle(value)
-        } else {
-            self.len(value)
-        };
-        let l = |x: f64| if angle { self.angle(x) } else { self.len(x) };
-        match tol {
-            Tolerance::None | Tolerance::General => (v, false),
-            Tolerance::Basic => (v, true),
-            Tolerance::Symmetric { value: t } => (format!("{v} ±{}", l(*t)), false),
-            Tolerance::Bilateral { plus, minus } => {
-                (format!("{v} +{}/-{}", l(*plus), l(minus.abs())), false)
-            }
-            Tolerance::Limit { plus, minus } => (
-                format!("{}/{}", l(value + plus), l(value - minus.abs())),
-                false,
-            ),
-            Tolerance::Min => (format!("{v} MIN"), false),
-            Tolerance::Max => (format!("{v} MAX"), false),
-            Tolerance::Fit {
-                hole,
-                shaft,
-                display,
-            } => {
-                let classes = match (hole, shaft) {
-                    (Some(h), Some(s)) => format!("{h}/{s}"),
-                    (Some(c), None) | (None, Some(c)) => c.clone(),
-                    (None, None) => String::new(),
-                };
-                let limits = hole
-                    .as_ref()
-                    .or(shaft.as_ref())
-                    .and_then(|c| super::fits::deviations(c, value).ok())
-                    .map(|(hi, lo)| format!("({}/{})", l(value + hi), l(value + lo)));
-                let text = match (display, limits) {
-                    (FitDisplay::Classes, _) | (_, None) => format!("{v} {classes}"),
-                    (FitDisplay::ClassesWithTolerance, Some(x)) => format!("{v} {classes} {x}"),
-                    (FitDisplay::ToleranceOnly, Some(x)) => format!("{v} {x}"),
-                };
-                (text, false)
-            }
-        }
+        toleranced(self.units, value, tol, angle)
     }
 
     /// Hole callout lines: `4X ⌀6.6 THRU`, `⌴ ⌀11 ↧6.5`, `⌵ ⌀12 X 90°`.
@@ -525,7 +472,74 @@ impl Ctx<'_> {
     }
 }
 
-fn frame_rows(rows: &[GtolRow]) -> Vec<FrameRow> {
+pub fn format_length(units: Units, mm: f64) -> String {
+    format!("{:.*}", units.decimals as usize, mm / units.length.mm())
+}
+
+pub fn format_angle(units: Units, rad: f64) -> String {
+    match units.angle {
+        crate::units::AngleUnit::Rad => format!("{rad:.4}"),
+        _ => format!(
+            "{:.*}°",
+            (units.decimals as usize).saturating_sub(1),
+            rad.to_degrees()
+        ),
+    }
+}
+
+/// The value with its tolerance, as text; `boxed` for basic values.
+pub fn toleranced(units: Units, value: f64, tol: &Tolerance, angle: bool) -> (String, bool) {
+    let v = if angle {
+        format_angle(units, value)
+    } else {
+        format_length(units, value)
+    };
+    let l = |x: f64| {
+        if angle {
+            format_angle(units, x)
+        } else {
+            format_length(units, x)
+        }
+    };
+    match tol {
+        Tolerance::None | Tolerance::General => (v, false),
+        Tolerance::Basic => (v, true),
+        Tolerance::Symmetric { value: t } => (format!("{v} ±{}", l(*t)), false),
+        Tolerance::Bilateral { plus, minus } => {
+            (format!("{v} +{}/-{}", l(*plus), l(minus.abs())), false)
+        }
+        Tolerance::Limit { plus, minus } => (
+            format!("{}/{}", l(value + plus), l(value - minus.abs())),
+            false,
+        ),
+        Tolerance::Min => (format!("{v} MIN"), false),
+        Tolerance::Max => (format!("{v} MAX"), false),
+        Tolerance::Fit {
+            hole,
+            shaft,
+            display,
+        } => {
+            let classes = match (hole, shaft) {
+                (Some(h), Some(s)) => format!("{h}/{s}"),
+                (Some(c), None) | (None, Some(c)) => c.clone(),
+                (None, None) => String::new(),
+            };
+            let limits = hole
+                .as_ref()
+                .or(shaft.as_ref())
+                .and_then(|c| super::fits::deviations(c, value).ok())
+                .map(|(hi, lo)| format!("({}/{})", l(value + hi), l(value + lo)));
+            let text = match (display, limits) {
+                (FitDisplay::Classes, _) | (_, None) => format!("{v} {classes}"),
+                (FitDisplay::ClassesWithTolerance, Some(x)) => format!("{v} {classes} {x}"),
+                (FitDisplay::ToleranceOnly, Some(x)) => format!("{v} {x}"),
+            };
+            (text, false)
+        }
+    }
+}
+
+pub fn frame_rows(rows: &[GtolRow]) -> Vec<FrameRow> {
     let modifiers = |m: &[Modifier]| m.iter().map(|m| m.symbol()).collect::<String>();
     rows.iter()
         .map(|r| FrameRow {
@@ -554,7 +568,7 @@ fn frame_rows(rows: &[GtolRow]) -> Vec<FrameRow> {
 }
 
 /// Distance between two primitives, and the two points it runs between.
-fn distance(a: Prim, b: Prim) -> Result<(f64, DVec3, DVec3), String> {
+pub fn distance(a: Prim, b: Prim) -> Result<(f64, DVec3, DVec3), String> {
     let pa = a.point();
     let pb = b.point();
     Ok(match (a, b) {
@@ -589,7 +603,7 @@ fn distance(a: Prim, b: Prim) -> Result<(f64, DVec3, DVec3), String> {
     })
 }
 
-fn direction(p: Prim) -> Option<DVec3> {
+pub fn direction(p: Prim) -> Option<DVec3> {
     match p {
         Prim::Plane { n, .. } => Some(n),
         Prim::Axis { d, .. } => Some(d),
@@ -610,6 +624,20 @@ pub fn evaluate(pmi: &Pmi, state: &State, units: Units) -> PmiState {
         shape,
         features: BTreeMap::new(),
         units,
+        corners: shape
+            .and_then(|s| s.bbox())
+            .map(|b| {
+                (0..8)
+                    .map(|i| {
+                        DVec3::new(
+                            if i & 1 == 0 { b.min.x } else { b.max.x },
+                            if i & 2 == 0 { b.min.y } else { b.max.y },
+                            if i & 4 == 0 { b.min.z } else { b.max.z },
+                        )
+                    })
+                    .collect()
+            })
+            .unwrap_or_default(),
     };
     for f in &pmi.features {
         let faces = super::recognize::resolve_faces(state, f);
@@ -626,11 +654,23 @@ pub fn evaluate(pmi: &Pmi, state: &State, units: Units) -> PmiState {
                 sizes,
                 anchor: arr(anchor),
                 direction: arr(dir),
+                form: match f.kind {
+                    PmiFeatureKind::Hole { .. }
+                    | PmiFeatureKind::Boss
+                    | PmiFeatureKind::Cylinder
+                    | PmiFeatureKind::Cone
+                    | PmiFeatureKind::Slot { .. } => "axis",
+                    PmiFeatureKind::Width
+                    | PmiFeatureKind::Notch
+                    | PmiFeatureKind::Plane
+                    | PmiFeatureKind::Chamfer => "plane",
+                    _ => "point",
+                },
             },
         );
     }
     let views = pmi.all_views();
-    let mut stack: BTreeMap<Option<u32>, usize> = BTreeMap::new();
+    let mut stack: BTreeMap<Option<u32>, Vec<[f64; 4]>> = BTreeMap::new();
     let annotations = pmi
         .annotations
         .iter()
@@ -650,7 +690,7 @@ fn annotation(
     views: &[AnnotationView],
     a: &Annotation3d,
     h: f64,
-    stack: &mut BTreeMap<Option<u32>, usize>,
+    stack: &mut BTreeMap<Option<u32>, Vec<[f64; 4]>>,
 ) -> AnnotationState {
     let view = a.view.and_then(|v| views.iter().find(|x| x.id == v));
     let (normal, up) = view.map_or((DVec3::ZERO, DVec3::Y), |v| {
@@ -862,18 +902,103 @@ fn annotation(
         }
     };
     out.anchor = arr(anchor);
-    // Text goes where the user put it, else stacked above the anchor so
-    // annotations in one view don't overlap.
-    out.at = match a.at {
-        Some(p) => p,
+    // In a view, text lies on the part's face toward the viewer, so each
+    // view's labels stay on their own side and don't cross other views'.
+    let depth = (normal != DVec3::ZERO && !ctx.corners.is_empty()).then(|| {
+        ctx.corners
+            .iter()
+            .map(|c| c.dot(normal))
+            .fold(f64::MIN, f64::max)
+            + h * 0.5
+    });
+    out.at = place(
+        stack.entry(a.view).or_default(),
+        &out,
+        anchor,
+        LabelFrame {
+            up,
+            right,
+            h,
+            front: depth.map(|d| (normal, d)),
+        },
+        a.at,
+    );
+    out
+}
+
+/// A view's directions for laying out labels.
+#[derive(Debug, Clone, Copy)]
+pub struct LabelFrame {
+    pub up: DVec3,
+    pub right: DVec3,
+    /// Text height, mm.
+    pub h: f64,
+    /// Move text along this normal to this depth.
+    pub front: Option<(DVec3, f64)>,
+}
+
+/// Where a label's text goes: where the user put it, else above and right
+/// of its anchor, lifted until it clears the labels already `placed` in its
+/// view (boxes in view coordinates, which this adds to).
+pub fn place(
+    placed: &mut Vec<[f64; 4]>,
+    label: &AnnotationState,
+    anchor: DVec3,
+    frame: LabelFrame,
+    at: Option<[f64; 3]>,
+) -> [f64; 3] {
+    let LabelFrame {
+        up,
+        right,
+        h,
+        front,
+    } = frame;
+    let (w, ht) = label_size(label, h);
+    let at = match at {
+        Some(p) => DVec3::from_array(p),
         None => {
-            let k = stack.entry(a.view).or_default();
-            *k += 1;
-            let lift = up * (h * (2.5 + 1.8 * *k as f64)) + right * (h * 2.0);
-            arr(anchor + lift)
+            let mut at = anchor + up * (h * 2.5) + right * (h * 2.0);
+            if let Some((n, d)) = front {
+                at += n * (d - at.dot(n));
+            }
+            for _ in 0..200 {
+                let (x, y) = (at.dot(right), at.dot(up));
+                let clear = placed
+                    .iter()
+                    .all(|b| x + w <= b[0] || b[2] <= x || y + ht <= b[1] || b[3] <= y);
+                if clear {
+                    break;
+                }
+                at += up * (h * 0.6);
+            }
+            at
         }
     };
-    out
+    let (x, y) = (at.dot(right), at.dot(up));
+    // A little margin keeps neighbours from touching.
+    placed.push([x - h * 0.3, y - h * 0.3, x + w + h * 0.3, y + ht + h * 0.3]);
+    arr(at)
+}
+
+/// A label's width and height in its plane, from its text or frame cells,
+/// for keeping labels apart. The drafting font is about 0.65 h per glyph.
+pub fn label_size(a: &AnnotationState, h: f64) -> (f64, f64) {
+    let glyphs = |t: &str| t.chars().count() as f64 * 0.65 * h;
+    let text = a.text.iter().map(|t| glyphs(t)).fold(0.0, f64::max);
+    let frame = a
+        .rows
+        .iter()
+        .map(|r| {
+            let cells = 1 + 1 + r.datums.len();
+            glyphs(&r.tolerance) + glyphs(&r.datums.concat()) + cells as f64 * 0.8 * h + 1.5 * h
+        })
+        .fold(0.0, f64::max);
+    let lines = a.text.len() + a.rows.len();
+    let w = text.max(frame).max(h);
+    (
+        w + if a.boxed { h * 0.8 } else { 0.0 },
+        lines.max(1) as f64 * 1.6 * h,
+    )
 }
 
 #[cfg(test)]

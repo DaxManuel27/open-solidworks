@@ -289,3 +289,28 @@ fn pmi_round_trips_over_rpc() {
     let s = core.ok("pmi.state", json!({}));
     assert_eq!(s["annotations"].as_array().unwrap().len(), 0);
 }
+
+#[test]
+fn auto_tolerance_fully_constrains_and_undoes() {
+    let mut core = Core::start();
+    rounded_block(&mut core);
+    // Recognises first, since nothing has been.
+    let r = core.ok("pmi.auto_scheme", json!({}));
+    assert!(r["added"].as_u64().unwrap() > 0, "{r}");
+    let status = core.ok("pmi.status", json!({}));
+    let items = status["features"].as_array().unwrap();
+    assert!(!items.is_empty());
+    let loose: Vec<_> = items.iter().filter(|s| s["status"] != "fully").collect();
+    assert!(loose.is_empty(), "{loose:#?}");
+    // Running again with replace doesn't pile annotations up.
+    let n = r["pmi"]["annotations"].as_array().unwrap().len();
+    let again = core.ok("pmi.auto_scheme", json!({"replace": true}));
+    assert_eq!(again["pmi"]["annotations"].as_array().unwrap().len(), n);
+    // The state reports status for the panel.
+    let s = core.ok("pmi.state", json!({}));
+    assert_eq!(s["status"].as_array().unwrap().len(), items.len());
+    core.ok("doc.undo", json!({}));
+    core.ok("doc.undo", json!({}));
+    let s = core.ok("pmi.state", json!({}));
+    assert_eq!(s["annotations"].as_array().unwrap().len(), 0);
+}

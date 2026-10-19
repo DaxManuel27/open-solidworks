@@ -210,7 +210,11 @@ export function Viewport() {
     engineRef.current?.setAnalysis(analysis)
   }, [analysis, scene])
 
-  const pmi = useStore((s) => (s.assembly || s.drawing ? undefined : s.snapshot?.pmi))
+  // Assembly annotations are laid out in the assembly's frame, which is the
+  // scene's, so the same layer draws them.
+  const pmi = useStore((s) =>
+    s.drawing ? undefined : s.assembly ? (s.assembly.pmi ?? undefined) : s.snapshot?.pmi,
+  )
   const pmiSelection = useStore((s) => s.pmiSelection)
   const annotationsHidden = useStore((s) => !!s.snapshot?.display?.hidden_types?.annotations)
   useEffect(() => {

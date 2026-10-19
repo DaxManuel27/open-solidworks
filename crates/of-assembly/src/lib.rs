@@ -15,6 +15,8 @@ pub mod geometry;
 pub mod hardware;
 pub mod mates;
 pub mod patterns;
+pub mod pmi;
+pub mod stackup;
 
 pub use assembly::{
     Assembly, Diagnostics, DragTarget, Instance, Loaded, mate_base_name, mate_components,

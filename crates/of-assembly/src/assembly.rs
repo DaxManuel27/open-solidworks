@@ -107,6 +107,9 @@ pub struct Assembly {
     pub cache: Cache,
     reference: Option<(Document, Model)>,
     pub diagnostics: Diagnostics,
+    /// References moved slightly while a tolerance stack-up measures how
+    /// each moves the result; empty otherwise.
+    pub perturbations: Vec<crate::stackup::Perturbation>,
 }
 
 impl Default for Assembly {
@@ -146,6 +149,7 @@ impl Assembly {
                 solved: true,
                 ..Default::default()
             },
+            perturbations: Vec::new(),
         }
     }
 
@@ -428,10 +432,17 @@ impl Assembly {
                     let geo =
                         geometry::from_resolved(&of_model::resolve(state, &r.entity)?, Some(state))
                             .map_err(|e| format!("{name}: {e}"))?;
+                    let pose = bodies.poses[body];
+                    let geo = crate::stackup::perturbed(
+                        &self.perturbations,
+                        r,
+                        geo.transformed(&local),
+                        &pose,
+                    );
                     return Ok(Located {
                         body: Some(body),
-                        geo: geo.transformed(&local),
-                        pose: bodies.poses[body],
+                        geo,
+                        pose,
                         part: Some(p),
                         part_to_body: local,
                     });

@@ -4132,6 +4132,11 @@ export type Overrides = {
   unidirectional?: boolean | null
 }
 
+/** How a pin should fit its hole. */
+export type PairFit = 'clearance' | 'transition' | 'interference'
+
+export type PartType = 'prismatic' | 'turned'
+
 /** Which way a parting surface spreads from the parting line. */
 export type PartingSurfaceMode = 'perpendicular_to_pull' | 'tangent_to_surface' | 'normal_to_surface'
 
@@ -4904,6 +4909,16 @@ export type SpatialDrag = {
   to: [number, number, number]
 }
 
+/** A measurement to analyse: from one face, edge or point to another. */
+export type StackupStudy = {
+  from: CompRef
+  to: CompRef
+  /** Direction measured along; the `from` face's normal when omitted. */
+  direction?: [number, number, number] | null
+  id?: number
+  name?: string
+}
+
 export type Standard = {
   base?: StandardBase
   overrides?: Overrides
@@ -5005,6 +5020,8 @@ export type ToleranceClass = 'f' | 'm' | 'c' | 'v'
 
 /** Which tolerancing standard schemes and status follow. */
 export type ToleranceStandard = 'asme' | 'iso'
+
+export type ToleranceType = 'geometric' | 'plus_minus'
 
 export type ToolError = {
   code: ErrorCode
@@ -5383,6 +5400,26 @@ export interface ToolArgs {
     /** `full` returns the untrimmed result; the default `summary` omits bulky snapshot fields. */
     detail?: 'summary' | 'full'
     name?: string | null
+  }
+  /** Tolerance the whole part in one go: pick datums (the largest square planes, or a turned part's axis and end face), then size, locate and form every recognised feature, with geometric tolerances or plus/minus dimensions from the general tolerance. Recognises features first if none are. `replace` removes what an earlier run added. */
+  auto_tolerance: {
+    /** `full` returns the untrimmed result; the default `summary` omits bulky snapshot fields. */
+    detail?: 'summary' | 'full'
+    /** Only these features; every recognised one when empty. */
+    features?: number[]
+    part_type?: PartType
+    /** Datum features; chosen automatically when omitted. */
+    primary?: PmiTarget | null
+    /** Remove annotations an earlier scheme made on the same features. */
+    replace?: boolean
+    secondary?: PmiTarget | null
+    tertiary?: PmiTarget | null
+    tolerance_type?: ToleranceType
+  }
+  /** Whether each PMI feature is fully, under or over constrained by its tolerances: size, location to datums and, for datums, form. Lists what is missing and what is redundant. */
+  tolerance_status: {
+    /** `full` returns the untrimmed result; the default `summary` omits bulky snapshot fields. */
+    detail?: 'summary' | 'full'
   }
   /** Set the tolerancing standard (ASME or ISO), general tolerance (ISO 2768 class or block tolerances), recognition options and annotation text height. */
   pmi_settings: {
@@ -5872,6 +5909,77 @@ export interface ToolArgs {
     detail?: 'summary' | 'full'
     name?: string | null
   }
+  /** Add a 3D annotation to the assembly between component faces: a location dimension, datum, feature control frame, note, surface finish or weld symbol. Targets are {"type": "component", "component": [key], "reference": face}. */
+  add_assembly_pmi: {
+    annotation: AnnotationKind3d
+    /** Text position, model mm; placed automatically when omitted. */
+    at?: [number, number, number] | null
+    /** `full` returns the untrimmed result; the default `summary` omits bulky snapshot fields. */
+    detail?: 'summary' | 'full'
+    /**
+     * Annotation view: 1 front, 2 top, 3 right, 4 isometric, or a custom
+     * view's ID; omitted for an unassigned annotation that faces the viewer.
+     */
+    view?: number | null
+  }
+  /** Change an assembly annotation's content, view, position, visibility or flip. */
+  update_assembly_pmi: {
+    id: number
+    /** Replaces the annotation's content. */
+    annotation?: AnnotationKind3d | null
+    at?: [number, number, number] | null
+    /** `full` returns the untrimmed result; the default `summary` omits bulky snapshot fields. */
+    detail?: 'summary' | 'full'
+    flipped?: boolean | null
+    hidden?: boolean | null
+    /** Moves it to another annotation view (`0` for unassigned). */
+    view?: number | null
+  }
+  /** Delete assembly annotations by ID. */
+  delete_assembly_pmi: {
+    /** Annotation, feature or custom view IDs. */
+    ids: number[]
+    /** `full` returns the untrimmed result; the default `summary` omits bulky snapshot fields. */
+    detail?: 'summary' | 'full'
+  }
+  /** Find pins and holes joined by concentric mates and propose matching ISO 286 fits: clearance H7/g6, transition H7/k6 or interference H7/p6. */
+  pair_tolerances: {
+    /** `full` returns the untrimmed result; the default `summary` omits bulky snapshot fields. */
+    detail?: 'summary' | 'full'
+    fit?: PairFit
+    /** Concentric mates to apply to; every pin and hole pair when empty. */
+    mates?: number[]
+  }
+  /** Write the proposed fits into the part files: each hole and pin gets a size dimension with its fit class (replacing an existing one). `mates` limits it to some concentric mates. */
+  apply_pair_tolerances: {
+    /** `full` returns the untrimmed result; the default `summary` omits bulky snapshot fields. */
+    detail?: 'summary' | 'full'
+    fit?: PairFit
+    /** Concentric mates to apply to; every pin and hole pair when empty. */
+    mates?: number[]
+  }
+  /** Tolerance stack-up: how the parts' tolerances (location and size dimensions, profiles and positions) and pin-in-hole clearances add up in a measurement between two component faces. Gives nominal, worst-case and RSS ranges and each contributor's sensitivity and share. */
+  run_stackup: {
+    /** `full` returns the untrimmed result; the default `summary` omits bulky snapshot fields. */
+    detail?: 'summary' | 'full'
+    /** A saved study. */
+    id?: number | null
+    /** Or a study to run without saving it. */
+    study?: StackupStudy | null
+  }
+  /** Save a stack-up study in the assembly (id 0 adds one), to run again as the design changes. */
+  save_stackup: {
+    /** `id` 0 adds a new study. */
+    study: StackupStudy
+    /** `full` returns the untrimmed result; the default `summary` omits bulky snapshot fields. */
+    detail?: 'summary' | 'full'
+  }
+  /** Delete a saved stack-up study. */
+  delete_stackup: {
+    id: number
+    /** `full` returns the untrimmed result; the default `summary` omits bulky snapshot fields. */
+    detail?: 'summary' | 'full'
+  }
   /** Find components whose solids overlap, with each overlap's volume (mm³). */
   interference: {
     /** Check only among these component key paths; empty checks everything. */
@@ -6238,6 +6346,8 @@ export const TOOL_METHODS = {
   update_pmi_annotation: 'pmi.update_annotation',
   delete_pmi: 'pmi.delete',
   add_pmi_feature: 'pmi.add_feature',
+  auto_tolerance: 'pmi.auto_scheme',
+  tolerance_status: 'pmi.status',
   pmi_settings: 'pmi.settings',
   add_annotation_view: 'pmi.add_view',
   compare_parts: 'doc.compare',
@@ -6290,6 +6400,14 @@ export const TOOL_METHODS = {
   add_component_pattern: 'asm.pattern.add',
   mirror_components: 'asm.mirror.add',
   add_explode_step: 'asm.explode.add',
+  add_assembly_pmi: 'asm.pmi.add_annotation',
+  update_assembly_pmi: 'asm.pmi.update_annotation',
+  delete_assembly_pmi: 'asm.pmi.delete',
+  pair_tolerances: 'asm.pair_tolerances',
+  apply_pair_tolerances: 'asm.apply_pair_tolerances',
+  run_stackup: 'asm.stackup.run',
+  save_stackup: 'asm.stackup.save',
+  delete_stackup: 'asm.stackup.delete',
   interference: 'asm.interference',
   clearance: 'asm.clearance',
   defeature_assembly: 'asm.defeature',
@@ -6346,6 +6464,8 @@ export const TOOL_EXAMPLES: { [K in ToolName]: ToolArgs[K][] } = {
   update_pmi_annotation: [{"hidden":true,"id":5}, {"at":[10,10,20],"id":5}],
   delete_pmi: [{"ids":[5]}],
   add_pmi_feature: [{"faces":[{"name":"2.end","type":"face"}],"feature":{"type":"plane"},"name":"Top"}],
+  auto_tolerance: [{}, {"replace":true,"tolerance_type":"plus_minus"}],
+  tolerance_status: [{}],
   pmi_settings: [{"settings":{"general":{"class":"fine","type":"iso2768"},"standard":"iso"}}],
   add_annotation_view: [{"name":"Section A","normal":[0,0,1],"up":[0,1,0]}],
   compare_parts: [{"path":"other.ofp"}],
@@ -6398,6 +6518,14 @@ export const TOOL_EXAMPLES: { [K in ToolName]: ToolArgs[K][] } = {
   add_component_pattern: [{"pattern":{"direction1":{"count":3,"reference":{"component":[],"entity":{"type":"right_plane"}},"spacing":70},"type":"linear"},"seeds":["2"]}],
   mirror_components: [{"components":[{"component":"2"}],"plane":{"component":[],"entity":{"type":"right_plane"}}}],
   add_explode_step: [{"components":[["2"]],"motion":{"direction":[0,0,1],"distance":30,"type":"translate"}}],
+  add_assembly_pmi: [{"annotation":{"from":{"component":["1"],"reference":{"name":"2.start","type":"face"},"type":"component"},"to":{"component":["2"],"reference":{"name":"2.end","type":"face"},"type":"component"},"tolerance":{"type":"symmetric","value":0.2},"type":"location"},"view":1}],
+  update_assembly_pmi: [{"hidden":true,"id":5}],
+  delete_assembly_pmi: [{"ids":[5]}],
+  pair_tolerances: [{}, {"fit":"interference"}],
+  apply_pair_tolerances: [{"fit":"clearance"}, {"fit":"transition","mates":[3]}],
+  run_stackup: [{"id":1}, {"study":{"from":{"component":["1"],"entity":{"name":"2.start","type":"face"}},"to":{"component":["2"],"entity":{"name":"2.end","type":"face"}}}}],
+  save_stackup: [{"study":{"direction":[0,0,1],"from":{"component":["1"],"entity":{"name":"2.start","type":"face"}},"id":0,"name":"Gap","to":{"component":["2"],"entity":{"name":"2.end","type":"face"}}}}],
+  delete_stackup: [{"id":1}],
   interference: [{}, {"treat_coincidence":true}],
   clearance: [{"minimum":50}],
   defeature_assembly: [{"mode":"bounding_box","path":"envelope.ofp"}],

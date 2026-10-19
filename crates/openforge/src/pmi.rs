@@ -82,6 +82,15 @@ pub struct SetPmiSettings {
     pub settings: PmiSettings,
 }
 
+#[derive(Deserialize, JsonSchema, Default)]
+pub struct AutoScheme {
+    #[serde(default, flatten)]
+    pub options: of_model::pmi::scheme::SchemeOptions,
+    /// Remove annotations an earlier scheme made on the same features.
+    #[serde(default)]
+    pub replace: bool,
+}
+
 #[derive(Deserialize, JsonSchema)]
 pub struct AddView {
     pub name: String,
@@ -101,7 +110,9 @@ impl Session {
         let model = self.model();
         let pmi = &model.doc.pmi;
         let s = evaluate(pmi, model.state(), model.doc.units);
+        let status = of_model::pmi::scheme::status(pmi, model.state());
         json!({
+            "status": status,
             "settings": pmi.settings,
             "features": pmi.features.iter().map(|f| {
                 let st = s.features.iter().find(|x| x.id == f.id);
@@ -273,6 +284,57 @@ impl Session {
                 let mut v = self.pmi_changed(pmi)?;
                 v["created"] = json!(id);
                 Ok(v)
+            }
+            "pmi.auto_scheme" => {
+                let p: AutoScheme = args(params)?;
+                self.model_mut().rebuild();
+                let mut pmi = self.model().doc.pmi.clone();
+                // Recognise first when nothing has been.
+                if pmi.features.is_empty() {
+                    let found =
+                        recognize::recognize(self.model().state(), &pmi.settings.recognition)
+                            .map_err(RpcError::failed)?;
+                    recognize::merge(&mut pmi, self.model().state(), &found);
+                }
+                if p.replace {
+                    // Annotations on the scheme's features and the datums go.
+                    let scope: std::collections::BTreeSet<u32> = if p.options.features.is_empty() {
+                        pmi.features.iter().map(|f| f.id).collect()
+                    } else {
+                        p.options.features.iter().copied().collect()
+                    };
+                    // So do form tolerances on the datums' faces.
+                    let datum_targets: Vec<of_model::pmi::Target> = pmi
+                        .annotations
+                        .iter()
+                        .filter_map(|a| match &a.kind {
+                            AnnotationKind3d::Datum { target, .. } => Some(target.clone()),
+                            _ => None,
+                        })
+                        .collect();
+                    pmi.annotations.retain(|a| {
+                        !matches!(a.kind, AnnotationKind3d::Datum { .. })
+                            && !a.kind.features().iter().any(|f| scope.contains(f))
+                            && !a.kind.targets().iter().any(|t| datum_targets.contains(t))
+                    });
+                }
+                let added =
+                    of_model::pmi::scheme::auto_scheme(&pmi, self.model().state(), &p.options)
+                        .map_err(RpcError::failed)?;
+                let count = added.len();
+                for a in &added {
+                    pmi.next_id = pmi.next_id.max(a.id + 1);
+                }
+                pmi.annotations.extend(added);
+                let mut v = self.pmi_changed(pmi)?;
+                v["added"] = json!(count);
+                Ok(v)
+            }
+            "pmi.status" => {
+                self.model_mut().rebuild();
+                let model = self.model();
+                let features = of_model::pmi::scheme::status(&model.doc.pmi, model.state());
+                Ok(json!({ "features": features }))
             }
             "pmi.settings" => {
                 let p: SetPmiSettings = args(params)?;

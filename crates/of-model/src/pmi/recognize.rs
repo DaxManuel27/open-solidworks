@@ -252,6 +252,12 @@ pub fn recognize(state: &State, opts: &Recognition) -> Result<Vec<Found>, String
             if topo.hollow(*a) != topo.hollow(*b) || !coaxial(ia, ib, tol) {
                 continue;
             }
+            // Steps join a hole's counterbore or countersink to it; outside,
+            // each diameter of a stepped shaft is a feature of its own.
+            let same_round = ia.kind == ib.kind && (ia.radius - ib.radius).abs() < tol;
+            if !topo.hollow(*a) && !same_round {
+                continue;
+            }
             let near = topo.meet(*a, *b).is_some()
                 || topo
                     .neighbours(*a)

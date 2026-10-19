@@ -138,6 +138,12 @@ pub const TOOLS: &[Tool] = &[
     tool!("add_pmi_feature", "pmi.add_feature", crate::pmi::AddPmiFeature, read_only: false, draft: true,
         "Define a manufacturing feature by hand from faces, for geometry recognition doesn't find. Recognition keeps it.",
         [{"feature": {"type": "plane"}, "faces": [{"type": "face", "name": "2.end"}], "name": "Top"}]),
+    tool!("auto_tolerance", "pmi.auto_scheme", crate::pmi::AutoScheme, read_only: false, draft: true,
+        "Tolerance the whole part in one go: pick datums (the largest square planes, or a turned part's axis and end face), then size, locate and form every recognised feature, with geometric tolerances or plus/minus dimensions from the general tolerance. Recognises features first if none are. `replace` removes what an earlier run added.",
+        [{}, {"tolerance_type": "plus_minus", "replace": true}]),
+    tool!("tolerance_status", "pmi.status", Empty, read_only: true, draft: true,
+        "Whether each PMI feature is fully, under or over constrained by its tolerances: size, location to datums and, for datums, form. Lists what is missing and what is redundant.",
+        [{}]),
     tool!("pmi_settings", "pmi.settings", crate::pmi::SetPmiSettings, read_only: false, draft: true,
         "Set the tolerancing standard (ASME or ISO), general tolerance (ISO 2768 class or block tolerances), recognition options and annotation text height.",
         [{"settings": {"standard": "iso", "general": {"type": "iso2768", "class": "fine"}}}]),
@@ -325,6 +331,30 @@ pub const TOOLS: &[Tool] = &[
     tool!("add_explode_step", "asm.explode.add", AddExplodeStep, read_only: false, draft: false,
         "Add an explode step to the active configuration and show the exploded view. Explode steps move only the display, never mates.",
         [{"components": [["2"]], "motion": {"type": "translate", "direction": [0, 0, 1], "distance": 30}}]),
+    tool!("add_assembly_pmi", "asm.pmi.add_annotation", crate::pmi::AddAnnotation, read_only: false, draft: false,
+        "Add a 3D annotation to the assembly between component faces: a location dimension, datum, feature control frame, note, surface finish or weld symbol. Targets are {\"type\": \"component\", \"component\": [key], \"reference\": face}.",
+        [{"annotation": {"type": "location", "from": {"type": "component", "component": ["1"], "reference": {"type": "face", "name": "2.start"}}, "to": {"type": "component", "component": ["2"], "reference": {"type": "face", "name": "2.end"}}, "tolerance": {"type": "symmetric", "value": 0.2}}, "view": 1}]),
+    tool!("update_assembly_pmi", "asm.pmi.update_annotation", crate::pmi::UpdateAnnotation, read_only: false, draft: false,
+        "Change an assembly annotation's content, view, position, visibility or flip.",
+        [{"id": 5, "hidden": true}]),
+    tool!("delete_assembly_pmi", "asm.pmi.delete", crate::pmi::DeletePmi, read_only: false, draft: false,
+        "Delete assembly annotations by ID.",
+        [{"ids": [5]}]),
+    tool!("pair_tolerances", "asm.pair_tolerances", crate::asm::PairParams, read_only: true, draft: false,
+        "Find pins and holes joined by concentric mates and propose matching ISO 286 fits: clearance H7/g6, transition H7/k6 or interference H7/p6.",
+        [{}, {"fit": "interference"}]),
+    tool!("apply_pair_tolerances", "asm.apply_pair_tolerances", crate::asm::PairParams, read_only: false, draft: false,
+        "Write the proposed fits into the part files: each hole and pin gets a size dimension with its fit class (replacing an existing one). `mates` limits it to some concentric mates.",
+        [{"fit": "clearance"}, {"fit": "transition", "mates": [3]}]),
+    tool!("run_stackup", "asm.stackup.run", crate::asm::StackupParams, read_only: true, draft: false,
+        "Tolerance stack-up: how the parts' tolerances (location and size dimensions, profiles and positions) and pin-in-hole clearances add up in a measurement between two component faces. Gives nominal, worst-case and RSS ranges and each contributor's sensitivity and share.",
+        [{"id": 1}, {"study": {"from": {"component": ["1"], "entity": {"type": "face", "name": "2.start"}}, "to": {"component": ["2"], "entity": {"type": "face", "name": "2.end"}}}}]),
+    tool!("save_stackup", "asm.stackup.save", crate::asm::SaveStackup, read_only: false, draft: false,
+        "Save a stack-up study in the assembly (id 0 adds one), to run again as the design changes.",
+        [{"study": {"id": 0, "name": "Gap", "from": {"component": ["1"], "entity": {"type": "face", "name": "2.start"}}, "to": {"component": ["2"], "entity": {"type": "face", "name": "2.end"}}, "direction": [0, 0, 1]}}]),
+    tool!("delete_stackup", "asm.stackup.delete", crate::asm::StackupId, read_only: false, draft: false,
+        "Delete a saved stack-up study.",
+        [{"id": 1}]),
     tool!("interference", "asm.interference", Interference, read_only: true, draft: false,
         "Find components whose solids overlap, with each overlap's volume (mm³).",
         [{}, {"treat_coincidence": true}]),
@@ -943,7 +973,24 @@ mod tests {
 
     /// The fixture a catalog example runs on.
     pub(crate) fn example_for(method: &str, dir: &std::path::Path) -> Session {
-        if method.starts_with("asm.") && method != "asm.new" {
+        if matches!(method, "asm.pmi.update_annotation" | "asm.pmi.delete") {
+            let mut s = example_assembly(dir);
+            s.handle(
+                "asm.pmi.add_annotation",
+                json!({ "annotation": { "type": "note", "text": "Example" } }),
+            )
+            .unwrap();
+            s
+        } else if matches!(method, "asm.stackup.run" | "asm.stackup.delete") {
+            let mut s = example_assembly(dir);
+            let face = |c: &str, n: &str| json!({ "component": [c], "entity": { "type": "face", "name": n } });
+            s.handle(
+                "asm.stackup.save",
+                json!({ "study": { "from": face("1", "2.start"), "to": face("2", "2.end") } }),
+            )
+            .unwrap();
+            s
+        } else if method.starts_with("asm.") && method != "asm.new" {
             example_assembly(dir)
         } else if method.starts_with("drawing.") && method != "drawing.new" {
             example_drawing(dir)

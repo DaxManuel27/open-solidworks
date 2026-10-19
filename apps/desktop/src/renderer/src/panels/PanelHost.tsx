@@ -67,6 +67,7 @@ import {
   SectionPropertiesPanel,
   SensorsPanel,
 } from './evaluate'
+import { AutoTolerancePanel, PairTolerancesPanel, StackupPanel, ToleranceStatusPanel } from './mbd'
 import { AnnotationPanel, type AnnotationType, AnnotationViewPanel, PmiSettingsPanel } from './pmi'
 import { AdvancedDressupPanel, BoundaryPanel, CurvePanel, SweepLoftPanel } from './advanced'
 import { ConfigurationsPanel } from './configurations'
@@ -216,6 +217,10 @@ export function PanelHost({ panel }: { panel: Panel }) {
       return <InterferencePanel key={key} />
     case 'clearance':
       return <ClearancePanel key={key} />
+    case 'pair_tolerances':
+      return <PairTolerancesPanel key={key} />
+    case 'stackup':
+      return <StackupPanel key={key} />
     case 'bom':
       return <BomPanel key={key} />
     case 'component_properties':
@@ -336,6 +341,10 @@ export function PanelHost({ panel }: { panel: Panel }) {
       )
     case 'pmi_settings':
       return <PmiSettingsPanel key={key} />
+    case 'auto_tolerance':
+      return <AutoTolerancePanel key={key} />
+    case 'tolerance_status':
+      return <ToleranceStatusPanel key={key} />
     case 'annotation_view':
       return <AnnotationViewPanel key={key} />
     case 'undercut_analysis':

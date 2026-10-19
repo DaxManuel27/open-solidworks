@@ -153,5 +153,29 @@ export async function mbdSmoke({ js, call, wait, win }) {
     'frame deleted',
   )
   await noErrors('delete')
+
+  // Auto Tolerance finishes the part; Tolerance Status shows it all green.
+  await command('autoTolerance')
+  await panel('Auto Tolerance')
+  await accept('auto tolerance')
+  await wait(
+    () =>
+      store(
+        `(s.snapshot.pmi.status ?? []).length > 0 && s.snapshot.pmi.status.every(x => x.status === 'fully')`,
+      ),
+    'every feature fully toleranced',
+  )
+  await command('toleranceStatus')
+  await panel('Tolerance Status')
+  await wait(() => store(`s.analysis?.title === 'Tolerance Status'`), 'status overlay')
+  const green = await store(
+    `Object.values(s.analysis.faces).every(c => c === 0x16a34a) && Object.keys(s.analysis.faces).length > 0`,
+  )
+  assert.ok(green, 'status colours faces green')
+  await frame()
+  await noErrors('tolerance status')
+  await shot('tolerance-status')
+  await accept('tolerance status')
+  await wait(() => store(`s.analysis === null`), 'overlay cleared')
   console.log('Phase 7 MBD smoke passed')
 }

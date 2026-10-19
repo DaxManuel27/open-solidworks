@@ -332,8 +332,9 @@ export const pmiGroups: CommandGroup[] = [
   {
     label: 'Tolerances',
     columns: [
+      [{ command: 'autoTolerance', variant: 'large' }],
       [{ command: 'pmiGtol', variant: 'large' }],
-      [{ command: 'pmiDatum' }, { command: 'pmiDatumTarget' }],
+      [{ command: 'pmiDatum' }, { command: 'pmiDatumTarget' }, { command: 'toleranceStatus' }],
     ],
   },
   {
@@ -410,6 +411,13 @@ export const assemblyEvaluateGroups: CommandGroup[] = [
       [{ command: 'clearance', variant: 'large' }],
       [{ command: 'asmMeasure', variant: 'large' }],
       [{ command: 'asmMass', variant: 'large' }],
+    ],
+  },
+  {
+    label: 'Tolerance',
+    columns: [
+      [{ command: 'stackup', variant: 'large' }],
+      [{ command: 'pairTolerances', variant: 'large' }],
     ],
   },
   {

@@ -5,8 +5,10 @@
 
 pub mod evaluate;
 pub mod fits;
+pub mod general;
 mod model;
 pub mod recognize;
+pub mod scheme;
 pub mod symbols;
 mod tolerance;
 

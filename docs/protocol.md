@@ -410,6 +410,8 @@ run `cargo run -p openforge -- generate` instead. -->
 | `update_pmi_annotation` | `pmi.update_annotation` | edit (draft) | `id`, `annotation?`, `at?`, `detail?`, `flipped?`, `hidden?`, `view?` |
 | `delete_pmi` | `pmi.delete` | edit (draft) | `ids`, `detail?` |
 | `add_pmi_feature` | `pmi.add_feature` | edit (draft) | `feature`, `faces`, `detail?`, `name?` |
+| `auto_tolerance` | `pmi.auto_scheme` | edit (draft) | `detail?`, `features?`, `part_type?`, `primary?`, `replace?`, `secondary?`, `tertiary?`, `tolerance_type?` |
+| `tolerance_status` | `pmi.status` | read | `detail?` |
 | `pmi_settings` | `pmi.settings` | edit (draft) | `settings`, `detail?` |
 | `add_annotation_view` | `pmi.add_view` | edit (draft) | `name`, `normal`, `up`, `detail?`, `plane?` |
 | `compare_parts` | `doc.compare` | read | `path`, `detail?` |
@@ -462,6 +464,14 @@ run `cargo run -p openforge -- generate` instead. -->
 | `add_component_pattern` | `asm.pattern.add` | file/session (not in drafts) | `pattern`, `seeds`, `detail?`, `name?`, `skip?` |
 | `mirror_components` | `asm.mirror.add` | file/session (not in drafts) | `plane`, `components`, `detail?`, `name?`, `position?` |
 | `add_explode_step` | `asm.explode.add` | file/session (not in drafts) | `components`, `motion`, `detail?`, `name?` |
+| `add_assembly_pmi` | `asm.pmi.add_annotation` | file/session (not in drafts) | `annotation`, `at?`, `detail?`, `view?` |
+| `update_assembly_pmi` | `asm.pmi.update_annotation` | file/session (not in drafts) | `id`, `annotation?`, `at?`, `detail?`, `flipped?`, `hidden?`, `view?` |
+| `delete_assembly_pmi` | `asm.pmi.delete` | file/session (not in drafts) | `ids`, `detail?` |
+| `pair_tolerances` | `asm.pair_tolerances` | read | `detail?`, `fit?`, `mates?` |
+| `apply_pair_tolerances` | `asm.apply_pair_tolerances` | file/session (not in drafts) | `detail?`, `fit?`, `mates?` |
+| `run_stackup` | `asm.stackup.run` | read | `detail?`, `id?`, `study?` |
+| `save_stackup` | `asm.stackup.save` | file/session (not in drafts) | `study`, `detail?` |
+| `delete_stackup` | `asm.stackup.delete` | file/session (not in drafts) | `id`, `detail?` |
 | `interference` | `asm.interference` | read | `components?`, `detail?`, `include_hidden?`, `subassemblies_as_components?`, `treat_coincidence?` |
 | `clearance` | `asm.clearance` | read | `minimum`, `components?`, `detail?` |
 | `defeature_assembly` | `asm.defeature` | read | `path`, `mode`, `detail?` |

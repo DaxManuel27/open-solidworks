@@ -535,6 +535,9 @@ export interface AsmSnapshot {
   configurations: { active: number; items: AsmConfiguration[] }
   explode: { steps: ExplodeStepView[]; shown: number | null }
   ignored_interferences: [string, string][]
+  stackups?: import('../../shared/tools.gen').StackupStudy[]
+  /** Annotations between component faces; null when there are none. */
+  pmi?: PmiState | null
   diagnostics: { solved: boolean; free: number; component_errors: Record<string, string> }
   scene?: AsmScene
   /** Set by some methods. */
@@ -758,6 +761,50 @@ export interface PmiState {
   annotations: AnnotationLayout[]
   views: AnnotationViewData[]
   text_height: number
+  /** How well each feature is toleranced. */
+  status?: FeatureStatus[]
+}
+
+export interface FeatureStatus {
+  id: number
+  status: 'fully' | 'under' | 'over' | 'none'
+  missing: string[]
+  redundant: string[]
+}
+
+/** A pin and hole pair with matching fit classes, from `asm.pair_tolerances`. */
+export interface PairProposal {
+  mate: number
+  mate_name: string
+  diameter: number
+  hole: CompRef
+  pin: CompRef
+  hole_class: string
+  shaft_class: string
+  hole_file: string
+  pin_file: string
+}
+
+export interface StackupContributor {
+  component: string
+  label: string
+  tolerance: number
+  mean: number
+  sensitivity: number
+  worst_case: number
+  share_worst: number
+  share_rss: number
+}
+
+export interface StackupResult {
+  nominal: number
+  mean: number
+  worst_min: number
+  worst_max: number
+  rss_min: number
+  rss_max: number
+  contributors: StackupContributor[]
+  warnings: string[]
 }
 
 /** Display settings stored in the document (scene, views, hidden types). */

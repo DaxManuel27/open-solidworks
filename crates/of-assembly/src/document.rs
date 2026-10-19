@@ -589,6 +589,9 @@ pub struct AssemblyDocument {
     /// Appearance and display style overrides per component (file v2).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub overrides: Vec<ComponentOverride>,
+    /// Tolerance stack-up studies (file v2).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stackups: Vec<crate::stackup::StackupStudy>,
     /// Images used by override appearances, by content hash.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub textures: BTreeMap<String, of_model::appearance::Texture>,
@@ -623,6 +626,7 @@ impl Default for AssemblyDocument {
             pmi: Default::default(),
             display: Default::default(),
             overrides: Vec::new(),
+            stackups: Vec::new(),
             textures: BTreeMap::new(),
             next_id: 1,
         }

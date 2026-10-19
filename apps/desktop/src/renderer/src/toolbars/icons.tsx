@@ -166,6 +166,12 @@ const paths = {
   geometryAnalysis: 'M3 20 12 4l9 16z M12 10v5 M12 17v1',
   compareDocuments: 'M4 3h7v16H4z M13 5h7v16h-7z M7 7h1 M16 9h1',
   recognize: 'm3 9 9-5 9 5v10l-9 3-9-3z M9 13a3 3 0 1 0 6 0 3 3 0 0 0-6 0 M14 15l4 4',
+  autoTolerance:
+    'M2 7h12v8H2z M7 7v8 M17 4l1 2 2 1-2 1-1 2-1-2-2-1 2-1z M19 14l.7 1.3L21 16l-1.3.7L19 18l-.7-1.3L17 16l1.3-.7z',
+  toleranceStatus: 'M3 5h12v6H3z M8 5v6 M3 15h12v6H3z M8 15v6 M18 8l2 2 3-4 M18 18h4',
+  pairTolerance:
+    'M3 12a5 5 0 1 0 10 0 5 5 0 0 0-10 0 M6 12a2 2 0 1 0 4 0 2 2 0 0 0-4 0 M15 9h7 M15 15h7 M18 6v12',
+  stackup: 'M4 18h6v3H4z M4 14h8v4H4z M4 10h5v4H4z M16 10v11 M14 12l2-2 2 2 M14 19l2 2 2-2',
   sizeDimension: 'M8 12a4 4 0 1 0 8 0 4 4 0 0 0-8 0 M3 21 21 3 M17 3h4v4',
   locationDimension: 'M4 4v16 M20 4v16 M4 12h16 M8 9l-4 3 4 3 M16 9l4 3-4 3',
   angleDimension: 'M3 20h18 M3 20 15 5 M10 20a7 7 0 0 0-2-5',

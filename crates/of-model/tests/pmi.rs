@@ -7,7 +7,7 @@ use of_model::pmi::{
     PmiFeatureKind, Recognition, Target, Tolerance,
 };
 use of_model::{
-    geom::DVec2,
+    geom::{DVec2, DVec3},
     sketch::{Sketch, tools},
     *,
 };
@@ -296,4 +296,178 @@ fn ids_survive_rebuilds_and_annotations_evaluate() {
     let s = evaluate(&m.doc.pmi, m.state(), m.doc.units);
     let c = s.annotations.iter().find(|a| a.id == a1).unwrap();
     assert!(c.dangling, "{c:?}");
+}
+
+#[test]
+fn an_auto_scheme_leaves_every_feature_fully_toleranced() {
+    use of_model::pmi::scheme::{self, PartType, SchemeOptions, Status, ToleranceType};
+    for tolerance_type in [ToleranceType::Geometric, ToleranceType::PlusMinus] {
+        let mut m = plate();
+        let found = recognize::recognize(m.state(), &Recognition::default()).unwrap();
+        let mut p = std::mem::take(&mut m.doc.pmi);
+        recognize::merge(&mut p, m.state(), &found);
+        // Before any scheme nothing is toleranced.
+        assert!(
+            scheme::status(&p, m.state())
+                .iter()
+                .all(|s| s.status == Status::None)
+        );
+        let added = scheme::auto_scheme(
+            &p,
+            m.state(),
+            &SchemeOptions {
+                part_type: PartType::Prismatic,
+                tolerance_type,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        p.annotations.extend(added);
+        p.validate().unwrap();
+        let datums = p
+            .annotations
+            .iter()
+            .filter(|a| matches!(a.kind, AnnotationKind3d::Datum { .. }))
+            .count();
+        assert_eq!(datums, 3);
+        let status = scheme::status(&p, m.state());
+        let bad: Vec<_> = status
+            .iter()
+            .filter(|s| s.status != Status::Fully)
+            .map(|s| (p.feature(s.id).unwrap().name.clone(), s.clone()))
+            .collect();
+        assert!(bad.is_empty(), "{tolerance_type:?}: {bad:#?}");
+        // Every annotation evaluates.
+        let e = evaluate(&p, m.state(), m.doc.units);
+        let dangling: Vec<_> = e.annotations.iter().filter(|a| a.dangling).collect();
+        assert!(dangling.is_empty(), "{dangling:#?}");
+        // Labels in one view don't overlap.
+        let h = e.text_height;
+        let boxes: Vec<_> = e
+            .annotations
+            .iter()
+            .map(|a| {
+                let up = DVec3::from_array(a.up);
+                let n = DVec3::from_array(a.normal);
+                let right = if n == DVec3::ZERO {
+                    DVec3::X
+                } else {
+                    up.cross(n).normalize()
+                };
+                let at = DVec3::from_array(a.at);
+                let (w, ht) = of_model::pmi::evaluate::label_size(a, h);
+                (a, at.dot(right), at.dot(up), w, ht)
+            })
+            .collect();
+        for (i, (a, x, y, w, ht)) in boxes.iter().enumerate() {
+            for (b, bx, by, bw, bh) in &boxes[i + 1..] {
+                if a.view != b.view {
+                    continue;
+                }
+                let apart = x + w <= *bx || bx + bw <= *x || y + ht <= *by || by + bh <= *y;
+                assert!(apart, "{:?} {:?} overlap {:?}", a.text, b.text, a.view);
+            }
+        }
+        // Removing a hole's position leaves it under constrained.
+        if tolerance_type == ToleranceType::Geometric {
+            let pattern = p
+                .features
+                .iter()
+                .find(|f| f.pattern.is_some() && f.members.len() == 3)
+                .unwrap()
+                .id;
+            p.annotations.retain(|a| {
+                !matches!(&a.kind, AnnotationKind3d::Gtol { target: Target::Feature { id }, .. } if *id == pattern)
+            });
+            let s = scheme::status(&p, m.state());
+            let hole = s
+                .iter()
+                .find(|x| x.id == p.feature(pattern).unwrap().members[0])
+                .unwrap();
+            assert_eq!(hole.status, Status::Under, "{hole:?}");
+        }
+    }
+}
+
+/// A stepped shaft: Ø30 × 40 then Ø20 × 30 along X, turned about the X axis.
+fn shaft() -> Model {
+    let mut doc = Document::new();
+    let mut sk = Sketch::new();
+    let pts = [
+        (0.0, 0.0),
+        (70.0, 0.0),
+        (70.0, 10.0),
+        (40.0, 10.0),
+        (40.0, 15.0),
+        (0.0, 15.0),
+    ];
+    let ids: Vec<_> = pts
+        .iter()
+        .map(|(x, y)| sk.add_point(DVec2::new(*x, *y)))
+        .collect();
+    let lines: Vec<_> = (0..ids.len())
+        .map(|i| sk.add_line(ids[i], ids[(i + 1) % ids.len()]).unwrap())
+        .collect();
+    let s = doc.add(FeatureKind::Sketch(SketchFeature {
+        plane: Ref::FrontPlane,
+        sketch: sk,
+    }));
+    doc.add(FeatureKind::Revolve(Revolve {
+        sketch: s,
+        axis: Ref::SketchEntity {
+            sketch: s,
+            entity: lines[0],
+        },
+        angle: RevolveAngle::Blind {
+            angle: std::f64::consts::TAU,
+        },
+        end2: None,
+        cut: false,
+        reverse: false,
+        thin: None,
+        merge: true,
+    }));
+    let m = Model::new(doc);
+    ok(&m);
+    m
+}
+
+#[test]
+fn a_turned_scheme_datums_the_axis() {
+    use of_model::pmi::scheme::{self, PartType, SchemeOptions, Status};
+    let mut m = shaft();
+    let found = recognize::recognize(m.state(), &Recognition::default()).unwrap();
+    let mut p = std::mem::take(&mut m.doc.pmi);
+    recognize::merge(&mut p, m.state(), &found);
+    let added = scheme::auto_scheme(
+        &p,
+        m.state(),
+        &SchemeOptions {
+            part_type: PartType::Turned,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    p.annotations.extend(added);
+    // Datum A is the Ø30 cylinder.
+    let a = p
+        .annotations
+        .iter()
+        .find_map(|x| match &x.kind {
+            AnnotationKind3d::Datum {
+                label,
+                target: Target::Feature { id },
+            } if label == "A" => Some(*id),
+            _ => None,
+        })
+        .expect("datum A on a feature");
+    let s = evaluate(&p, m.state(), m.doc.units);
+    let d = s.features.iter().find(|f| f.id == a).unwrap();
+    assert!((d.sizes["diameter"] - 30.0).abs() < 1e-6, "{:?}", d.sizes);
+    let bad: Vec<_> = scheme::status(&p, m.state())
+        .into_iter()
+        .filter(|x| x.status != Status::Fully)
+        .map(|x| (p.feature(x.id).unwrap().name.clone(), x))
+        .collect();
+    assert!(bad.is_empty(), "{bad:#?}");
 }
