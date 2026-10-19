@@ -1,7 +1,9 @@
 # Phase 7 implementation plan
 
-Status: proposed on `phase-7`, built on `phase-6` (a5092df). It waits for owner decisions on
-the [decisions needed](#decisions-needed). It is rebased onto `main` once Phases 5 and 6 merge.
+Status: in progress on `phase-7`, built on `phase-6` (a5092df). The owner took every
+recommendation on 2026-10-18 and asked that each favour user experience and performance over
+developer convenience. The [decisions](#decisions-needed) were revised to that rule. The branch
+is rebased onto `main` once Phases 5 and 6 merge.
 
 ## Goal and starting point
 
@@ -69,8 +71,20 @@ The Phase 6 rules carry over unchanged:
   complete while a required item is blocked.
 - **Analysis never changes the model.** Every analysis in this phase is a query.
 
-Three rules specific to this phase:
+Four rules specific to this phase:
 
+- **The app stays responsive.**
+  - Nothing new runs on the rebuild path unless the document uses it. PMI is matched again
+    only in parts that have PMI. Sensors run only when defined. Analyses run only while their
+    panel is open, and are cached per body until the next rebuild.
+  - Appearance, decal, scene, light, camera, view and mapping edits never rebuild or
+    re-tessellate. They update the viewport in the same frame.
+  - Any request that can take longer than about 250 ms reports `$/progress` notifications and
+    can be cancelled with `$/cancelRequest`. The desktop shows progress inline with a Cancel
+    button. Requests include recognition, auto schemes, thickness, publishing and
+    exports.
+  - Renders run in their own window with their own GPU context, so modelling carries on
+    while they refine.
 - **PMI is semantic and attached.**
   - Every dimension, tolerance and datum references model faces, edges or recognised features
     by stable name. Nothing is stored as free text that only looks like GD&T.
@@ -131,13 +145,13 @@ Deferred to later phases or extensions, and recorded in the status document (pen
 | --- | --- | --- |
 | Scope beyond the roadmap line | Deliver all of areas 16, 17 and 18, less the deferrals above. The minimum alternative is the roadmap's named items only: auto tolerance, GD&T, 3D PDF, STEP 242, the four analyses, appearances, decals, scenes and rendering | No later phase covers the rest of these areas. Evaluate tools are "quality", 3D views and section views are needed by MBD, and Phase 8's stress analysis needs the mechanical material properties |
 | Where PMI lives | Move the GD&T types (`Characteristic`, `Modifier`, `DatumRef`, `GtolRow`, datum targets, surface finish) from `of-drawing` into a new `of_model::pmi` module; `of-drawing` re-exports them, so drawing files keep their JSON. PMI is stored in `Document.pmi`, outside the feature tree, like the DimXpert tree in SOLIDWORKS | `of-drawing` already depends on `of-model`, so this keeps one definition without a new crate. Keeping PMI out of the tree means editing tolerances never triggers a rebuild |
-| Feature recognition | Recognise from geometry, not from the feature tree: face adjacency, surface types and convexity, in Rust over the kernel's topology. Hole Wizard and cosmetic thread data enrich a recognised hole (standard, thread, depth) when present. Recognised features are keyed by their faces' stable names | Recognition then works on imported STEP bodies, which is where MBD matters most, and keys survive rebuilds through the existing naming |
+| Feature recognition | Recognise from geometry, not from the feature tree: face adjacency, surface types and convexity, in Rust over the kernel's topology. Hole Wizard and cosmetic thread data enrich a recognised hole (standard, thread, depth) when present. Recognised features are keyed by their faces' stable names. Features that appear after an edit are recognised automatically and marked new; nothing waits for the user to accept it | Recognition then works on imported STEP bodies, which is where MBD matters most. Keys survive rebuilds through the existing naming, and automatic recognition saves a manual step after every edit |
 | Tolerance status and stack-up | Status counts the degrees of freedom each feature's tolerances remove relative to its datum reference frame, by the Y14.5 and ISO 5459 rules. Stack-up uses small-displacement torsors: each tolerance bounds its feature's torsor, `of-mate` propagates perturbations through the mates, and the measurement is linearised. Worst case is Σ\|sᵢ\|tᵢ and RSS is √Σ(sᵢtᵢ)² | Both are rule-based and testable against hand calculations. Linearised torsors are the published standard method, and reusing `of-mate` avoids a second assembly solver. Monte Carlo can follow on the same model |
 | STEP AP242 PMI | Write and read semantic PMI through OCCT's XCAF (`XCAFDoc_DimTolTool`, `XCAFDoc_ViewTool`, `XCAFDoc_ColorTool`) with schema AP242. Presentation is written as tessellated polylines and text. P7.0 measures OCCT on the NIST MBE PMI test models (public domain) before committing | OCCT 7.9 supports semantic GD&T write and read, and the assembly STEP path already holds an XCAF document. The NIST models give an independent reference for every annotation type |
 | 3D PDF | Write PRC (ISO 14739-1, from Adobe's public specification) in a Rust module of `of-drawing`: tessellated bodies with per-face colours, product structure, named views, and PMI as polyline and text markup linked to views. Pages come from a 3D PDF template rendered by the drawing layout engine, with a poster image for viewers without 3D. U3D (ECMA-363) is the fallback if P7.0 finds PRC views unreliable | No open-source PRC or U3D writer fits Apache/MIT and Rust. PRC carries views and markup that U3D lacks. Reusing the drawing layout gives tables, title blocks and property links for free. Only Acrobat-family readers show 3D content; the poster covers the rest |
-| Appearance model | Use the glTF 2.0 metallic-roughness model as the internal format, with the `KHR_materials_transmission`, `ior`, `clearcoat`, `emissive_strength` and `KHR_texture_transform` extensions. The appearance panel offers familiar terms (diffuse, specular, reflectivity) mapped onto it. The core computes UVs for every mapping at tessellation, and sends them in the scene | One model drives the three.js viewport, the path tracer and glTF export without translation losses. Core-side UVs keep mapping identical in the viewport, the render and every export |
+| Appearance model | Use the glTF 2.0 metallic-roughness model as the internal format, with the `KHR_materials_transmission`, `ior`, `clearcoat`, `emissive_strength` and `KHR_texture_transform` extensions. The appearance panel offers familiar terms (diffuse, specular, reflectivity) mapped onto it. Surface mapping uses the UV nodes OCCT already stores in each face's triangulation, sent once with the mesh. Projection, spherical, cylindrical and box mappings are computed in the shader from position and the mapping frame, so dragging a mapping updates live at full frame rate. The core evaluates the same formulas for exports, and shared test vectors keep the two identical | One model drives the three.js viewport, the path tracer and glTF export without translation losses. Shader-side projection makes mapping edits instant and costs no extra transfer. Surface UVs come free with triangulation |
 | Library content | Author a built-in library of about 60 appearances (plastics, metals, paints, glass, rubber, wood, stone), 8 scenes and 6 HDRI environments. Textures and HDRIs come only from CC0 sources (Poly Haven, ambientCG) at reduced resolution, under 40 MB in total. Textures used in a part are embedded in the part file, content-addressed and compressed | CC0 has no attribution or licence conflict. Embedding keeps parts self-contained, as imports and meshes already are |
-| Rendering | Realistic display uses three.js physical materials, PMREM environment maps, shadow maps and GTAO. Final renders use `three-gpu-pathtracer` (MIT) in the desktop, progressive with a denoiser. The core stores and serves every render setting (appearances, scenes, lights, cameras, render options) to CLI and MCP; only the desktop produces pixels | GPU path tracing in the renderer reuses the viewport scene exactly. A headless core renderer would need its own ray tracer and materials. glTF export covers scripted rendering in other tools. P7.0 checks the path tracer against three 0.186 |
+| Rendering | Every shaded view gets image-based lighting from the scene's environment (one PMREM pass per scene change, no per-frame cost), so models look right without enabling anything. Realistic Display adds shadow maps and GTAO, and drops them while the view moves when the frame rate falls under 30 fps. Final renders use `three-gpu-pathtracer` (MIT), progressive with a denoiser, in a separate render window with its own GPU context. The core stores and serves every render setting (appearances, scenes, lights, cameras, render options) to CLI and MCP; only the desktop produces pixels | Environment lighting is the largest visual gain for almost no cost. Adaptive effects keep navigation smooth on weak GPUs. A separate render window means a long render never blocks modelling. GPU path tracing reuses the viewport scene exactly; a CPU renderer in the core would be orders of magnitude slower. P7.0 checks the path tracer against three 0.186 |
 | Display styles and section views | Draw hidden-line styles and silhouettes on the GPU: edges depth-tested against the shaded fill, hidden edges in a second dashed pass. The core flags tangent edges (G1 between faces) in the scene. Section view clips with planes and caps with a stencil pass; "by geometry" asks the kernel for the section so cut faces can be picked and measured | GPU styles stay interactive on large assemblies, where exact HLR per frame would not. Exact HLR stays in drawings, and P7.8 compares the two on the corpus |
 | File and protocol versions | Part file v8: PMI, recognised features, appearances, decals, texture store, scene, lights, cameras, named views, 3D views, display settings, sensors and material properties. Assembly file v2: component appearance and display overrides, assembly PMI, stack-up studies, views and scene. Drawing file stays v1 with additive fields. Migrations from v7 and v1 are the identity. Protocol stays at 5: new methods (`pmi.*`, `appearance.*`, `scene.*`, `view.*`, `publish.*`) and additive snapshot fields (UVs, face appearance ids, tangent edge flags, analysis fields). Bump only if P7.0 finds UVs and analysis fields need the binary path | Older cores refuse v8 cleanly; clients that only read v5 snapshots keep working and draw default grey |
 
@@ -295,8 +309,8 @@ body compare) and BOMs between two files.
 - **Patterns:** equal features on a line or a circle, linear or polar.
 
 Recognised features are stored with their faces' stable names. On rebuild they are matched
-again; a feature whose faces are gone is dangling, and a new one appears unrecognised until
-the user accepts it.
+again; a feature whose faces are gone is dangling, and a new one is recognised and marked new
+in the PMI tree.
 
 **Manual tools.** Size, location, angle and basic dimensions; datums and datum targets;
 feature control frames, including composite and stacked frames; notes, surface finish and
@@ -384,13 +398,15 @@ body's, else the part's, else the material's appearance, else the default. An as
 component override replaces the part's result. The scene sends an appearance table and a
 per-face appearance index.
 
-**Mapping.** The core computes UVs at tessellation:
+**Mapping.**
 
-- **Surface:** normalised surface parameters scaled by arc length.
-- **Projection, spherical, cylindrical, box:** from a frame placed by the user, with scale,
-  rotation, mirror and offset.
-
-UVs are cached with the mesh and invalidated by mapping edits without a rebuild.
+- **Surface:** the triangulation's own UV nodes, scaled by each face's arc length so textures
+  keep their size across faces. They are sent once with the mesh.
+- **Projection, spherical, cylindrical, box:** computed in the shader from vertex positions
+  and a frame placed by the user, with scale, rotation, mirror and offset. Dragging the frame
+  updates the texture live.
+- Exports evaluate the same formulas in the core. Shared test vectors keep the shader and the
+  core identical.
 
 **Library and editor.** The built-in library in a browser panel with categories and
 thumbnails; drag onto faces, features, bodies, parts or components. An editor for every
