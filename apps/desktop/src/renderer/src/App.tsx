@@ -3,6 +3,7 @@ import { Assistant } from './assistant/Assistant'
 import { AssemblyTree } from './AssemblyTree'
 import { CommandManager, SKETCH_KEYS, beginSketch } from './CommandManager'
 import { CoreProgress } from './CoreProgress'
+import { ViewsStrip } from './ViewsStrip'
 import { DrawingTree } from './drawing/DrawingTree'
 import { SheetCanvas } from './drawing/SheetCanvas'
 import { SheetTabs } from './drawing/SheetTabs'
@@ -215,6 +216,7 @@ export function App() {
           <div className="of-viewport">
             <Viewport />
             <HeadsUpToolbar />
+            <ViewsStrip />
           </div>
         )}
         <Assistant />

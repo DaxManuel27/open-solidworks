@@ -177,5 +177,33 @@ export async function mbdSmoke({ js, call, wait, win }) {
   await shot('tolerance-status')
   await accept('tolerance status')
   await wait(() => store(`s.analysis === null`), 'overlay cleared')
+
+  // 3D views: capture the current view with a thumbnail, show it, delete it.
+  await js(`document.querySelector('.views-strip-tab').click()`)
+  await wait(() => js(`!!document.querySelector('.view-card.capture')`), 'views strip')
+  await js(`document.querySelector('.view-card.capture').click()`)
+  await wait(() => store(`(s.snapshot.display?.views3d ?? []).length === 1`), '3D view captured')
+  const view = await store(`s.snapshot.display.views3d[0]`)
+  assert.equal(view.name, '3D View 1')
+  assert.ok(view.thumbnail && view.thumbnail.length > 500, 'thumbnail captured')
+  assert.equal(await store(`s.activeView3d`), view.id)
+  await wait(
+    () =>
+      js(
+        `(() => { const i = document.querySelector('.view-card img'); return !!i && i.complete && i.naturalWidth > 0 })()`,
+      ),
+    'thumbnail shown',
+  )
+  await frame()
+  await noErrors('3d view')
+  await shot('3d-views')
+  // Clicking the active view goes back to every annotation.
+  await js(`document.querySelector('.view-card.active').click()`)
+  await wait(() => store(`s.activeView3d === null`), 'view released')
+  await run('display.view3d.delete', { ids: [view.id] })
+  await wait(
+    () => js(`document.querySelectorAll('.view-card:not(.capture)').length === 0`),
+    'view deleted',
+  )
   console.log('Phase 7 MBD smoke passed')
 }

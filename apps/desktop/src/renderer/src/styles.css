@@ -1052,3 +1052,118 @@ table.results.tensor td {
   font: inherit;
   box-sizing: border-box;
 }
+
+/* ---- 3D Views strip ---- */
+
+.views-strip-tab {
+  position: absolute;
+  z-index: 4;
+  left: 8px;
+  bottom: 0;
+  padding: 3px 12px;
+  border: 1px solid var(--line);
+  border-bottom: none;
+  border-radius: 4px 4px 0 0;
+  background: color-mix(in srgb, var(--panel) 92%, transparent);
+  cursor: pointer;
+  font-size: 12px;
+}
+
+.views-strip {
+  position: absolute;
+  z-index: 4;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  gap: 8px;
+  align-items: stretch;
+  padding: 8px 8px 8px 32px;
+  overflow-x: auto;
+  border-top: 1px solid var(--line);
+  background: color-mix(in srgb, var(--panel) 94%, transparent);
+  backdrop-filter: blur(8px);
+}
+
+.views-strip-close {
+  position: absolute;
+  left: 6px;
+  top: 6px;
+  border: none;
+  background: none;
+  cursor: pointer;
+}
+
+.view-card {
+  position: relative;
+  flex: 0 0 auto;
+  width: 144px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--panel-2);
+  cursor: pointer;
+  font-size: 12px;
+}
+
+.view-card.active {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+
+.view-card img,
+.view-card-empty {
+  width: 134px;
+  height: 84px;
+  object-fit: cover;
+  border-radius: 2px;
+  background: linear-gradient(var(--viewport-top), var(--viewport-bottom));
+}
+
+.view-card-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.view-card input {
+  width: 100%;
+  font-size: 12px;
+}
+
+.view-card-actions {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  display: none;
+  gap: 2px;
+}
+
+.view-card:hover .view-card-actions {
+  display: flex;
+}
+
+.view-card-actions button {
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  background: var(--panel-2);
+  cursor: pointer;
+}
+
+.view-card.capture {
+  align-items: center;
+  justify-content: center;
+  color: var(--accent);
+  border-style: dashed;
+  min-height: 108px;
+}
+
+.view-card.capture span {
+  font-size: 22px;
+}

@@ -17,7 +17,10 @@ mod profile;
 mod sheet;
 mod surface;
 
-pub use assembly::{STEP_ROOT, StepAssemblyWriter, StepInstance, read_step_assembly};
+pub use assembly::{
+    STEP_ROOT, StepAssemblyWriter, StepInstance, StepPmi, StepPmiFile, StepView,
+    read_step_assembly, read_step_pmi, write_step_pmi,
+};
 pub use curves::{Curve3, EndTangent};
 pub use faceedit::{Replaced, compose};
 pub use glam::{DAffine3, DMat3, DVec2, DVec3};

@@ -320,6 +320,8 @@ interface State {
   sidebar: 'features' | 'pmi' | 'display'
   /** The selected 3D annotation or PMI feature. */
   pmiSelection: number | null
+  /** The 3D view shown: its annotations only. */
+  activeView3d: number | null
 }
 
 export interface AnalysisOverlay {
@@ -507,6 +509,7 @@ export const useStore = create<State & Actions>((set, get) => ({
   tab: 'features',
   sidebar: 'features',
   pmiSelection: null,
+  activeView3d: null,
   assembly: null,
   asmScene: null,
   asmPreview: null,
@@ -675,7 +678,22 @@ export const useStore = create<State & Actions>((set, get) => ({
   async importFile() {
     const path = await window.openforge.openDialog('import')
     if (!path) return
-    if (await get().run('import', { path })) get().setView('fit')
+    const r = await get().run('import', { path })
+    if (!r) return
+    get().setView('fit')
+    const p = (
+      r as unknown as {
+        pmi_import?: { added: number; views: number; skipped: unknown[]; error?: string }
+      }
+    ).pmi_import
+    if (p && (p.added || p.views || p.skipped.length || p.error))
+      get().toast(
+        p.error
+          ? `Imported the geometry; its PMI couldn't be read: ${p.error}`
+          : `Imported ${p.added} annotation(s) and ${p.views} 3D view(s)` +
+              (p.skipped.length ? `; ${p.skipped.length} couldn't be placed on the faces` : ''),
+        p.error ? 'error' : 'info',
+      )
   },
 
   async exportFile() {

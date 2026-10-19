@@ -410,6 +410,10 @@ run `cargo run -p openforge -- generate` instead. -->
 | `update_pmi_annotation` | `pmi.update_annotation` | edit (draft) | `id`, `annotation?`, `at?`, `detail?`, `flipped?`, `hidden?`, `view?` |
 | `delete_pmi` | `pmi.delete` | edit (draft) | `ids`, `detail?` |
 | `add_pmi_feature` | `pmi.add_feature` | edit (draft) | `feature`, `faces`, `detail?`, `name?` |
+| `add_3d_view` | `display.view3d.add` | edit (draft) | `pose`, `annotation_view?`, `annotations?`, `configuration?`, `detail?`, `hidden?`, `name?`, `publish?`, `section?`, `style?`, `thumbnail?` |
+| `update_3d_view` | `display.view3d.update` | edit (draft) | `id`, `annotation_view?`, `annotations?`, `configuration?`, `detail?`, `hidden?`, `name?`, `pose?`, `publish?`, `section?`, `style?`, `thumbnail?` |
+| `delete_3d_views` | `display.view3d.delete` | edit (draft) | `ids`, `detail?` |
+| `reorder_3d_views` | `display.view3d.reorder` | edit (draft) | `ids`, `detail?` |
 | `auto_tolerance` | `pmi.auto_scheme` | edit (draft) | `detail?`, `features?`, `part_type?`, `primary?`, `replace?`, `secondary?`, `tertiary?`, `tolerance_type?` |
 | `tolerance_status` | `pmi.status` | read | `detail?` |
 | `pmi_settings` | `pmi.settings` | edit (draft) | `settings`, `detail?` |
@@ -436,7 +440,7 @@ run `cargo run -p openforge -- generate` instead. -->
 | `new_part` | `doc.new` | file/session (not in drafts) | `detail?` |
 | `open_part` | `doc.open` | file/session (not in drafts) | `path`, `detail?` |
 | `save_part` | `doc.save` | file/session (not in drafts) | `detail?`, `path?` |
-| `export` | `export` | file/session (not in drafts) | `path`, `bend_notes?`, `bodies?`, `configuration?`, `detail?`, `dxf_version?`, `per_body?` |
+| `export` | `export` | file/session (not in drafts) | `path`, `bend_notes?`, `bodies?`, `configuration?`, `detail?`, `dxf_version?`, `per_body?`, `pmi?` |
 | `cut_list` | `doc.cut_list` | read | `detail?` |
 | `set_cut_list` | `doc.cut_list.set` | edit (draft) | `settings`, `detail?` |
 | `weldment_profiles` | `weldment.profiles` | read | `detail?`, `family?`, `size?` |
@@ -444,7 +448,7 @@ run `cargo run -p openforge -- generate` instead. -->
 | `sheet_metal_info` | `doc.sheet_metal` | read | `detail?`, `outline?` |
 | `set_part_properties` | `doc.properties.set` | edit (draft) | `properties`, `additionalProperties?`, `detail?` |
 | `set_dimension_display` | `doc.dimension_display.set` | edit (draft) | `key`, `detail?`, `name?`, `show?` |
-| `import` | `import` | file/session (not in drafts) | `path`, `detail?`, `mesh?` |
+| `import` | `import` | file/session (not in drafts) | `path`, `detail?`, `mesh?`, `pmi?` |
 | `analysis` | `doc.analysis` | read | `analysis`, `detail?` |
 | `save_bodies` | `bodies.save` | file/session (not in drafts) | `folder`, `bodies`, `assembly?`, `detail?` |
 | `mirror_part` | `part.mirror` | file/session (not in drafts) | `path`, `detail?`, `plane?` |

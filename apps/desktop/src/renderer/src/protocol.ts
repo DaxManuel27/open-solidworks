@@ -538,6 +538,7 @@ export interface AsmSnapshot {
   stackups?: import('../../shared/tools.gen').StackupStudy[]
   /** Annotations between component faces; null when there are none. */
   pmi?: PmiState | null
+  display?: DisplaySettings
   diagnostics: { solved: boolean; free: number; component_errors: Record<string, string> }
   scene?: AsmScene
   /** Set by some methods. */
@@ -810,5 +811,20 @@ export interface StackupResult {
 /** Display settings stored in the document (scene, views, hidden types). */
 export interface DisplaySettings {
   hidden_types?: Record<string, boolean>
+  views3d?: View3dData[]
   [key: string]: unknown
+}
+
+/** A saved 3D view (model-based definition). */
+export interface View3dData {
+  id: number
+  name: string
+  pose: import('../../shared/tools.gen').CameraPose
+  style?: string
+  configuration?: number
+  hidden?: string[]
+  annotations?: number[]
+  annotation_view?: number
+  publish: boolean
+  thumbnail?: string
 }

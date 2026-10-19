@@ -3,6 +3,7 @@
 
 mod asm;
 mod bench;
+mod display;
 mod drawing;
 mod evaluate;
 mod mcp;

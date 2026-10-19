@@ -471,3 +471,224 @@ fn a_turned_scheme_datums_the_axis() {
         .collect();
     assert!(bad.is_empty(), "{bad:#?}");
 }
+
+#[test]
+fn pmi_round_trips_through_step_ap242() {
+    use base64::Engine;
+    use of_model::pmi::scheme::{self, SchemeOptions};
+    use of_model::pmi::step;
+    // A toleranced plate, with a fit on one hole and a note STEP can't carry.
+    let mut m = plate();
+    let found = recognize::recognize(m.state(), &Recognition::default()).unwrap();
+    let mut p = std::mem::take(&mut m.doc.pmi);
+    recognize::merge(&mut p, m.state(), &found);
+    let added = scheme::auto_scheme(&p, m.state(), &SchemeOptions::default()).unwrap();
+    p.annotations.extend(added);
+    let blind = p
+        .features
+        .iter()
+        .find(|f| {
+            f.pattern.is_none() && matches!(f.kind, PmiFeatureKind::Hole { through: false, .. })
+        })
+        .map(|f| f.id)
+        .unwrap();
+    for a in &mut p.annotations {
+        if let AnnotationKind3d::Size {
+            feature, tolerance, ..
+        } = &mut a.kind
+            && *feature == blind
+        {
+            *tolerance = Tolerance::Fit {
+                hole: Some("H7".into()),
+                shaft: None,
+                display: Default::default(),
+            };
+        }
+    }
+    let note = p.take_id();
+    p.annotations.push(Annotation3d {
+        id: note,
+        view: None,
+        at: Some([0.0, 0.0, 40.0]),
+        hidden: false,
+        flipped: false,
+        kind: AnnotationKind3d::Note {
+            text: "BREAK SHARP EDGES".into(),
+            leader: None,
+        },
+    });
+    m.doc.pmi = p;
+    let before = evaluate(&m.doc.pmi, m.state(), m.doc.units);
+    let out = step::to_step(&m.doc.pmi, m.state(), m.doc.units);
+    assert_eq!(out.skipped.len(), 1, "{:?}", out.skipped);
+    assert_eq!(out.skipped[0].id, note);
+    let dir = std::env::temp_dir().join(format!("of-pmi-step-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("plate.step");
+    // A saved view of the front annotation view, looking down -Z.
+    let front: Vec<u32> = m
+        .doc
+        .pmi
+        .annotations
+        .iter()
+        .filter(|a| a.view == Some(1) && out.written.contains(&a.id))
+        .map(|a| a.id)
+        .collect();
+    let view: of_model::display::View3d = serde_json::from_value(serde_json::json!({
+        "id": 1, "name": "Front ⌀ holes", "annotation_view": 1,
+        "pose": { "position": [60, 40, 200], "target": [60, 40, 0], "up": [0, 1, 0], "height": 90 }
+    }))
+    .unwrap();
+    let views = step::views_to_step(std::slice::from_ref(&view), &m.doc.pmi, &out);
+    let shape = &m.state().everything().unwrap().shape;
+    of_model::geom::write_step_pmi(shape, "Plate", &out.items, &views, path.to_str().unwrap())
+        .unwrap();
+
+    // Import it as a new part.
+    let mut doc = Document::new();
+    doc.add(FeatureKind::Import(Import {
+        format: ImportFormat::Step,
+        source: "plate.step".into(),
+        data: base64::engine::general_purpose::STANDARD.encode(std::fs::read(&path).unwrap()),
+        mesh: None,
+    }));
+    let mut imported = Model::new(doc);
+    imported.rebuild();
+    ok(&imported);
+    let target = &imported.state().everything().unwrap().shape;
+    let file = of_model::geom::read_step_pmi(path.to_str().unwrap(), target).unwrap();
+    let mut p2 = std::mem::take(&mut imported.doc.pmi);
+    let got = step::from_step(&file.items, imported.state(), &mut p2);
+    // The saved view comes back as a 3D view with the same camera and the
+    // front view's annotations.
+    let mut display = of_model::display::Display::default();
+    let added = step::views_from_step(&file.views, &got, &mut display);
+    assert_eq!(added.len(), 1, "{:?}", file.views);
+    let v = &display.views3d[0];
+    assert_eq!(v.name, "Front ⌀ holes");
+    let close = |a: [f64; 3], b: [f64; 3]| (0..3).all(|i| (a[i] - b[i]).abs() < 1e-6);
+    assert!(close(v.pose.position, [60.0, 40.0, 200.0]), "{:?}", v.pose);
+    assert!(close(v.pose.target, [60.0, 40.0, 0.0]), "{:?}", v.pose);
+    assert!(close(v.pose.up, [0.0, 1.0, 0.0]), "{:?}", v.pose);
+    assert!((v.pose.height.unwrap() - 90.0).abs() < 1e-6);
+    // Annotations split into several items (multi-row frames) come back as
+    // several; every front annotation is shown.
+    assert!(
+        v.annotations.len() >= front.len(),
+        "{} < {}",
+        v.annotations.len(),
+        front.len()
+    );
+    assert!(got.skipped.is_empty(), "{:?}", got.skipped);
+    let after = evaluate(&p2, imported.state(), imported.doc.units);
+    let dangling: Vec<_> = after.annotations.iter().filter(|a| a.dangling).collect();
+    assert!(dangling.is_empty(), "{dangling:#?}");
+    // Same annotations by kind, nominal and text.
+    let summary = |s: &of_model::pmi::evaluate::PmiState| {
+        let mut v: Vec<String> = s
+            .annotations
+            .iter()
+            .filter(|a| a.kind != "note")
+            .map(|a| {
+                format!(
+                    "{} {} {}",
+                    a.kind,
+                    a.nominal.map(|n| format!("{n:.3}")).unwrap_or_default(),
+                    a.text
+                        .iter()
+                        .cloned()
+                        .chain(a.rows.iter().map(|r| format!(
+                            "{}{}{}",
+                            r.symbol,
+                            r.tolerance,
+                            r.datums.join("")
+                        )))
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                        .replace("3X ", "")
+                        .replace("4X ", "")
+                )
+            })
+            .collect();
+        v.sort();
+        v
+    };
+    let (a, b) = (summary(&before), summary(&after));
+    assert_eq!(a.len(), b.len(), "before {a:#?}\nafter {b:#?}");
+    let missing: Vec<_> = a.iter().filter(|x| !b.contains(x)).collect();
+    assert!(
+        missing.is_empty(),
+        "lost or changed: {missing:#?}\nafter {b:#?}"
+    );
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn compare_matches_annotations_across_versions() {
+    use of_model::pmi::compare::{ChangeKind, compare};
+    use of_model::pmi::scheme::{self, SchemeOptions};
+    let mut m = plate();
+    let found = recognize::recognize(m.state(), &Recognition::default()).unwrap();
+    let mut a = std::mem::take(&mut m.doc.pmi);
+    recognize::merge(&mut a, m.state(), &found);
+    let added = scheme::auto_scheme(&a, m.state(), &SchemeOptions::default()).unwrap();
+    a.annotations.extend(added);
+    // The newer version: every ID moved, one size loosened, one frame gone
+    // and a note added.
+    let mut b = a.clone();
+    for x in &mut b.annotations {
+        x.id += 1000;
+    }
+    let loosened = b
+        .annotations
+        .iter()
+        .position(|x| matches!(x.kind, AnnotationKind3d::Size { .. }))
+        .unwrap();
+    if let AnnotationKind3d::Size { tolerance, .. } = &mut b.annotations[loosened].kind {
+        *tolerance = Tolerance::Symmetric { value: 0.3 };
+    }
+    let loosened = b.annotations[loosened].id;
+    let gone = b
+        .annotations
+        .iter()
+        .position(|x| matches!(x.kind, AnnotationKind3d::Gtol { .. }))
+        .unwrap();
+    let removed_id = b.annotations.remove(gone).id - 1000;
+    b.next_id = 5000;
+    let note = b.take_id();
+    b.annotations.push(Annotation3d {
+        id: note,
+        view: None,
+        at: None,
+        hidden: false,
+        flipped: false,
+        kind: AnnotationKind3d::Note {
+            text: "NEW NOTE".into(),
+            leader: None,
+        },
+    });
+    let changes = compare(&a, m.state(), &b, m.state(), m.doc.units);
+    let of = |k: ChangeKind| changes.iter().filter(|c| c.change == k).collect::<Vec<_>>();
+    let changed = of(ChangeKind::Changed);
+    assert_eq!(changed.len(), 1, "{changes:#?}");
+    assert_eq!(changed[0].b, Some(loosened));
+    assert!(
+        changed[0].fields.iter().any(|f| f.field == "tolerance"),
+        "{changed:#?}"
+    );
+    assert!(
+        changed[0]
+            .fields
+            .iter()
+            .any(|f| f.field == "text" && f.to.contains("±0.30")),
+        "{changed:#?}"
+    );
+    let removed = of(ChangeKind::Removed);
+    assert_eq!(removed.len(), 1, "{changes:#?}");
+    assert_eq!(removed[0].a, Some(removed_id));
+    let added = of(ChangeKind::Added);
+    assert_eq!(added.len(), 1, "{changes:#?}");
+    assert_eq!(added[0].label, "NEW NOTE");
+    // A version against itself has no changes.
+    assert!(compare(&a, m.state(), &a, m.state(), m.doc.units).is_empty());
+}

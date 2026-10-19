@@ -1263,6 +1263,7 @@ fn every_dimension_scheme_and_symbol_draws() {
                 hole_callouts: false,
                 threads: false,
                 axes: true,
+                pmi: false,
             },
         )
         .unwrap();
@@ -1272,4 +1273,87 @@ fn every_dimension_scheme_and_symbol_draws() {
             .any(|a| matches!(a.kind, AnnotationKind::CenterMark { .. })),
         "{items:?}"
     );
+}
+
+#[test]
+fn model_items_bring_in_pmi_with_its_tolerances() {
+    use of_model::pmi::{AnnotationKind3d, evaluate::evaluate, recognize, scheme};
+    let dir = Scratch::new("pmi-items");
+    let path = bracket(&dir);
+    // Tolerance the part in 3D and save it.
+    let mut m = Model::new(of_model::file::load(&path).unwrap());
+    m.rebuild();
+    let found = recognize::recognize(m.state(), &Default::default()).unwrap();
+    let mut p = std::mem::take(&mut m.doc.pmi);
+    recognize::merge(&mut p, m.state(), &found);
+    let added = scheme::auto_scheme(&p, m.state(), &Default::default()).unwrap();
+    p.annotations.extend(added);
+    m.doc.pmi = p;
+    of_model::file::save(&m.doc, &path).unwrap();
+    let laid = evaluate(&m.doc.pmi, m.state(), m.doc.units);
+    let count = |f: fn(&AnnotationKind3d) -> bool| {
+        m.doc.pmi.annotations.iter().filter(|a| f(&a.kind)).count()
+    };
+    let frames = count(|k| matches!(k, AnnotationKind3d::Gtol { .. }));
+    let datums = count(|k| matches!(k, AnnotationKind3d::Datum { .. }));
+    assert!(frames > 0 && datums > 0);
+
+    let mut d = drawing(of_drawing::standard::Standard::iso(), Vec::new());
+    let source = ModelSource {
+        path: path.to_string_lossy().into_owned(),
+        hash: None,
+        configuration: None,
+        flat: None,
+        bodies: None,
+    };
+    d.add_standard_views(SHEET, source, false, None).unwrap();
+    let ids: Vec<u32> = d.doc.sheets[0].views.iter().map(|v| v.id).collect();
+    let only_pmi = ModelItems {
+        dimensions: false,
+        hole_callouts: false,
+        threads: false,
+        axes: false,
+        pmi: true,
+    };
+    let new = d.model_items(SHEET, &ids, &only_pmi).unwrap();
+    d.doc.next_id = new.iter().map(|a| a.id + 1).max().unwrap();
+    d.doc.sheets[0].annotations.extend(new);
+    let sheet = &d.doc.sheets[0];
+    let pmi_dims: Vec<(u32, u32)> = sheet
+        .annotations
+        .iter()
+        .filter_map(|a| match &a.kind {
+            AnnotationKind::Dimension(dim) => match dim.kind {
+                DimKind::Pmi { annotation, .. } => Some((a.id, annotation)),
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect();
+    assert!(!pmi_dims.is_empty());
+    let on_sheet =
+        |f: fn(&AnnotationKind) -> bool| sheet.annotations.iter().filter(|a| f(&a.kind)).count();
+    assert_eq!(
+        on_sheet(|k| matches!(k, AnnotationKind::Gtol { .. })),
+        frames
+    );
+    assert_eq!(
+        on_sheet(|k| matches!(k, AnnotationKind::DatumFeature { .. })),
+        datums
+    );
+    // Each dimension reads as its 3D annotation does, tolerance and all.
+    let r = render(&mut d);
+    for (id, annotation) in &pmi_dims {
+        let want = laid
+            .annotations
+            .iter()
+            .find(|a| a.id == *annotation)
+            .unwrap()
+            .text
+            .join(" ");
+        assert_eq!(text_of(&r, *id), plain(&want), "annotation {annotation}");
+    }
+    // Importing again adds nothing.
+    let again = d.model_items(SHEET, &ids, &only_pmi).unwrap();
+    assert!(again.is_empty(), "{again:?}");
 }

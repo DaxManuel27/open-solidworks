@@ -138,6 +138,18 @@ pub const TOOLS: &[Tool] = &[
     tool!("add_pmi_feature", "pmi.add_feature", crate::pmi::AddPmiFeature, read_only: false, draft: true,
         "Define a manufacturing feature by hand from faces, for geometry recognition doesn't find. Recognition keeps it.",
         [{"feature": {"type": "plane"}, "faces": [{"type": "face", "name": "2.end"}], "name": "Top"}]),
+    tool!("add_3d_view", "display.view3d.add", crate::display::AddView3d, read_only: false, draft: true,
+        "Capture a 3D view for model-based definition: camera, display style, configuration, hidden bodies, section and the annotations shown (an annotation view's, or listed IDs). 3D views go into 3D PDFs and STEP AP242 as saved views. Works in parts and assemblies; never rebuilds.",
+        [{"pose": {"position": [150, -150, 150], "target": [0, 0, 0], "up": [0, 0, 1], "height": 120}, "name": "Holes", "annotation_view": 1}, {"pose": {"position": [150, -150, 150], "target": [0, 0, 0], "up": [0, 0, 1], "height": 120}, "style": "shaded"}]),
+    tool!("update_3d_view", "display.view3d.update", crate::display::UpdateView3d, read_only: false, draft: true,
+        "Change a 3D view: rename it, recapture its camera, or change what it shows. Omitted fields stay; null clears the section, configuration or annotation view.",
+        [{"id": 1, "name": "Datums"}, {"id": 1, "annotation_view": null, "annotations": [5]}]),
+    tool!("delete_3d_views", "display.view3d.delete", crate::display::DisplayIds, read_only: false, draft: true,
+        "Delete 3D views by ID.",
+        [{"ids": [1]}]),
+    tool!("reorder_3d_views", "display.view3d.reorder", crate::display::ReorderViews3d, read_only: false, draft: true,
+        "Put 3D views in a new order, listing every view's ID once. The order is the 3D Views tab's and a 3D PDF's.",
+        [{"ids": [1]}]),
     tool!("auto_tolerance", "pmi.auto_scheme", crate::pmi::AutoScheme, read_only: false, draft: true,
         "Tolerance the whole part in one go: pick datums (the largest square planes, or a turned part's axis and end face), then size, locate and form every recognised feature, with geometric tolerances or plus/minus dimensions from the general tolerance. Recognises features first if none are. `replace` removes what an earlier run added.",
         [{}, {"tolerance_type": "plus_minus", "replace": true}]),
@@ -151,7 +163,7 @@ pub const TOOLS: &[Tool] = &[
         "Add a custom annotation view: a plane annotations lie in, by its normal toward the viewer and its up direction.",
         [{"name": "Section A", "normal": [0, 0, 1], "up": [0, 1, 0]}]),
     tool!("compare_parts", "doc.compare", crate::evaluate::CompareParams, read_only: true, draft: true,
-        "Compare the open part with another .ofp: changed custom properties, material and units; added, deleted and modified features; and volume, area and face counts with the volume only in each.",
+        "Compare the open part with another .ofp: changed custom properties, material and units; added, deleted and modified features; volume, area and face counts with the volume only in each; and `pmi`: annotations added, removed or changed from the other part to this one, with the values that changed (matched by the faces they control).",
         [{"path": "other.ofp"}]),
     tool!("new_sketch", "sketch.new", NewSketch, read_only: false, draft: true,
         "Create an empty sketch on a standard plane, a reference plane or a planar face, and start editing it. Returns the sketch ID as `id`. Add geometry with edit_sketch, then close_sketch.",
@@ -240,7 +252,7 @@ pub const TOOLS: &[Tool] = &[
         "Save the part as an .ofp file.",
         [{"path": "part.ofp"}]),
     tool!("export", "export", Export, read_only: false, draft: false,
-        "Export a configuration (default: active) to STEP, IGES or STL, chosen by extension. Fails while active features have errors. Hidden bodies are included. A part exported to .dxf writes its sheet metal flat patterns at true size (layers CUT, BEND_UP, BEND_DOWN, FORM, BEND_NOTES). An open drawing exports every sheet to .pdf or .dxf.",
+        "Export a configuration (default: active) to STEP, IGES or STL, chosen by extension. Fails while active features have errors. Hidden bodies are included. STEP files carry the part's PMI as semantic AP242 PMI (dimensions, fits, geometric tolerances and datums on faces, with presentation) and its 3D views as saved views; `pmi.skipped` lists annotations STEP can't carry. A part exported to .dxf writes its sheet metal flat patterns at true size (layers CUT, BEND_UP, BEND_DOWN, FORM, BEND_NOTES). An open drawing exports every sheet to .pdf or .dxf.",
         [{"path": "part.step"}, {"path": "part.stl", "configuration": 2}]),
     tool!("cut_list", "doc.cut_list", Empty, read_only: true, draft: true,
         "The weldment cut list: items of identical bodies (members by profile, length and end angles; sheet metal by blank; other bodies by shape) with quantity, folder and properties (DESCRIPTION, LENGTH, ANGLE1/2 in degrees, MASS kg, BLANK LENGTH/WIDTH, bounding sizes), the settings, and the weld folder (beads, total length mm, total mass kg).",
@@ -264,7 +276,7 @@ pub const TOOLS: &[Tool] = &[
         "Choose whether a part dimension (parameter key from part_info) is imported into drawings by insert_model_items, and the name shown under it.",
         [{"key": "f2.end1.depth", "show": false}, {"key": "f2.end1.depth", "name": "THICKNESS"}]),
     tool!("import", "import", ImportFile, read_only: false, draft: false,
-        "Import a STEP or IGES file, an STL, OBJ, OFF, PLY, 3MF or AMF mesh, or an XYZ/TXT/ASC point cloud as a new body feature. Open shells become surface bodies; meshes become graphics bodies unless `mesh.mode` asks for a surface or solid.",
+        "Import a STEP or IGES file, an STL, OBJ, OFF, PLY, 3MF or AMF mesh, or an XYZ/TXT/ASC point cloud as a new body feature. Open shells become surface bodies; meshes become graphics bodies unless `mesh.mode` asks for a surface or solid. A STEP file's semantic PMI becomes annotations on the imported faces (features are recognised first) and its saved views become 3D views; `pmi_import` reports what came in and what didn't.",
         [{"path": "part.step"}, {"path": "scan.stl", "mesh": {"mode": "solid"}}]),
     tool!("analysis", "doc.analysis", crate::surfacing::AnalysisParams, read_only: true, draft: true,
         "Analyse the part without changing it: draft or undercut against a pull direction, mesh deviation, projected area, body comparison, curvature, wall thickness (thin or thick regions with areas), the angle between faces along edges, curvature combs, symmetry about a plane, or a draft angle field. Per-face results carry refs; field results are per-vertex values on a tessellation with min and max.",
@@ -1001,6 +1013,13 @@ mod tests {
                 json!({ "sensor": { "type": "mass_property", "quantity": "mass" } }),
             )
             .unwrap();
+            s
+        } else if matches!(
+            method,
+            "display.view3d.update" | "display.view3d.delete" | "display.view3d.reorder"
+        ) {
+            let mut s = example_part();
+            s.handle("display.view3d.add", json!({ "pose": {"position": [150, -150, 150], "target": [0, 0, 0], "up": [0, 0, 1], "height": 120} })).unwrap();
             s
         } else if method == "pmi.update_annotation" || method == "pmi.delete" {
             let mut s = example_part();

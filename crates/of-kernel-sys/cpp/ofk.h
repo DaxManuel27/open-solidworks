@@ -43,6 +43,9 @@ struct FaceInfo;
 struct EdgeInfo;
 struct Distance;
 struct StepNode;
+struct StepPmi;
+struct StepView;
+struct StepPmiFile;
 struct HlrEdge;
 struct FaceFrame;
 
@@ -209,6 +212,9 @@ std::unique_ptr<StepRead> step_read(rust::Str path);
 uint32_t step_read_count(const StepRead &r);
 StepNode step_read_node(const StepRead &r, uint32_t i);
 std::unique_ptr<Shape> step_read_shape(const StepRead &r, uint32_t i);
+void step_write_pmi(const Shape &s, rust::Str name, rust::Slice<const StepPmi> items,
+                    rust::Slice<const StepView> views, rust::Str path);
+StepPmiFile step_read_pmi(rust::Str path, const Shape &target);
 rust::Vec<HlrEdge> hlr(const Shape &s, const Frame &view, bool exact, bool hidden,
                        double deflection);
 FaceFrame face_frame(const Shape &s, uint32_t face);

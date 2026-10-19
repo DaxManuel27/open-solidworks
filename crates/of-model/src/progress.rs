@@ -79,6 +79,12 @@ pub fn cancelled() -> bool {
     })
 }
 
+/// The current request's cancel flag, for worker threads that can't see
+/// the thread-local context.
+pub fn cancel_flag() -> Option<Arc<AtomicBool>> {
+    CURRENT.with(|c| c.borrow().as_ref().map(|ctx| ctx.cancel.clone()))
+}
+
 /// `Err(CANCELLED)` once the client has cancelled.
 pub fn check() -> Result<(), String> {
     if cancelled() {

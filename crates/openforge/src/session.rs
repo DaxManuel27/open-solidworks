@@ -253,6 +253,7 @@ impl Session {
     /// Methods an open assembly answers; the rest stay with parts.
     fn for_assembly(method: &str) -> bool {
         method.starts_with("asm.")
+            || method.starts_with("display.")
             || matches!(
                 method,
                 "doc.info"
@@ -445,6 +446,17 @@ impl Session {
         }
         if method.starts_with("pmi.") {
             return self.pmi_request(method, params);
+        }
+        if method.starts_with("display.") {
+            let (display, created) =
+                crate::display::apply(&self.model.doc.display, method, params)?;
+            self.checkpoint();
+            self.model.doc.display = display;
+            let mut v = self.snapshot();
+            if let Some(id) = created {
+                v["created"] = json!(id);
+            }
+            return Ok(v);
         }
         match method {
             "assistant.tools" => Ok(crate::tools::assistant_catalog()),
@@ -1406,6 +1418,38 @@ impl Session {
                 if body.is_none() && meshes.is_empty() {
                     return Err(fail("there's nothing to export"));
                 }
+                if p.pmi
+                    && matches!(format, of_io::ExportFormat::Step)
+                    && (!model.doc.pmi.annotations.is_empty()
+                        || !model.doc.display.views3d.is_empty())
+                    && let Some(body) = body
+                {
+                    let out = of_model::pmi::step::to_step(&model.doc.pmi, state, model.doc.units);
+                    let views = of_model::pmi::step::views_to_step(
+                        &model.doc.display.views3d,
+                        &model.doc.pmi,
+                        &out,
+                    );
+                    let name = p
+                        .path
+                        .file_stem()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or("Part");
+                    let path = p
+                        .path
+                        .to_str()
+                        .ok_or_else(|| fail("the file path isn't valid UTF-8"))?;
+                    of_model::geom::write_step_pmi(&body.shape, name, &out.items, &views, path)
+                        .map_err(|e| fail(e.0))?;
+                    return Ok(json!({
+                        "path": p.path,
+                        "pmi": {
+                            "written": out.written.len(),
+                            "skipped": out.skipped,
+                            "views": views.len(),
+                        },
+                    }));
+                }
                 of_io::export_all(body.map(|b| &b.shape), &meshes, &p.path, format)
                     .map_err(fail)?;
                 Ok(json!({ "path": p.path }))
@@ -1462,8 +1506,48 @@ impl Session {
                 }));
                 self.model.doc.feature_mut(id).unwrap().name = data.source;
                 self.model.invalidate(id);
+                // Semantic PMI comes in on the imported faces.
+                let mut report = Value::Null;
+                if p.pmi && format == ImportFormat::Step {
+                    self.model.rebuild();
+                    let read = match (self.model.state().everything(), p.path.to_str()) {
+                        (Some(body), Some(path)) => {
+                            of_model::geom::read_step_pmi(path, &body.shape).map_err(|e| e.0)
+                        }
+                        _ => Ok(of_model::geom::StepPmiFile::default()),
+                    };
+                    match read {
+                        Ok(file) if !file.items.is_empty() || !file.views.is_empty() => {
+                            let mut pmi = self.model.doc.pmi.clone();
+                            let got = of_model::pmi::step::from_step(
+                                &file.items,
+                                self.model.state(),
+                                &mut pmi,
+                            );
+                            if !got.added.is_empty() {
+                                self.model.doc.pmi = pmi;
+                            }
+                            let views = of_model::pmi::step::views_from_step(
+                                &file.views,
+                                &got,
+                                &mut self.model.doc.display,
+                            );
+                            report = json!({
+                                "added": got.added.len(),
+                                "features": got.features.len(),
+                                "views": views.len(),
+                                "skipped": got.skipped,
+                            });
+                        }
+                        Ok(_) => {}
+                        Err(e) => report = json!({ "added": 0, "error": e }),
+                    }
+                }
                 let mut v = self.full()?;
                 v["id"] = json!(id);
+                if !report.is_null() {
+                    v["pmi_import"] = report;
+                }
                 Ok(v)
             }
             "hole.sizes" => {

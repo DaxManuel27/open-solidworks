@@ -323,35 +323,62 @@ pub struct Thickness {
     pub accuracy: f64,
 }
 
-/// Run `f` over `0..n` on every core, in batches so progress is reported
-/// and cancellation checked between them.
+/// Run `f` over `0..n` on every core. Workers take small chunks from a
+/// shared queue and stop as soon as the request is cancelled; this thread
+/// reports progress meanwhile.
 fn parallel<T: Send + Default + Clone>(
     n: usize,
     message: &str,
     f: impl Fn(usize) -> T + Sync,
 ) -> Result<Vec<T>, String> {
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    const CHUNK: usize = 64;
     let threads = std::thread::available_parallelism()
         .map(|n| n.get())
         .unwrap_or(4)
         .clamp(1, 32);
+    progress::check()?;
+    let cancel = progress::cancel_flag();
+    let stop = AtomicBool::new(false);
+    let done = AtomicUsize::new(0);
     let mut out = vec![T::default(); n];
-    let batch = 16384;
-    for (b, chunk) in out.chunks_mut(batch).enumerate() {
-        progress::check()?;
-        progress::report((b * batch) as f64 / n.max(1) as f64, message);
-        let base = b * batch;
-        let per = chunk.len().div_ceil(threads);
-        std::thread::scope(|scope| {
-            for (k, part) in chunk.chunks_mut(per.max(1)).enumerate() {
-                let f = &f;
-                scope.spawn(move || {
-                    for (i, slot) in part.iter_mut().enumerate() {
-                        *slot = f(base + k * per + i);
+    let queue = Mutex::new(out.chunks_mut(CHUNK).enumerate());
+    std::thread::scope(|scope| {
+        for _ in 0..threads {
+            scope.spawn(|| {
+                loop {
+                    if stop.load(Ordering::Relaxed) {
+                        return;
                     }
-                });
+                    let Some((c, chunk)) = queue.lock().map_or(None, |mut q| q.next()) else {
+                        return;
+                    };
+                    for (i, slot) in chunk.iter_mut().enumerate() {
+                        // Each item can be slow; stop between them.
+                        if stop.load(Ordering::Relaxed) {
+                            return;
+                        }
+                        *slot = f(c * CHUNK + i);
+                    }
+                    done.fetch_add(chunk.len(), Ordering::Relaxed);
+                }
+            });
+        }
+        // Report and watch for cancellation until the workers finish.
+        while done.load(Ordering::Relaxed) < n {
+            if cancel.as_ref().is_some_and(|c| c.load(Ordering::Relaxed)) {
+                stop.store(true, Ordering::Relaxed);
+                return;
             }
-        });
-    }
+            progress::report(
+                done.load(Ordering::Relaxed) as f64 / n.max(1) as f64,
+                message,
+            );
+            std::thread::sleep(std::time::Duration::from_millis(30));
+        }
+    });
+    progress::check()?;
     Ok(out)
 }
 
@@ -373,9 +400,12 @@ pub fn thickness(
     }
     progress::report(0.0, "Tessellating");
     let mut mesh = field_mesh(shape, precision)?;
+    progress::check()?;
     refine(&mut mesh, sample_spacing(shape, precision));
+    progress::check()?;
     let tri = mesh.trimesh();
     let bvh = Bvh::new(&tri);
+    progress::check()?;
     let size = shape.bbox().map(|b| b.diagonal()).unwrap_or(100.0);
     let eps = (size * 1e-6).max(1e-6);
     let ray = |p: DVec3, inward: DVec3| -> f64 {

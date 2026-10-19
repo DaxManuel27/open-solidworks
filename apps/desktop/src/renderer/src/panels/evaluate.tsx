@@ -623,6 +623,15 @@ interface Comparison {
   faces: [number, number]
   only_a: number
   only_b: number
+  /** Annotation changes from the other part to this one. */
+  pmi?: {
+    change: 'added' | 'removed' | 'changed'
+    kind: string
+    label: string
+    a: number | null
+    b: number | null
+    fields?: { field: string; from: string; to: string }[]
+  }[]
 }
 
 export function CompareDocumentsPanel() {
@@ -693,6 +702,31 @@ export function CompareDocumentsPanel() {
               </div>
             ))}
           </Section>
+          {result.pmi && (
+            <Section title={`PMI (${result.pmi.length} changed)`}>
+              {result.pmi.length === 0 && <div className="hint">The annotations are the same.</div>}
+              {result.pmi.map((c, i) => (
+                <div
+                  key={i}
+                  className={`change-row ${c.change}`}
+                  title={c.b !== null ? 'Select it in this part' : undefined}
+                  onClick={() => c.b !== null && useStore.getState().selectPmi(c.b)}
+                >
+                  <span>{c.change}</span>
+                  <span>
+                    {c.label || c.kind.replace('_', ' ')}
+                    {c.fields
+                      ?.filter((f) => f.field !== 'text')
+                      .map((f) => (
+                        <div key={f.field} className="hint">
+                          {f.field}: {f.from || '—'} → {f.to || '—'}
+                        </div>
+                      ))}
+                  </span>
+                </div>
+              ))}
+            </Section>
+          )}
           {result.properties.length > 0 && (
             <Section title="Properties">
               <table className="results">

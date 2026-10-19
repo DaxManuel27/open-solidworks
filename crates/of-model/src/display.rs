@@ -60,6 +60,7 @@ impl Pose {
 /// Model display styles.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
+#[schemars(rename = "ModelDisplayStyle")]
 pub enum DisplayStyle {
     #[default]
     ShadedWithEdges,
@@ -451,6 +452,21 @@ pub struct View3d {
     pub thumbnail: Option<String>,
 }
 
+impl View3d {
+    /// Annotation IDs the view shows, given each annotation's view: those
+    /// listed, else its annotation view's, else all.
+    pub fn shown(&self, placed: &[(u32, Option<u32>)]) -> Vec<u32> {
+        if !self.annotations.is_empty() {
+            return self.annotations.clone();
+        }
+        placed
+            .iter()
+            .filter(|(_, view)| self.annotation_view.is_none() || *view == self.annotation_view)
+            .map(|(id, _)| *id)
+            .collect()
+    }
+}
+
 /// Output of a final render.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct RenderSettings {
@@ -732,5 +748,25 @@ mod tests {
         };
         assert_eq!(d.take_id(), 4);
         assert_eq!(d.take_id(), 5);
+    }
+}
+
+#[cfg(test)]
+mod view_tests {
+    use super::*;
+
+    #[test]
+    fn a_view_shows_its_annotation_view() {
+        let mut v: View3d = serde_json::from_value(serde_json::json!({
+            "id": 1, "name": "A", "annotation_view": 2,
+            "pose": { "position": [0, 0, 10], "target": [0, 0, 0], "up": [0, 1, 0] }
+        }))
+        .unwrap();
+        let all = [(5, Some(1)), (6, Some(2)), (7, None)];
+        assert_eq!(v.shown(&all), vec![6]);
+        v.annotation_view = None;
+        assert_eq!(v.shown(&all), vec![5, 6, 7]);
+        v.annotations = vec![7];
+        assert_eq!(v.shown(&all), vec![7]);
     }
 }

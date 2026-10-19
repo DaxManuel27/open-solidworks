@@ -107,6 +107,10 @@ pub struct ImportFile {
     /// units scale and the facet limit.
     #[serde(default)]
     pub mesh: Option<of_model::meshes::MeshImport>,
+    /// STEP: bring in the file's semantic PMI (dimensions, tolerances,
+    /// datums) as annotations on the imported faces.
+    #[serde(default = "yes")]
+    pub pmi: bool,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -123,6 +127,10 @@ pub struct Export {
     /// Configuration ID; omitted exports the active configuration.
     #[schemars(range(min = 1))]
     pub configuration: Option<u32>,
+    /// STEP: write the part's PMI as semantic AP242 PMI with its
+    /// presentation. Annotations STEP can't carry are listed in `pmi.skipped`.
+    #[serde(default = "yes")]
+    pub pmi: bool,
     #[serde(default)]
     #[schemars(skip)]
     pub format: Option<of_io::ExportFormat>,

@@ -26,6 +26,75 @@ fn d2(p: P2) -> DVec2 {
     DVec2::from(p)
 }
 
+/// A PMI dimension's geometry and text, from the part's annotations.
+fn pmi_measure(
+    part: &of_assembly::cache::Part,
+    id: u32,
+) -> Result<(Measure, dims::ValueText), String> {
+    use of_model::pmi::AnnotationKind3d;
+    let doc = part.doc();
+    let a = doc
+        .pmi
+        .annotation(id)
+        .ok_or_else(|| format!("annotation {id} no longer exists"))?;
+    let laid = of_model::pmi::evaluate::evaluate(&doc.pmi, part.state(), doc.units);
+    let s = laid
+        .annotations
+        .iter()
+        .find(|x| x.id == id)
+        .ok_or_else(|| format!("annotation {id} no longer exists"))?;
+    if s.dangling {
+        return Err(s
+            .error
+            .clone()
+            .unwrap_or_else(|| "its geometry is missing".into()));
+    }
+    let mut lines = s.text.iter();
+    let text = dims::ValueText {
+        main: lines.next().cloned().unwrap_or_default(),
+        stack: None,
+        after: String::new(),
+        below: lines.cloned().collect::<Vec<_>>().join(" "),
+        boxed: s.boxed,
+    };
+    if let Some([a3, b3]) = s.ends {
+        let (a3, b3) = (DVec3::from_array(a3), DVec3::from_array(b3));
+        let dir = (b3 - a3).normalize_or_zero();
+        if dir != DVec3::ZERO {
+            return Ok((Measure::Linear { a: a3, b: b3, dir }, text));
+        }
+    }
+    let AnnotationKind3d::Size { feature, .. } = &a.kind else {
+        return Err("only distances and sizes show as drawing dimensions".into());
+    };
+    let f = laid
+        .features
+        .iter()
+        .find(|x| x.id == *feature)
+        .ok_or("its feature is missing")?;
+    // A pattern's size is its first member's.
+    let f = doc
+        .pmi
+        .feature(*feature)
+        .and_then(|x| x.members.first())
+        .and_then(|m| laid.features.iter().find(|x| x.id == *m))
+        .unwrap_or(f);
+    let (radius, diameter) = match (f.sizes.get("diameter"), f.sizes.get("radius")) {
+        (Some(d), _) => (d / 2.0, true),
+        (None, Some(r)) => (*r, false),
+        _ => return Err("this size shows only in 3D".into()),
+    };
+    Ok((
+        Measure::Radial {
+            center: DVec3::from_array(f.anchor),
+            radius,
+            axis: DVec3::from_array(f.direction),
+            diameter,
+        },
+        text,
+    ))
+}
+
 /// A model dimension's geometry, worked out from the part.
 fn model_measure(part: &of_assembly::cache::Part, key: &str) -> Result<Measure, String> {
     let doc = part.doc();
@@ -1262,7 +1331,7 @@ impl Drawing {
                 }
                 Ok(())
             }
-            DimKind::Model { view, key } => {
+            DimKind::Model { view, .. } | DimKind::Pmi { view, .. } => {
                 let r = self.resolve(sheet, *view)?;
                 let path = self.model_path(&r.model);
                 if crate::model::is_assembly(&path) {
@@ -1271,7 +1340,15 @@ impl Drawing {
                 let part =
                     self.sources
                         .part(&path, r.model.configuration, r.model.flat.is_some())?;
-                let m = model_measure(&part, key)?;
+                // PMI brings its own text, tolerance included.
+                let (m, fixed) = match &d.kind {
+                    DimKind::Pmi { annotation, .. } => {
+                        let (m, t) = pmi_measure(&part, *annotation)?;
+                        (m, Some(t))
+                    }
+                    DimKind::Model { key, .. } => (model_measure(&part, key)?, None),
+                    _ => unreachable!(),
+                };
                 let anchor = measure_anchor(&m, &r);
                 let at = DVec2::new(anchor[0] + d.at[0], anchor[1] + d.at[1]);
                 let l = view_only(r);
@@ -1279,7 +1356,9 @@ impl Drawing {
                     Measure::Linear { a, b, dir } => {
                         let (sa, sb) = (d2(l.sheet(a)), d2(l.sheet(b)));
                         let u = d2(p(l.view.frame.project(dir))).normalize_or(DVec2::X);
-                        let t = value_text(d, m.value(), &std, false, m.value());
+                        let t = fixed
+                            .clone()
+                            .unwrap_or_else(|| value_text(d, m.value(), &std, false, m.value()));
                         dims::draw_linear(&mut pt, sa, sb, u, at, &t, d.arrows);
                     }
                     Measure::Radial {
@@ -1289,7 +1368,9 @@ impl Drawing {
                         diameter,
                     } => {
                         let dd = with_prefix(if diameter { "⌀" } else { "R" });
-                        let t = value_text(&dd, m.value(), &std, false, m.value());
+                        let t = fixed
+                            .clone()
+                            .unwrap_or_else(|| value_text(&dd, m.value(), &std, false, m.value()));
                         if axis_side_on(&l, axis) {
                             let across =
                                 l.view.frame.toward.cross(axis).normalize_or(l.view.frame.x);
@@ -2092,6 +2173,215 @@ impl Drawing {
                 }
             }
         }
+        if opts.pmi && !doc.pmi.annotations.is_empty() {
+            use of_model::pmi::{AnnotationKind3d, Target};
+            let laid = of_model::pmi::evaluate::evaluate(&doc.pmi, part.state(), doc.units);
+            // PMI already on the drawing isn't imported again.
+            let mut shown: Vec<u32> = self
+                .doc
+                .sheets
+                .iter()
+                .flat_map(|s| s.annotations.iter())
+                .filter_map(|a| match &a.kind {
+                    AnnotationKind::Dimension(d) => match d.kind {
+                        DimKind::Pmi { annotation, .. } => Some(annotation),
+                        _ => None,
+                    },
+                    _ => None,
+                })
+                .collect();
+            // Frames by rows and face, datum flags by letter.
+            let existing_frames: Vec<(Vec<crate::symbols::GtolRow>, Option<of_model::Ref>)> = self
+                .doc
+                .sheets
+                .iter()
+                .flat_map(|s| s.annotations.iter())
+                .filter_map(|a| match &a.kind {
+                    AnnotationKind::Gtol { rows, leader, .. } => Some((
+                        rows.clone(),
+                        match leader {
+                            Some(Anchor::Model { target, .. }) => {
+                                Some(target.entity.entity.clone())
+                            }
+                            _ => None,
+                        },
+                    )),
+                    _ => None,
+                })
+                .collect();
+            let existing_datums: Vec<String> = self
+                .doc
+                .sheets
+                .iter()
+                .flat_map(|s| s.annotations.iter())
+                .filter_map(|a| match &a.kind {
+                    AnnotationKind::DatumFeature { label, .. } => Some(label.clone()),
+                    _ => None,
+                })
+                .collect();
+            let face_of = |t: &Target| -> Option<of_model::Ref> {
+                match t {
+                    Target::Topology { reference } => Some(reference.clone()),
+                    Target::Feature { id } => {
+                        let f = doc.pmi.feature(*id)?;
+                        f.faces.first().cloned().or_else(|| {
+                            f.members
+                                .first()
+                                .and_then(|m| doc.pmi.feature(*m))
+                                .and_then(|m| m.faces.first().cloned())
+                        })
+                    }
+                    Target::Component { .. } => None,
+                }
+            };
+            let mut labels: std::collections::HashMap<u32, usize> = Default::default();
+            for a in &doc.pmi.annotations {
+                if a.hidden || shown.contains(&a.id) {
+                    continue;
+                }
+                let Some(s) = laid.annotations.iter().find(|x| x.id == a.id) else {
+                    continue;
+                };
+                if s.dangling {
+                    continue;
+                }
+                let normal = DVec3::from_array(s.normal).normalize_or_zero();
+                // Its annotation view's direction picks the drawing view.
+                let facing = |r: &Resolved| {
+                    normal != DVec3::ZERO && r.frame.toward.dot(normal).abs() > 0.999
+                };
+                let kind = match &a.kind {
+                    AnnotationKind3d::Location { .. } | AnnotationKind3d::Size { .. } => {
+                        let Ok((m, _)) = pmi_measure(&part, a.id) else {
+                            continue;
+                        };
+                        let fits = |r: &Resolved| trueness(&m, r) > 0.999;
+                        let Some((vid, r, _)) = cands
+                            .iter()
+                            .find(|(_, r, _)| fits(r) && facing(r))
+                            .or_else(|| cands.iter().find(|(_, r, _)| fits(r)))
+                        else {
+                            continue;
+                        };
+                        let at = default_at(&m, r, boxes.get(vid).copied(), |side| {
+                            let k = stacked.entry((*vid, side[0], side[1])).or_default();
+                            *k += 1;
+                            *k - 1
+                        });
+                        let anchor = measure_anchor(&m, r);
+                        let dim = Dimension::new(
+                            DimKind::Pmi {
+                                view: *vid,
+                                annotation: a.id,
+                            },
+                            [at[0] - anchor[0], at[1] - anchor[1]],
+                        );
+                        shown.push(a.id);
+                        out.push(Annotation {
+                            id: alloc(),
+                            attach: Some(*vid),
+                            layer: None,
+                            kind: AnnotationKind::Dimension(Box::new(dim)),
+                        });
+                        continue;
+                    }
+                    AnnotationKind3d::Gtol {
+                        target,
+                        rows,
+                        above,
+                    } => (face_of(target), Some((rows.clone(), above.clone())), None),
+                    AnnotationKind3d::Datum { label, target } => {
+                        (face_of(target), None, Some(label.clone()))
+                    }
+                    AnnotationKind3d::Note { text, .. } => {
+                        let Some((vid, r, _)) = cands
+                            .iter()
+                            .find(|(_, r, _)| facing(r))
+                            .or_else(|| cands.first())
+                        else {
+                            continue;
+                        };
+                        let k = labels.entry(*vid).or_default();
+                        *k += 1;
+                        let corner = boxes
+                            .get(vid)
+                            .map_or(r.origin, |b| DVec2::new(b[0][0], b[0][1]));
+                        out.push(Annotation {
+                            id: alloc(),
+                            attach: Some(*vid),
+                            layer: None,
+                            kind: AnnotationKind::Note {
+                                at: [corner.x, corner.y - 6.0 * *k as f64],
+                                text: text.clone(),
+                                height: None,
+                                leader: None,
+                                jog: false,
+                                border: Default::default(),
+                                angle: 0.0,
+                            },
+                        });
+                        continue;
+                    }
+                    _ => continue,
+                };
+                let (Some(face), frame, datum) = kind else {
+                    continue;
+                };
+                let already = match (&frame, &datum) {
+                    (Some((rows, _)), _) => existing_frames
+                        .iter()
+                        .any(|(r, f)| r == rows && f.as_ref() == Some(&face)),
+                    (None, Some(label)) => existing_datums.contains(label),
+                    _ => true,
+                };
+                if already {
+                    continue;
+                }
+                let Some((vid, r, _)) = cands
+                    .iter()
+                    .find(|(_, r, _)| facing(r))
+                    .or_else(|| cands.first())
+                else {
+                    continue;
+                };
+                let point = DVec3::from_array(s.anchor);
+                let on_view = r.frame.project(point);
+                let sheet = DVec2::from(r.to_sheet(on_view));
+                let k = labels.entry(*vid).or_default();
+                *k += 1;
+                let at = sheet + DVec2::new(12.0, 8.0 + 9.0 * (*k - 1) as f64);
+                let anchor = Anchor::Model {
+                    target: ViewRef {
+                        view: *vid,
+                        entity: CompRef {
+                            component: Vec::new(),
+                            entity: face,
+                        },
+                    },
+                    at: on_view.to_array(),
+                };
+                let kind = match (frame, datum) {
+                    (Some((rows, above)), _) => AnnotationKind::Gtol {
+                        at: at.to_array(),
+                        leader: Some(anchor),
+                        rows,
+                        above,
+                    },
+                    (None, Some(label)) => AnnotationKind::DatumFeature {
+                        at: at.to_array(),
+                        label,
+                        target: anchor,
+                    },
+                    _ => continue,
+                };
+                out.push(Annotation {
+                    id: alloc(),
+                    attach: Some(*vid),
+                    layer: None,
+                    kind,
+                });
+            }
+        }
         Ok(out)
     }
 
@@ -2408,6 +2698,11 @@ pub struct ModelItems {
     /// Centerlines and center marks of cylinders.
     #[serde(default)]
     pub axes: bool,
+    /// The part's 3D annotations (PMI): dimensions with their tolerances,
+    /// geometric tolerances, datums and notes, each in the view facing its
+    /// annotation view.
+    #[serde(default = "yes")]
+    pub pmi: bool,
 }
 
 fn yes() -> bool {
@@ -2421,6 +2716,7 @@ impl Default for ModelItems {
             hole_callouts: true,
             threads: true,
             axes: false,
+            pmi: true,
         }
     }
 }
@@ -2849,7 +3145,7 @@ pub fn picks_of(k: &DimKind) -> Vec<&Pick> {
         DimKind::Baseline { base, points, .. } => std::iter::once(base).chain(points).collect(),
         DimKind::Chain { points, .. } => points.iter().collect(),
         DimKind::AngularRunning { base, lines } => std::iter::once(base).chain(lines).collect(),
-        DimKind::Model { .. } => Vec::new(),
+        DimKind::Model { .. } | DimKind::Pmi { .. } => Vec::new(),
     }
 }
 

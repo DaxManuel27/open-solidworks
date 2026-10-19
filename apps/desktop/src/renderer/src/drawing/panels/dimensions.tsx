@@ -459,7 +459,7 @@ export function SmartDimensionPanel({ variant = 'smart' }: { variant?: string })
   )
 }
 
-/** Import model dimensions, hole callouts, thread callouts and axes. */
+/** Import model dimensions, hole callouts, thread callouts, axes and PMI. */
 export function ModelItemsPanel() {
   const sheet = useSheet()
   const selected = useDrawing((s) => s.selection)
@@ -476,6 +476,7 @@ export function ModelItemsPanel() {
     hole_callouts: true,
     threads: true,
     axes: false,
+    pmi: true,
   })
   const ok = async () => {
     if (!sheet) return
@@ -524,6 +525,11 @@ export function ModelItemsPanel() {
         label="Centerlines and center marks"
         value={items.axes}
         onChange={(axes) => setItems({ ...items, axes })}
+      />
+      <Check
+        label="3D annotations (PMI) with their tolerances"
+        value={items.pmi}
+        onChange={(pmi) => setItems({ ...items, pmi })}
       />
       <small>
         Each dimension goes into the view that shows it truest, once per drawing. Imported

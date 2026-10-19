@@ -122,3 +122,23 @@ pub fn read_step_assembly(path: &str) -> Result<Vec<StepInstance>> {
     }
     Ok(out)
 }
+
+/// A PMI item, saved view and file in STEP AP242; see [`ffi::StepPmi`].
+pub use ffi::{StepPmi, StepPmiFile, StepView};
+
+/// Write a part with semantic PMI and saved views as STEP AP242.
+pub fn write_step_pmi(
+    shape: &Shape,
+    name: &str,
+    items: &[StepPmi],
+    views: &[StepView],
+    path: &str,
+) -> Result<()> {
+    Ok(ffi::step_write_pmi(&shape.0, name, items, views, path)?)
+}
+
+/// Read a STEP file's PMI and saved views, with faces as indices into
+/// `target`.
+pub fn read_step_pmi(path: &str, target: &Shape) -> Result<StepPmiFile> {
+    Ok(ffi::step_read_pmi(path, &target.0)?)
+}

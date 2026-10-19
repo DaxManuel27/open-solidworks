@@ -48,6 +48,30 @@ impl Core {
         self.stdin.flush().unwrap();
     }
 
+    /// Read until `id` reports progress with this message prefix.
+    fn wait_progress(&mut self, id: u64, prefix: &str) {
+        loop {
+            let mut line = String::new();
+            self.stdout.read_line(&mut line).unwrap();
+            let msg: Value = serde_json::from_str(&line).unwrap();
+            assert_eq!(
+                msg["method"], "$/progress",
+                "finished before reporting: {msg}"
+            );
+            let p = &msg["params"];
+            let message = p["message"].as_str().unwrap().to_string();
+            let mine = p["id"].as_u64() == Some(id);
+            self.progress.push((
+                p["id"].as_u64().unwrap(),
+                p["fraction"].as_f64().unwrap(),
+                message.clone(),
+            ));
+            if mine && message.starts_with(prefix) {
+                return;
+            }
+        }
+    }
+
     /// The response to `id`, collecting progress on the way.
     fn wait(&mut self, id: u64) -> Value {
         loop {
@@ -220,22 +244,31 @@ fn analyses_answer_over_rpc_and_cache() {
 fn long_requests_report_progress_and_cancel() {
     let mut core = Core::start();
     rounded_block(&mut core);
-    // Fine sphere thickness takes a while: long enough to report progress.
+    // Fine sphere thickness takes minutes; cancel it while it measures.
     let id = core.send(
         "doc.analysis",
         json!({"analysis": {"type": "thickness", "target": 5, "method": "sphere", "precision": 1.0}}),
     );
+    core.wait_progress(id, "Measuring");
+    let asked = std::time::Instant::now();
     core.cancel(id);
     let msg = core.wait(id);
     assert_eq!(msg["error"]["data"]["code"], "E_CANCELLED", "{msg}");
+    assert!(
+        asked.elapsed().as_secs_f64() < 2.0,
+        "cancel took {:?}",
+        asked.elapsed()
+    );
     // Nothing changed and the core keeps answering.
     let info = core.ok("doc.info", json!({}));
     assert_eq!(info["features"].as_array().unwrap().len(), 3);
     // Cancelling something already finished does nothing.
     core.cancel(1);
+    // Coarser: long enough to pass the first-report delay (100 ms), short
+    // enough that the suite stays quick.
     let id = core.send(
         "doc.analysis",
-        json!({"analysis": {"type": "thickness", "target": 5, "method": "sphere", "precision": 0.8}}),
+        json!({"analysis": {"type": "thickness", "target": 5, "method": "ray", "precision": 0.6}}),
     );
     let done = core.wait(id);
     assert!(done.get("error").is_none(), "{done}");
@@ -313,4 +346,70 @@ fn auto_tolerance_fully_constrains_and_undoes() {
     core.ok("doc.undo", json!({}));
     let s = core.ok("pmi.state", json!({}));
     assert_eq!(s["annotations"].as_array().unwrap().len(), 0);
+}
+
+#[test]
+fn step_export_and_import_carry_pmi_and_views() {
+    let dir = std::env::temp_dir().join(format!("of-step-pmi-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("block.step");
+    let mut core = Core::start();
+    rounded_block(&mut core);
+    core.ok("pmi.auto_scheme", json!({}));
+    core.ok(
+        "pmi.add_annotation",
+        json!({"annotation": {"type": "note", "text": "DEBURR"}}),
+    );
+    core.ok(
+        "display.view3d.add",
+        json!({"name": "Front", "annotation_view": 1, "pose": {"position": [0, 0, 300], "target": [0, 0, 0], "up": [0, 1, 0], "height": 80}}),
+    );
+    let before_state = core.ok("pmi.state", json!({}));
+    let before = before_state["annotations"].as_array().unwrap().len();
+    let text = |v: &Value| -> Vec<String> {
+        let mut t: Vec<String> = v["annotations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|a| a["kind"] != "note" && a["kind"] != "datum")
+            .map(|a| format!("{} {}", a["kind"], a["text"]))
+            .collect();
+        t.sort();
+        t
+    };
+    let out = core.ok("export", json!({"path": path}));
+    // The note can't go, nor datum C, which no tolerance refers to.
+    let pmi = &out["pmi"];
+    let skipped: Vec<&str> = pmi["skipped"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["kind"].as_str().unwrap())
+        .collect();
+    assert_eq!(skipped, ["note", "datum"], "{out}");
+    let written = pmi["written"].as_u64().unwrap() as usize;
+    assert_eq!(written, before - 2, "{out}");
+    assert_eq!(pmi["views"], 1);
+
+    core.ok("doc.new", json!({}));
+    let r = core.ok("import", json!({"path": path}));
+    let report = &r["pmi_import"];
+    assert!(report["skipped"].as_array().unwrap().is_empty(), "{report}");
+    assert_eq!(report["views"], 1, "{report}");
+    let s = core.ok("pmi.state", json!({}));
+    let annotations = s["annotations"].as_array().unwrap();
+    assert_eq!(annotations.len(), written);
+    assert_eq!(text(&s), text(&before_state));
+    assert!(annotations.iter().all(|a| a["dangling"] == false), "{s}");
+    let views = r["display"]["views3d"].as_array().unwrap();
+    assert_eq!(views[0]["name"], "Front");
+    assert!(!views[0]["annotations"].as_array().unwrap().is_empty());
+    // Undo removes the import with its PMI and views together.
+    let u = core.ok("doc.undo", json!({}));
+    assert!(
+        u["display"]["views3d"]
+            .as_array()
+            .is_none_or(|v| v.is_empty())
+    );
+    std::fs::remove_dir_all(&dir).ok();
 }

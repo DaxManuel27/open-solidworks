@@ -131,7 +131,7 @@ fn row(c: Characteristic, tol: f64, diameter: bool, datums: &[String]) -> GtolRo
     }
 }
 
-fn format_tol(t: f64) -> String {
+pub(crate) fn format_tol(t: f64) -> String {
     let s = format!("{t:.3}");
     s.trim_end_matches('0').trim_end_matches('.').to_string()
 }

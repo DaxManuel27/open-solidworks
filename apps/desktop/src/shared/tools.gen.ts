@@ -509,6 +509,38 @@ export type AnnotationKind =
     tolerance_precision?: number | null
   }
   | {
+    type: 'dimension'
+    dim: 'pmi'
+    /**
+     * Where the value text goes, sheet mm: relative to the annotation's
+     * view when it has one; for imported model dimensions, relative to the
+     * middle of what they measure (so they follow model changes). The
+     * dimension line passes through it.
+     */
+    at: [number, number]
+    view: number
+    annotation: number
+    arrows?: Arrows
+    /** A second line of text under the value. */
+    below?: string
+    /** Also show the value in inches; the standard decides when unset. */
+    dual?: boolean | null
+    /** A radius whose center is off the sheet: jogged dimension line. */
+    foreshortened?: boolean
+    /** An inspection dimension: value in a rounded frame. */
+    inspection?: boolean
+    /** A reference dimension: value in parentheses. */
+    parentheses?: boolean
+    /** Decimal places of the value; the standard's when unset. */
+    precision?: number | null
+    prefix?: string
+    suffix?: string
+    /** Replaces the value; `<DIM>` stands for it. */
+    text?: string | null
+    tolerance?: Tolerance
+    tolerance_precision?: number | null
+  }
+  | {
     type: 'balloon'
     at: [number, number]
     leader: Anchor
@@ -977,6 +1009,17 @@ export type CalculationRange = {
   to: number
   /** The allowance as a length, such as `angle * (radius + 0.44 * thickness)`. */
   formula: string
+}
+
+/** A camera pose: where it is, what it looks at and which way is up. */
+export type CameraPose = {
+  position: [number, number, number]
+  target: [number, number, number]
+  up: [number, number, number]
+  /** Vertical field of view, radians, for perspective. */
+  fov?: number | null
+  /** Visible height at the target, mm, for orthographic views. */
+  height?: number | null
 }
 
 /** Which way an end cap's thickness goes. */
@@ -3977,12 +4020,21 @@ export type MirrorItem = {
 
 export type MirrorPosition = 'center_of_mass' | 'bounding_box' | 'origin'
 
+/** Model display styles. */
+export type ModelDisplayStyle = 'shaded_with_edges' | 'shaded' | 'hidden_lines_removed' | 'hidden_lines_visible' | 'wireframe'
+
 /** Which model items to import. */
 export type ModelItems = {
   /** Centerlines and center marks of cylinders. */
   axes?: boolean
   dimensions?: boolean
   hole_callouts?: boolean
+  /**
+   * The part's 3D annotations (PMI): dimensions with their tolerances,
+   * geometric tolerances, datums and notes, each in the view facing its
+   * annotation view.
+   */
+  pmi?: boolean
   threads?: boolean
 }
 
@@ -4628,6 +4680,21 @@ export type ScaleAbout =
 
 export type SectionKind = 'full' | 'half' | 'aligned'
 
+/** One section plane, by reference or explicit. */
+export type SectionPlane = {
+  /** Keep the other side. */
+  flip?: boolean
+  normal?: [number, number, number] | null
+  /** Offset along the normal, mm. */
+  offset?: number
+  /** Explicit plane when there's no reference: origin and normal. */
+  origin?: [number, number, number] | null
+  /** A plane or planar face to section on. */
+  reference?: Ref | null
+  /** Rotations about the plane's X and Y, radians. */
+  rotation?: [number, number]
+}
+
 /** What to take section properties of. */
 export type SectionTarget =
   | {
@@ -4642,6 +4709,20 @@ export type SectionTarget =
     type: 'plane'
     plane: Ref
   }
+
+/** A live cutaway. */
+export type SectionView = {
+  /** Make real cut faces that can be picked and measured. */
+  by_geometry?: boolean
+  cap_color?: [number, number, number] | null
+  /** Draw caps over cut faces. */
+  caps?: boolean
+  /** Bodies left uncut. */
+  exclude?: string[]
+  planes?: SectionPlane[]
+  /** A box region to keep instead of planes: min and max corners. */
+  zonal?: [[number, number, number], [number, number, number]] | null
+}
 
 export type SensorKind =
   | {
@@ -5401,6 +5482,59 @@ export interface ToolArgs {
     detail?: 'summary' | 'full'
     name?: string | null
   }
+  /** Capture a 3D view for model-based definition: camera, display style, configuration, hidden bodies, section and the annotations shown (an annotation view's, or listed IDs). 3D views go into 3D PDFs and STEP AP242 as saved views. Works in parts and assemblies; never rebuilds. */
+  add_3d_view: {
+    /** The camera: from the viewport when the user captures a view. */
+    pose: CameraPose
+    annotation_view?: number | null
+    /**
+     * Annotation IDs shown. Leave empty and set `annotation_view` to show
+     * that annotation view's annotations as they change.
+     */
+    annotations?: number[]
+    /** Configuration shown; the active one when omitted. */
+    configuration?: number | null
+    /** `full` returns the untrimmed result; the default `summary` omits bulky snapshot fields. */
+    detail?: 'summary' | 'full'
+    hidden?: string[]
+    /** Defaults to "3D View N". */
+    name?: string | null
+    /** Offered when publishing a 3D PDF. */
+    publish?: boolean | null
+    section?: SectionView | null
+    style?: ModelDisplayStyle
+    /** PNG thumbnail, base64, for the 3D Views tab. */
+    thumbnail?: string | null
+  }
+  /** Change a 3D view: rename it, recapture its camera, or change what it shows. Omitted fields stay; null clears the section, configuration or annotation view. */
+  update_3d_view: {
+    id: number
+    annotation_view?: number | null
+    annotations?: number[] | null
+    configuration?: number | null
+    /** `full` returns the untrimmed result; the default `summary` omits bulky snapshot fields. */
+    detail?: 'summary' | 'full'
+    hidden?: string[] | null
+    name?: string | null
+    pose?: CameraPose | null
+    publish?: boolean | null
+    section?: SectionView | null
+    style?: ModelDisplayStyle | null
+    thumbnail?: string | null
+  }
+  /** Delete 3D views by ID. */
+  delete_3d_views: {
+    ids: number[]
+    /** `full` returns the untrimmed result; the default `summary` omits bulky snapshot fields. */
+    detail?: 'summary' | 'full'
+  }
+  /** Put 3D views in a new order, listing every view's ID once. The order is the 3D Views tab's and a 3D PDF's. */
+  reorder_3d_views: {
+    /** Every 3D view's ID, in the new order. */
+    ids: number[]
+    /** `full` returns the untrimmed result; the default `summary` omits bulky snapshot fields. */
+    detail?: 'summary' | 'full'
+  }
   /** Tolerance the whole part in one go: pick datums (the largest square planes, or a turned part's axis and end face), then size, locate and form every recognised feature, with geometric tolerances or plus/minus dimensions from the general tolerance. Recognises features first if none are. `replace` removes what an earlier run added. */
   auto_tolerance: {
     /** `full` returns the untrimmed result; the default `summary` omits bulky snapshot fields. */
@@ -5439,7 +5573,7 @@ export interface ToolArgs {
     /** The plane or face it follows. */
     plane?: Ref | null
   }
-  /** Compare the open part with another .ofp: changed custom properties, material and units; added, deleted and modified features; and volume, area and face counts with the volume only in each. */
+  /** Compare the open part with another .ofp: changed custom properties, material and units; added, deleted and modified features; volume, area and face counts with the volume only in each; and `pmi`: annotations added, removed or changed from the other part to this one, with the values that changed (matched by the faces they control). */
   compare_parts: {
     /** The other `.ofp` file. */
     path: string
@@ -5631,7 +5765,7 @@ export interface ToolArgs {
     /** Omitted saves to the path the part was opened from. */
     path?: string | null
   }
-  /** Export a configuration (default: active) to STEP, IGES or STL, chosen by extension. Fails while active features have errors. Hidden bodies are included. A part exported to .dxf writes its sheet metal flat patterns at true size (layers CUT, BEND_UP, BEND_DOWN, FORM, BEND_NOTES). An open drawing exports every sheet to .pdf or .dxf. */
+  /** Export a configuration (default: active) to STEP, IGES or STL, chosen by extension. Fails while active features have errors. Hidden bodies are included. STEP files carry the part's PMI as semantic AP242 PMI (dimensions, fits, geometric tolerances and datums on faces, with presentation) and its 3D views as saved views; `pmi.skipped` lists annotations STEP can't carry. A part exported to .dxf writes its sheet metal flat patterns at true size (layers CUT, BEND_UP, BEND_DOWN, FORM, BEND_NOTES). An open drawing exports every sheet to .pdf or .dxf. */
   export: {
     /**
      * `.step`, `.stp`, `.iges`, `.igs` or `.stl`; the extension picks the
@@ -5656,6 +5790,11 @@ export interface ToolArgs {
      * all side by side in one.
      */
     per_body?: boolean
+    /**
+     * STEP: write the part's PMI as semantic AP242 PMI with its
+     * presentation. Annotations STEP can't carry are listed in `pmi.skipped`.
+     */
+    pmi?: boolean
   }
   /** The weldment cut list: items of identical bodies (members by profile, length and end angles; sheet metal by blank; other bodies by shape) with quantity, folder and properties (DESCRIPTION, LENGTH, ANGLE1/2 in degrees, MASS kg, BLANK LENGTH/WIDTH, bounding sizes), the settings, and the weld folder (beads, total length mm, total mass kg). */
   cut_list: {
@@ -5726,7 +5865,7 @@ export interface ToolArgs {
     /** Import it into drawings with model items. */
     show?: boolean | null
   }
-  /** Import a STEP or IGES file, an STL, OBJ, OFF, PLY, 3MF or AMF mesh, or an XYZ/TXT/ASC point cloud as a new body feature. Open shells become surface bodies; meshes become graphics bodies unless `mesh.mode` asks for a surface or solid. */
+  /** Import a STEP or IGES file, an STL, OBJ, OFF, PLY, 3MF or AMF mesh, or an XYZ/TXT/ASC point cloud as a new body feature. Open shells become surface bodies; meshes become graphics bodies unless `mesh.mode` asks for a surface or solid. A STEP file's semantic PMI becomes annotations on the imported faces (features are recognised first) and its saved views become 3D views; `pmi_import` reports what came in and what didn't. */
   import: {
     path: string
     /** `full` returns the untrimmed result; the default `summary` omits bulky snapshot fields. */
@@ -5736,6 +5875,11 @@ export interface ToolArgs {
      * units scale and the facet limit.
      */
     mesh?: MeshImport | null
+    /**
+     * STEP: bring in the file's semantic PMI (dimensions, tolerances,
+     * datums) as annotations on the imported faces.
+     */
+    pmi?: boolean
   }
   /** Analyse the part without changing it: draft or undercut against a pull direction, mesh deviation, projected area, body comparison, curvature, wall thickness (thin or thick regions with areas), the angle between faces along edges, curvature combs, symmetry about a plane, or a draft angle field. Per-face results carry refs; field results are per-vertex values on a tessellation with min and max. */
   analysis: {
@@ -6346,6 +6490,10 @@ export const TOOL_METHODS = {
   update_pmi_annotation: 'pmi.update_annotation',
   delete_pmi: 'pmi.delete',
   add_pmi_feature: 'pmi.add_feature',
+  add_3d_view: 'display.view3d.add',
+  update_3d_view: 'display.view3d.update',
+  delete_3d_views: 'display.view3d.delete',
+  reorder_3d_views: 'display.view3d.reorder',
   auto_tolerance: 'pmi.auto_scheme',
   tolerance_status: 'pmi.status',
   pmi_settings: 'pmi.settings',
@@ -6464,6 +6612,10 @@ export const TOOL_EXAMPLES: { [K in ToolName]: ToolArgs[K][] } = {
   update_pmi_annotation: [{"hidden":true,"id":5}, {"at":[10,10,20],"id":5}],
   delete_pmi: [{"ids":[5]}],
   add_pmi_feature: [{"faces":[{"name":"2.end","type":"face"}],"feature":{"type":"plane"},"name":"Top"}],
+  add_3d_view: [{"annotation_view":1,"name":"Holes","pose":{"height":120,"position":[150,-150,150],"target":[0,0,0],"up":[0,0,1]}}, {"pose":{"height":120,"position":[150,-150,150],"target":[0,0,0],"up":[0,0,1]},"style":"shaded"}],
+  update_3d_view: [{"id":1,"name":"Datums"}, {"annotation_view":null,"annotations":[5],"id":1}],
+  delete_3d_views: [{"ids":[1]}],
+  reorder_3d_views: [{"ids":[1]}],
   auto_tolerance: [{}, {"replace":true,"tolerance_type":"plus_minus"}],
   tolerance_status: [{}],
   pmi_settings: [{"settings":{"general":{"class":"fine","type":"iso2768"},"standard":"iso"}}],

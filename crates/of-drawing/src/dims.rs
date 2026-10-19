@@ -124,6 +124,12 @@ pub enum DimKind {
         view: u32,
         key: String,
     },
+    /// A part's 3D annotation (PMI) shown in a view, with its tolerance;
+    /// it follows the model and the annotation as they change.
+    Pmi {
+        view: u32,
+        annotation: u32,
+    },
 }
 
 fn spacing() -> f64 {
@@ -217,7 +223,7 @@ impl Dimension {
             DimKind::Baseline { base, points, .. } => std::iter::once(base).chain(points).collect(),
             DimKind::Chain { points, .. } => points.iter().collect(),
             DimKind::AngularRunning { base, lines } => std::iter::once(base).chain(lines).collect(),
-            DimKind::Model { view, .. } => return vec![*view],
+            DimKind::Model { view, .. } | DimKind::Pmi { view, .. } => return vec![*view],
         };
         let mut v: Vec<u32> = picks.iter().map(|p| p.target.view).collect();
         v.dedup();
@@ -305,6 +311,7 @@ pub fn point_of(g: &Geo, w: Which) -> DVec3 {
 
 /// The text of a value with tolerance, prefix and suffix: main line and an
 /// optional stacked pair (upper, lower) set beside it.
+#[derive(Debug, Clone, Default)]
 pub struct ValueText {
     pub main: String,
     pub stack: Option<(String, String)>,

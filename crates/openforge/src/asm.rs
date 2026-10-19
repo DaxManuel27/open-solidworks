@@ -186,6 +186,16 @@ impl AsmSession {
     }
 
     fn handle_inner(&mut self, method: &str, params: Value) -> R {
+        if method.starts_with("display.") {
+            let (display, created) = crate::display::apply(&self.asm.doc.display, method, params)?;
+            self.checkpoint();
+            self.asm.doc.display = display;
+            let mut v = self.snapshot();
+            if let Some(id) = created {
+                v["created"] = json!(id);
+            }
+            return Ok(v);
+        }
         match method {
             "doc.info" | "asm.info" => self.full(),
             "doc.save" => {

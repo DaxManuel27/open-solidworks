@@ -1,7 +1,16 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import * as THREE from 'three'
 import { call } from '../core'
-import type { AsmScene, PlaneData, Ref, Scene, SketchView, Transform, Vec3 } from '../protocol'
+import type {
+  AsmScene,
+  PlaneData,
+  PmiState,
+  Ref,
+  Scene,
+  SketchView,
+  Transform,
+  Vec3,
+} from '../protocol'
 import { type AsmPick, type Pick, type PickKind, useStore } from '../store'
 import { formatAngle, formatLength, parseAngle, parseLength } from '../units'
 import { AssemblyView, type TriadHandle } from './assembly-view'
@@ -216,10 +225,11 @@ export function Viewport() {
     s.drawing ? undefined : s.assembly ? (s.assembly.pmi ?? undefined) : s.snapshot?.pmi,
   )
   const pmiSelection = useStore((s) => s.pmiSelection)
+  const shownPmi = useShownPmi(pmi)
   const annotationsHidden = useStore((s) => !!s.snapshot?.display?.hidden_types?.annotations)
   useEffect(() => {
-    engineRef.current?.setPmi(pmi ?? null, pmiSelection, annotationsHidden)
-  }, [pmi, pmiSelection, annotationsHidden])
+    engineRef.current?.setPmi(shownPmi ?? null, pmiSelection, annotationsHidden)
+  }, [shownPmi, pmiSelection, annotationsHidden])
 
   useEffect(() => {
     engineRef.current?.setFacets(facets)
@@ -841,4 +851,21 @@ function ValuePrompt({
       </button>
     </div>
   )
+}
+
+/** PMI with only the active 3D view's annotations, when one is shown. */
+function useShownPmi(pmi: PmiState | undefined): PmiState | undefined {
+  const active = useStore((s) => s.activeView3d)
+  const view = useStore((s) => {
+    const views = (s.assembly ? s.assembly.display : s.snapshot?.display)?.views3d
+    return active === null ? undefined : views?.find((v) => v.id === active)
+  })
+  return useMemo(() => {
+    if (!pmi || !view) return pmi
+    const ids = view.annotations?.length ? new Set(view.annotations) : null
+    const annotations = pmi.annotations.filter((a) =>
+      ids ? ids.has(a.id) : view.annotation_view === undefined || a.view === view.annotation_view,
+    )
+    return { ...pmi, annotations }
+  }, [pmi, view])
 }

@@ -776,6 +776,12 @@ export function ExportPanel() {
   const [ascii, setAscii] = useState(false)
   const [deviation, setDeviation] = useState(0.01)
   const [angle, setAngle] = useState(10)
+  const mbd = useStore(
+    (s) =>
+      (s.snapshot?.pmi?.annotations.length ?? 0) > 0 ||
+      (s.snapshot?.display?.views3d?.length ?? 0) > 0,
+  )
+  const [pmi, setPmi] = useState(true)
   const go = async () => {
     const base =
       path
@@ -798,14 +804,27 @@ export function ExportPanel() {
           }
         : {
             path: file,
+            pmi,
             format:
               kind === 'stl'
                 ? { format: 'stl', ascii, deviation, angle: (angle * Math.PI) / 180 }
                 : { format: kind },
           }
     try {
-      await call('export', params)
-      toast(`Exported ${file.split(/[\\/]/).pop()}`, 'info')
+      const r = await call<{
+        pmi?: { written: number; views: number; skipped: { kind: string; reason: string }[] }
+      }>('export', params)
+      const name = file.split(/[\\/]/).pop()
+      const p = r.pmi
+      toast(
+        p
+          ? `Exported ${name} with ${p.written} annotation(s) and ${p.views} 3D view(s)` +
+              (p.skipped.length
+                ? `. Not carried by STEP: ${p.skipped.map((x) => x.kind.replace('_', ' ')).join(', ')}`
+                : '')
+          : `Exported ${name}`,
+        'info',
+      )
       close()
     } catch (e) {
       toast((e as Error).message)
@@ -818,7 +837,7 @@ export function ExportPanel() {
           label="Format"
           value={kind}
           options={[
-            { value: 'step', label: 'STEP AP214 (.step)' },
+            { value: 'step', label: 'STEP (.step)' },
             { value: 'iges', label: 'IGES (.iges)' },
             { value: 'stl', label: 'STL (.stl) for 3D printing' },
             ...(sheets.length ? [{ value: 'dxf' as const, label: 'Flat pattern DXF (.dxf)' }] : []),
@@ -848,6 +867,15 @@ export function ExportPanel() {
             <Check label="DXF R12 (for older software)" value={r12} onChange={setR12} />
             <p className="hint">
               True size in mm: outline on CUT, bend lines on BEND_UP and BEND_DOWN, forms on FORM.
+            </p>
+          </>
+        )}
+        {kind === 'step' && mbd && (
+          <>
+            <Check label="Include PMI and 3D views (AP242)" value={pmi} onChange={setPmi} />
+            <p className="hint">
+              Dimensions, fits, geometric tolerances and datums go in as semantic PMI on the faces
+              they control, with their 3D views as saved views.
             </p>
           </>
         )}

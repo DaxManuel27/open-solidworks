@@ -255,9 +255,21 @@ pub fn statistics(model: &Model) -> Value {
 }
 
 pub fn compare(model: &Model, p: &CompareParams) -> Result<Value, String> {
-    let other = Model::new(of_model::file::load(&p.path)?);
+    let mut other = Model::new(of_model::file::load(&p.path)?);
     let c = evaluate::compare(model, &other)?;
-    Ok(json!(c))
+    let mut v = json!(c);
+    // PMI changes from the other file to this one.
+    if !model.doc.pmi.annotations.is_empty() || !other.doc.pmi.annotations.is_empty() {
+        other.rebuild();
+        v["pmi"] = json!(of_model::pmi::compare::compare(
+            &other.doc.pmi,
+            other.state(),
+            &model.doc.pmi,
+            model.state(),
+            model.doc.units,
+        ));
+    }
+    Ok(v)
 }
 
 pub fn list_materials(p: &ListMaterials) -> Value {

@@ -9,6 +9,7 @@ import { type FieldOverlay, fieldMesh, lineMesh, recolor, updateZebra, zebraMesh
 import { AnnotationLayer } from './annotations'
 import type { PmiState } from '../protocol'
 import { loadDraftingFont } from '../fonts'
+import type { CameraPose } from '../../../shared/tools.gen'
 
 export const COLORS = {
   body: 0xb9c3cd,
@@ -1278,6 +1279,83 @@ export class Engine {
     }
     this.camera.zoom = 1
     this.requestRender()
+  }
+
+  /** The camera as a document pose: orthographic, so `height` is the
+   * visible height at the target. */
+  pose(): CameraPose {
+    const back = new THREE.Vector3(0, 0, 1).applyQuaternion(this.camera.quaternion)
+    const dist = Math.max(this.size, 1) * 2
+    const p = this.target.clone().addScaledVector(back, dist)
+    const up = this.camera.up
+    return {
+      position: [p.x, p.y, p.z],
+      target: [this.target.x, this.target.y, this.target.z],
+      up: [up.x, up.y, up.z],
+      height: (2 * this.halfHeight) / this.camera.zoom,
+    }
+  }
+
+  /** Animate to a saved pose. */
+  goToPose(p: CameraPose): void {
+    const target = v3(p.target)
+    const back = v3(p.position).sub(target)
+    if (back.lengthSq() < 1e-18) return
+    const z = back.normalize()
+    const x = new THREE.Vector3().crossVectors(v3(p.up), z).normalize()
+    if (x.lengthSq() < 1e-9) x.set(1, 0, 0)
+    const y = new THREE.Vector3().crossVectors(z, x)
+    this.anim = {
+      from: this.camera.quaternion.clone(),
+      to: new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, z)),
+      fromTarget: this.target.clone(),
+      toTarget: target,
+      fromH: this.halfHeight / this.camera.zoom,
+      toH: p.height ? p.height / 2 : this.halfHeight / this.camera.zoom,
+      t0: performance.now(),
+    }
+    this.camera.zoom = 1
+    this.requestRender()
+  }
+
+  /** The source rectangle a thumbnail of `aspect` shows: the model as seen,
+   * plus a margin, so it fills the thumbnail however much empty space the
+   * view has; the middle of the view when there is no model. */
+  private thumbnailCrop(sw: number, sh: number, aspect: number): [number, number, number, number] {
+    if (this.bounds.isEmpty()) {
+      const w = Math.min(sw, sh * aspect)
+      const h = w / aspect
+      return [(sw - w) / 2, (sh - h) / 2, (sw + w) / 2, (sh + h) / 2]
+    }
+    const box = new THREE.Box2()
+    for (const cx of [this.bounds.min.x, this.bounds.max.x])
+      for (const cy of [this.bounds.min.y, this.bounds.max.y])
+        for (const cz of [this.bounds.min.z, this.bounds.max.z]) {
+          const p = new THREE.Vector3(cx, cy, cz).project(this.camera)
+          box.expandByPoint(new THREE.Vector2(((p.x + 1) / 2) * sw, ((1 - p.y) / 2) * sh))
+        }
+    const c = box.getCenter(new THREE.Vector2())
+    const size = box.getSize(new THREE.Vector2()).multiplyScalar(1.15)
+    const h = Math.max(size.y, size.x / aspect, 8)
+    const w = h * aspect
+    return [c.x - w / 2, c.y - h / 2, c.x + w / 2, c.y + h / 2]
+  }
+
+  /** A small PNG of the current view, base64 without the data URL prefix,
+   * for 3D view and snapshot thumbnails. */
+  thumbnail(width = 192, height = 120): string {
+    this.renderer.render(this.scene, this.camera)
+    const src = this.renderer.domElement
+    const out = document.createElement('canvas')
+    out.width = width
+    out.height = height
+    const g = out.getContext('2d')!
+    const [x0, y0, x1, y1] = this.thumbnailCrop(src.width, src.height, width / height)
+    g.fillStyle =
+      getComputedStyle(this.container).getPropertyValue('--viewport-bottom') || '#c9d0d9'
+    g.fillRect(0, 0, width, height)
+    g.drawImage(src, x0, y0, x1 - x0, y1 - y0, 0, 0, width, height)
+    return out.toDataURL('image/png').slice('data:image/png;base64,'.length)
   }
 
   view(name: ViewName, plane?: PlaneData): void {

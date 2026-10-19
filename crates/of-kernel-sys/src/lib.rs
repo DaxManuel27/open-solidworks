@@ -66,6 +66,71 @@ pub mod ffi {
         matrix: Vec<f64>,
     }
 
+    /// One PMI item in a STEP AP242 file. `kind`: 0 dimension, 1 geometric
+    /// tolerance, 2 datum feature, 3 presentation only. Dimension `subtype`:
+    /// 0 linear distance, 1 angle, 2 diameter, 3 radius, 4 linear size;
+    /// tolerance `subtype`: the `of_model::pmi::Characteristic` index.
+    /// Points and directions are 3 values or empty; `lines` holds segments,
+    /// 6 values each.
+    #[derive(Debug, Clone, Default)]
+    struct StepPmi {
+        kind: u32,
+        subtype: u32,
+        value: f64,
+        /// Deviations from `value`: lower is usually negative.
+        upper: f64,
+        lower: f64,
+        toleranced: bool,
+        /// ISO 286 class, e.g. `H7`.
+        fit: String,
+        fit_hole: bool,
+        diameter_zone: bool,
+        /// 0 none, 1 MMC, 2 LMC.
+        modifier: u32,
+        faces_a: Vec<u32>,
+        faces_b: Vec<u32>,
+        /// A tolerance's datum references in order; a datum's letter.
+        datums: Vec<String>,
+        /// Shown text (the presentation's name).
+        text: String,
+        /// Semantic name, for what text can't say (e.g. which size).
+        name: String,
+        point: Vec<f64>,
+        text_at: Vec<f64>,
+        normal: Vec<f64>,
+        up: Vec<f64>,
+        lines: Vec<f64>,
+        /// Read: whether it carried semantics.
+        semantic: bool,
+        /// Read: a face it was tied to wasn't found on the target.
+        missing_faces: bool,
+    }
+
+    /// A saved view in a STEP AP242 file: an orthographic camera and the PMI
+    /// it shows (indices into the file's PMI items).
+    #[derive(Debug, Clone, Default)]
+    struct StepView {
+        name: String,
+        /// Eye point, mm.
+        position: Vec<f64>,
+        /// From the eye toward the model.
+        direction: Vec<f64>,
+        up: Vec<f64>,
+        /// Visible width and height at the target, mm.
+        width: f64,
+        height: f64,
+        /// Eye to target, mm.
+        distance: f64,
+        items: Vec<u32>,
+    }
+
+    /// A STEP file's PMI and saved views.
+    #[derive(Debug, Clone, Default)]
+    struct StepPmiFile {
+        items: Vec<StepPmi>,
+        views: Vec<StepView>,
+    }
+
     /// Triangles grouped by face and polylines grouped by edge.
     /// `face_tri_start[i]..face_tri_start[i + 1]` are face i's triangles;
     /// `edge_start[i]..edge_start[i + 1]` are edge i's points.
@@ -716,6 +781,19 @@ pub mod ffi {
         fn step_read_count(r: &StepRead) -> u32;
         fn step_read_node(r: &StepRead, i: u32) -> Result<StepNode>;
         fn step_read_shape(r: &StepRead, i: u32) -> Result<UniquePtr<Shape>>;
+
+        /// Write a part with semantic PMI (and its presentation) as STEP
+        /// AP242. Faces are indices into `s`.
+        fn step_write_pmi(
+            s: &Shape,
+            name: &str,
+            items: &[StepPmi],
+            views: &[StepView],
+            path: &str,
+        ) -> Result<()>;
+        /// Read a STEP file's PMI, with faces as indices into `target`
+        /// (matched by geometry, so healing on import doesn't matter).
+        fn step_read_pmi(path: &str, target: &Shape) -> Result<StepPmiFile>;
     }
 }
 

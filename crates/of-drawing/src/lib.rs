@@ -24,6 +24,7 @@ pub mod standard;
 pub mod symbols;
 pub mod tables;
 pub mod text;
+pub mod u3d;
 pub mod viewdraw;
 pub mod views;
 
