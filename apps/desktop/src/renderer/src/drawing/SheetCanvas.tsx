@@ -1,23 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import fontUrl from '../../../../../../crates/of-drawing/assets/fonts/DejaVuSansCondensed.ttf?url'
+import { FONT_FAMILY, loadDraftingFont as loadFont } from '../fonts'
 import { useStore } from '../store'
 import { EMPTY_OVERLAY, type SheetPick, itemMatches, useDrawing } from './state'
 import type { Item, P2, Prim, Sheet, SheetRender } from './types'
 import { paperSize } from './types'
-
-const FONT_FAMILY = 'DejaVu Sans Condensed'
-let fontReady: Promise<void> | null = null
-
-/** Load the drafting font the core lays text out with. */
-function loadFont(): Promise<void> {
-  fontReady ??= new FontFace(FONT_FAMILY, `url(${fontUrl})`)
-    .load()
-    .then((f) => {
-      document.fonts.add(f)
-    })
-    .catch(() => {})
-  return fontReady
-}
 
 /** Dash patterns in mm of paper, as the core writes them (ISO 128-20). */
 const DASHES: Record<string, number[]> = {

@@ -140,7 +140,7 @@ impl Session {
     }
 
     /// Snapshot the document before changing it.
-    fn checkpoint(&mut self) {
+    pub(crate) fn checkpoint(&mut self) {
         self.undo.push(self.model.doc.clone());
         if self.undo.len() > UNDO_LIMIT {
             self.undo.remove(0);
@@ -168,7 +168,7 @@ impl Session {
         self.display().clone()
     }
 
-    fn snapshot(&mut self) -> Value {
+    pub(crate) fn snapshot(&mut self) -> Value {
         // Forming tool files may have changed on disk.
         self.model.refresh_files();
         self.model.rebuild();
@@ -178,6 +178,10 @@ impl Session {
         v["can_undo"] = json!(!self.undo.is_empty());
         v["can_redo"] = json!(!self.redo.is_empty());
         v["editing"] = json!(self.editing);
+        // Parts without PMI pay nothing for it.
+        if !self.model.doc.pmi.is_empty() {
+            v["pmi"] = self.pmi_state();
+        }
         v
     }
 
@@ -438,6 +442,9 @@ impl Session {
     fn handle_inner(&mut self, method: &str, params: Value) -> R {
         if method.starts_with("draft.") {
             return self.draft_request(method, params);
+        }
+        if method.starts_with("pmi.") {
+            return self.pmi_request(method, params);
         }
         match method {
             "assistant.tools" => Ok(crate::tools::assistant_catalog()),

@@ -6,6 +6,9 @@ import type { DatumGeometry, Kind, MeshBodyView, PlaneData, Ref, Scene, Vec3 } f
 import { decodeF32, decodeU32 } from '../protocol'
 import type { AnalysisOverlay, FacetSelection, Pick, PickKind, ViewName } from '../store'
 import { type FieldOverlay, fieldMesh, lineMesh, recolor, updateZebra, zebraMesh } from './fields'
+import { AnnotationLayer } from './annotations'
+import type { PmiState } from '../protocol'
+import { loadDraftingFont } from '../fonts'
 
 export const COLORS = {
   body: 0xb9c3cd,
@@ -116,6 +119,13 @@ export class Engine {
   private fieldGroup = new THREE.Group()
   private fieldShown: { data: Float32Array; mesh: THREE.Mesh } | null = null
   private analysisLines = new THREE.Group()
+  /** 3D annotations (PMI). */
+  private annotations = new AnnotationLayer()
+  private pmi: { state: PmiState | null; selected: number | null; hidden: boolean } = {
+    state: null,
+    selected: null,
+    hidden: false,
+  }
   /** Extra face materials by colour, for analysis overlays. */
   private analysisMaterials = new Map<number, number>()
   readonly overlayGroup = new THREE.Group()
@@ -169,6 +179,7 @@ export class Engine {
       this.overlayGroup,
       this.fieldGroup,
       this.analysisLines,
+      this.annotations.group,
     ]) {
       this.scene.add(g)
     }
@@ -178,6 +189,7 @@ export class Engine {
   }
 
   dispose(): void {
+    this.annotations.dispose()
     cancelAnimationFrame(this.frame)
     this.renderer.dispose()
     this.renderer.domElement.remove()
@@ -1139,6 +1151,51 @@ export class Engine {
     const den = a * c - b * b
     if (Math.abs(den) < 1e-12) return 0
     return (a * e - b * dd) / den
+  }
+
+  // ---- Annotations ----
+
+  /** Show the part's PMI; `selected` is drawn highlighted. */
+  setPmi(state: PmiState | null, selected: number | null, hidden: boolean): void {
+    this.pmi = { state, selected, hidden }
+    this.annotations.set(state, selected, hidden)
+    this.requestRender()
+    // Text drawn before the drafting font loads is redrawn once it has.
+    void loadDraftingFont().then(() => {
+      if (this.pmi.state === state) {
+        this.annotations.set(state, selected, hidden)
+        this.requestRender()
+      }
+    })
+  }
+
+  /** Where a drag of annotation `id` under the cursor puts its text: on
+   * its annotation plane, or on the screen plane through it. */
+  annotationDragPoint(id: number, clientX: number, clientY: number): Vec3 | null {
+    const plane = this.annotations.plane(id)
+    if (!plane) return null
+    const normal = plane.normal
+      ? new THREE.Vector3(...plane.normal)
+      : this.camera.getWorldDirection(new THREE.Vector3())
+    const p = new THREE.Plane().setFromNormalAndCoplanarPoint(
+      normal.normalize(),
+      new THREE.Vector3(...plane.point),
+    )
+    this.raycaster.setFromCamera(this.ndc(clientX, clientY), this.camera)
+    const hit = this.raycaster.ray.intersectPlane(p, new THREE.Vector3())
+    return hit ? [hit.x, hit.y, hit.z] : null
+  }
+
+  /** Show annotation `id` at `at` while it is dragged; `null` ends it. */
+  moveAnnotation(id: number, at: Vec3 | null): void {
+    this.annotations.move(id, at)
+    this.requestRender()
+  }
+
+  /** The annotation under the cursor, if any. */
+  pickAnnotation(clientX: number, clientY: number): number | null {
+    this.raycaster.setFromCamera(this.ndc(clientX, clientY), this.camera)
+    return this.annotations.pick(this.raycaster)
   }
 
   // ---- Camera ----

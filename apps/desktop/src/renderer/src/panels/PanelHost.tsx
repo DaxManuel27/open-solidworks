@@ -67,6 +67,7 @@ import {
   SectionPropertiesPanel,
   SensorsPanel,
 } from './evaluate'
+import { AnnotationPanel, type AnnotationType, AnnotationViewPanel, PmiSettingsPanel } from './pmi'
 import { AdvancedDressupPanel, BoundaryPanel, CurvePanel, SweepLoftPanel } from './advanced'
 import { ConfigurationsPanel } from './configurations'
 import { EquationsPanel } from './equations'
@@ -325,6 +326,18 @@ export function PanelHost({ panel }: { panel: Panel }) {
       return <GeometryAnalysisPanel key={key} />
     case 'compare_documents':
       return <CompareDocumentsPanel key={key} />
+    case 'annotation':
+      return (
+        <AnnotationPanel
+          key={key}
+          variant={(panel.variant ?? 'note') as AnnotationType}
+          editing={panel.pmi}
+        />
+      )
+    case 'pmi_settings':
+      return <PmiSettingsPanel key={key} />
+    case 'annotation_view':
+      return <AnnotationViewPanel key={key} />
     case 'undercut_analysis':
       return <UndercutPanel key={key} />
     case 'deviation_analysis':

@@ -245,3 +245,47 @@ fn long_requests_report_progress_and_cancel() {
         core.progress
     );
 }
+
+#[test]
+fn pmi_round_trips_over_rpc() {
+    let mut core = Core::start();
+    rounded_block(&mut core);
+    let r = core.ok("pmi.recognize", json!({}));
+    let features = r["pmi"]["features"].as_array().unwrap();
+    assert!(!features.is_empty());
+    let fillet = features
+        .iter()
+        .find(|f| f["feature"]["type"] == "fillet")
+        .unwrap()["id"]
+        .clone();
+    let added = core.ok(
+        "pmi.add_annotation",
+        json!({"annotation": {"type": "size", "feature": fillet}, "view": 1}),
+    );
+    let id = added["created"].clone();
+    let a = added["pmi"]["annotations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a["id"] == id)
+        .unwrap()
+        .clone();
+    assert_eq!(a["text"], json!(["R3.00"]));
+    assert_eq!(a["dangling"], false);
+    // Moving the text keeps the annotation and doesn't rebuild.
+    core.ok("pmi.update_annotation", json!({"id": id, "at": [1, 2, 3]}));
+    let s = core.ok("pmi.state", json!({}));
+    assert_eq!(s["annotations"][0]["at"], json!([1.0, 2.0, 3.0]));
+    // Undo restores the old position; a dangling target is refused.
+    core.ok("doc.undo", json!({}));
+    let s = core.ok("pmi.state", json!({}));
+    assert_ne!(s["annotations"][0]["at"], json!([1.0, 2.0, 3.0]));
+    let bad = core.send(
+        "pmi.add_annotation",
+        json!({"annotation": {"type": "datum", "label": "A", "target": {"type": "topology", "reference": {"type": "face", "name": "99.nope"}}}}),
+    );
+    assert!(core.wait(bad).get("error").is_some());
+    core.ok("pmi.delete", json!({"ids": [id]}));
+    let s = core.ok("pmi.state", json!({}));
+    assert_eq!(s["annotations"].as_array().unwrap().len(), 0);
+}

@@ -221,6 +221,8 @@ export interface Snapshot {
   mold?: MoldView
   scene?: Scene
   sensors?: SensorView[]
+  pmi?: PmiState
+  display?: DisplaySettings
   mass_override?: MassOverride | null
   body_materials?: Record<string, Material>
 }
@@ -576,4 +578,190 @@ export interface BomRow {
 
 export function compRefKey(r: CompRef): string {
   return JSON.stringify(r)
+}
+
+// ---- PMI ----
+
+export type PmiTarget = { type: 'feature'; id: number } | { type: 'topology'; reference: Ref }
+
+export type ToleranceSpec =
+  | { type: 'none' }
+  | { type: 'basic' }
+  | { type: 'bilateral'; plus: number; minus: number }
+  | { type: 'limit'; plus: number; minus: number }
+  | { type: 'symmetric'; value: number }
+  | { type: 'min' }
+  | { type: 'max' }
+  | {
+      type: 'fit'
+      hole?: string
+      shaft?: string
+      display?: 'classes' | 'classes_with_tolerance' | 'tolerance_only'
+    }
+  | { type: 'general' }
+
+export type Characteristic =
+  | 'straightness'
+  | 'flatness'
+  | 'circularity'
+  | 'cylindricity'
+  | 'line_profile'
+  | 'surface_profile'
+  | 'angularity'
+  | 'perpendicularity'
+  | 'parallelism'
+  | 'position'
+  | 'concentricity'
+  | 'symmetry'
+  | 'circular_runout'
+  | 'total_runout'
+
+export type GtolModifier =
+  'mmc' | 'lmc' | 'projected' | 'free_state' | 'tangent_plane' | 'rfs' | 'unequal'
+
+export interface GtolRowSpec {
+  characteristic: Characteristic
+  tolerance: string
+  diameter?: boolean
+  modifiers?: GtolModifier[]
+  datums?: { label: string; modifier?: GtolModifier }[]
+}
+
+export type AnnotationSpec =
+  | { type: 'size'; feature: number; tolerance?: ToleranceSpec; size?: string }
+  | {
+      type: 'location'
+      from: PmiTarget
+      to: PmiTarget
+      tolerance?: ToleranceSpec
+      measured?: 'normal' | 'horizontal' | 'vertical'
+    }
+  | { type: 'angle'; from: PmiTarget; to: PmiTarget; tolerance?: ToleranceSpec }
+  | { type: 'datum'; label: string; target: PmiTarget }
+  | {
+      type: 'datum_target'
+      label: string
+      size?: string
+      kind?: 'point' | 'line' | 'area'
+      target: PmiTarget
+      point: Vec3
+    }
+  | { type: 'gtol'; target: PmiTarget; rows: GtolRowSpec[]; above?: string }
+  | { type: 'note'; text: string; leader?: PmiTarget }
+  | {
+      type: 'surface_finish'
+      target: PmiTarget
+      process?: 'any' | 'removal' | 'no_removal'
+      roughness?: string
+      method?: string
+      lay?: string
+      all_around?: boolean
+    }
+  | {
+      type: 'weld'
+      target: PmiTarget
+      arrow?: { symbol: string; size?: string; length?: string }
+      tail?: string
+      all_around?: boolean
+      field?: boolean
+    }
+
+export type PmiFeatureKind =
+  | {
+      type: 'hole'
+      form?: 'simple' | 'counterbore' | 'countersink' | 'counterdrill'
+      through?: boolean
+      thread?: string
+    }
+  | { type: 'slot'; through?: boolean }
+  | { type: 'pocket'; through?: boolean }
+  | {
+      type:
+        | 'boss'
+        | 'width'
+        | 'notch'
+        | 'plane'
+        | 'cylinder'
+        | 'cone'
+        | 'sphere'
+        | 'chamfer'
+        | 'fillet'
+        | 'surface'
+    }
+
+export interface PmiFeatureView {
+  id: number
+  name: string
+  feature: PmiFeatureKind & {
+    faces: Ref[]
+    members?: number[]
+    pattern?: { type: 'linear' | 'polar' }
+    manual: boolean
+  }
+  faces: number[]
+  dangling: boolean
+  sizes: Record<string, number>
+  anchor: Vec3 | null
+}
+
+export interface FrameRow {
+  symbol: string
+  tolerance: string
+  datums: string[]
+}
+
+export interface AnnotationLayout {
+  id: number
+  kind: string
+  text: string[]
+  rows?: FrameRow[]
+  boxed: boolean
+  nominal: number | null
+  anchor: Vec3
+  at: Vec3
+  normal: Vec3
+  up: Vec3
+  ends?: [Vec3, Vec3]
+  view: number | null
+  hidden: boolean
+  dangling: boolean
+  error?: string
+  annotation: {
+    id: number
+    view?: number
+    at?: Vec3
+    hidden: boolean
+    flipped: boolean
+  } & AnnotationSpec
+}
+
+export interface AnnotationViewData {
+  id: number
+  name: string
+  normal: Vec3
+  up: Vec3
+  plane?: Ref
+}
+
+export interface PmiSettings {
+  standard: 'asme' | 'iso'
+  general:
+    | { type: 'iso2768'; class: 'fine' | 'medium' | 'coarse' | 'very_coarse' }
+    | { type: 'block'; linear: [number, number][]; angular: number }
+  recognition: Record<string, boolean | number>
+  text_height?: number
+}
+
+export interface PmiState {
+  settings: PmiSettings
+  features: PmiFeatureView[]
+  annotations: AnnotationLayout[]
+  views: AnnotationViewData[]
+  text_height: number
+}
+
+/** Display settings stored in the document (scene, views, hidden types). */
+export interface DisplaySettings {
+  hidden_types?: Record<string, boolean>
+  [key: string]: unknown
 }

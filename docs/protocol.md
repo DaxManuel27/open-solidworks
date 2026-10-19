@@ -404,6 +404,14 @@ run `cargo run -p openforge -- generate` instead. -->
 | `check_geometry` | `doc.check` | read | `bodies?`, `detail?`, `gap?`, `min_radius?`, `short_edge?` |
 | `geometry_analysis` | `doc.geometry_analysis` | read | `detail?`, `knife_angle?`, `sliver_width?`, `small_edge?`, `small_face?` |
 | `statistics` | `doc.statistics` | read | `detail?`, `rebuild?` |
+| `pmi_recognize` | `pmi.recognize` | edit (draft) | `detail?`, `recognition?` |
+| `pmi_state` | `pmi.state` | read | `detail?` |
+| `add_pmi_annotation` | `pmi.add_annotation` | edit (draft) | `annotation`, `at?`, `detail?`, `view?` |
+| `update_pmi_annotation` | `pmi.update_annotation` | edit (draft) | `id`, `annotation?`, `at?`, `detail?`, `flipped?`, `hidden?`, `view?` |
+| `delete_pmi` | `pmi.delete` | edit (draft) | `ids`, `detail?` |
+| `add_pmi_feature` | `pmi.add_feature` | edit (draft) | `feature`, `faces`, `detail?`, `name?` |
+| `pmi_settings` | `pmi.settings` | edit (draft) | `settings`, `detail?` |
+| `add_annotation_view` | `pmi.add_view` | edit (draft) | `name`, `normal`, `up`, `detail?`, `plane?` |
 | `compare_parts` | `doc.compare` | read | `path`, `detail?` |
 | `new_sketch` | `sketch.new` | edit (draft) | `plane`, `detail?` |
 | `edit_sketch` | `sketch.edit` | edit (draft) | `id`, `op`, `detail?` |

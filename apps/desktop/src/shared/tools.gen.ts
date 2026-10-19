@@ -766,6 +766,77 @@ export type AnnotationKind =
     text_height?: number | null
   }
 
+/** One kind of 3D annotation. */
+export type AnnotationKind3d =
+  | {
+    type: 'size'
+    feature: number
+    /**
+     * Which size of a feature with several (`diameter`, `depth`,
+     * `width`, `length`, `counterbore_diameter`, ...); the main one when
+     * empty.
+     */
+    size?: string
+    tolerance?: Tolerance
+  }
+  | {
+    type: 'location'
+    from: PmiTarget
+    to: PmiTarget
+    measured?: Measured
+    tolerance?: Tolerance
+  }
+  | {
+    type: 'angle'
+    from: PmiTarget
+    to: PmiTarget
+    tolerance?: Tolerance
+  }
+  | {
+    type: 'datum'
+    label: string
+    target: PmiTarget
+  }
+  | {
+    type: 'datum_target'
+    label: string
+    target: PmiTarget
+    /** Where the target sits on the face, model mm. */
+    point: [number, number, number]
+    kind?: TargetKind
+    size?: string
+  }
+  | {
+    type: 'gtol'
+    target: PmiTarget
+    rows: GtolRow[]
+    /** Text above the frame, such as `4X`. */
+    above?: string
+  }
+  | {
+    type: 'note'
+    text: string
+    leader?: PmiTarget | null
+  }
+  | {
+    type: 'surface_finish'
+    target: PmiTarget
+    all_around?: boolean
+    lay?: string
+    method?: string
+    process?: FinishProcess
+    roughness?: string
+  }
+  | {
+    type: 'weld'
+    target: PmiTarget
+    all_around?: boolean
+    arrow?: WeldSide | null
+    field?: boolean
+    other?: WeldSide | null
+    tail?: string
+  }
+
 /** How distances to arcs and circles are taken. */
 export type ArcMode = 'center' | 'minimum' | 'maximum'
 
@@ -3430,6 +3501,19 @@ export type GaugeChoice = {
   radius?: number | null
 }
 
+/** Tolerance that applies where an annotation gives none. */
+export type GeneralTolerance =
+  | {
+    type: 'block'
+    linear: ([unknown, unknown])[]
+    /** ± degrees for angles. */
+    angular: number
+  }
+  | {
+    type: 'iso2768'
+    class: Iso2768Class
+  }
+
 /** One row of a feature control frame. */
 export type GtolRow = {
   characteristic: Characteristic
@@ -3554,6 +3638,9 @@ export type HoleEnd =
 
 export type HoleFit = 'close' | 'normal' | 'loose'
 
+/** How a hole ends. */
+export type HoleForm = 'simple' | 'counterbore' | 'countersink' | 'counterdrill'
+
 export type HoleKind = 'simple' | 'counterbore' | 'countersink' | 'tapped'
 
 export type HoleStandard = 'iso' | 'ansi'
@@ -3595,6 +3682,9 @@ export type Intermittent = {
 
 /** Which regions Intersect makes. */
 export type IntersectMode = 'intersection' | 'internal' | 'both'
+
+/** ISO 2768-1 classes for linear and angular sizes. */
+export type Iso2768Class = 'fine' | 'medium' | 'coarse' | 'very_coarse'
 
 /** How a jog's offset is measured. */
 export type JogDimension = 'outside' | 'inside' | 'overall'
@@ -3842,6 +3932,9 @@ export type MeasureProjection =
 
 /** A measured quantity. */
 export type MeasureQuantity = 'distance' | 'angle' | 'length' | 'area' | 'radius'
+
+/** Which way a location dimension is measured. */
+export type Measured = 'normal' | 'horizontal' | 'vertical'
 
 export type Measurements = {
   volume_mm3: number
@@ -4129,6 +4222,81 @@ export type PiercePoint =
 /** Where a projected view sits relative to its parent on the sheet. */
 export type Placement = 'left' | 'right' | 'above' | 'below' | 'above_left' | 'above_right' | 'below_left' | 'below_right'
 
+/** A manufacturing feature's kind. */
+export type PmiFeatureKind =
+  | {
+    type: 'hole'
+    form?: HoleForm
+    /**
+     * Thread designation, such as `M8x1.25`, from cosmetic threads or
+     * Hole Wizard data.
+     */
+    thread?: string | null
+    through?: boolean
+  }
+  | {
+    type: 'slot'
+    through?: boolean
+  }
+  | {
+    type: 'pocket'
+    through?: boolean
+  }
+  | {
+    type: 'boss'
+  }
+  | {
+    type: 'width'
+  }
+  | {
+    type: 'notch'
+  }
+  | {
+    type: 'plane'
+  }
+  | {
+    type: 'cylinder'
+  }
+  | {
+    type: 'cone'
+  }
+  | {
+    type: 'sphere'
+  }
+  | {
+    type: 'chamfer'
+  }
+  | {
+    type: 'fillet'
+  }
+  | {
+    type: 'surface'
+  }
+
+export type PmiSettings = {
+  general?: GeneralTolerance
+  recognition?: Recognition
+  standard?: ToleranceStandard
+  /** Annotation text height, mm in model space. */
+  text_height?: number | null
+}
+
+/** What an annotation points at. */
+export type PmiTarget =
+  | {
+    type: 'feature'
+    id: number
+  }
+  | {
+    type: 'topology'
+    reference: Ref
+  }
+  | {
+    type: 'component'
+    component: string[]
+    reference: Ref
+  }
+
 /** A point given by sketch entity ID, or a new point at a position. */
 export type PointArg =
   | {
@@ -4238,6 +4406,27 @@ export type RadiusStation = {
   position: number
   /** mm. */
   radius: number
+}
+
+/** Which features recognition looks for. */
+export type Recognition = {
+  bosses?: boolean
+  /** Largest chamfer recognised as a chamfer, mm. */
+  chamfer_max?: number
+  chamfers?: boolean
+  cones?: boolean
+  cylinders?: boolean
+  /** Largest fillet radius recognised as a fillet, mm. */
+  fillet_max?: number
+  fillets?: boolean
+  holes?: boolean
+  notches?: boolean
+  /** Group equal features on a line or circle into patterns. */
+  patterns?: boolean
+  planes?: boolean
+  pockets?: boolean
+  slots?: boolean
+  widths?: boolean
 }
 
 /** A reference to geometry, by stable name rather than kernel index. */
@@ -4814,6 +5003,9 @@ export type Tolerance =
 
 export type ToleranceClass = 'f' | 'm' | 'c' | 'v'
 
+/** Which tolerancing standard schemes and status follow. */
+export type ToleranceStandard = 'asme' | 'iso'
+
 export type ToolError = {
   code: ErrorCode
   message: string
@@ -5137,6 +5329,78 @@ export interface ToolArgs {
     detail?: 'summary' | 'full'
     /** Rebuild every feature first, to time each one. */
     rebuild?: boolean
+  }
+  /** Recognise manufacturing features from the geometry (holes with counterbores and countersinks, slots, pockets, bosses, widths, notches, planes, chamfers, fillets and patterns) and keep them in the part's PMI. Features keep their IDs when recognised again; `new` lists ones just found. */
+  pmi_recognize: {
+    /** `full` returns the untrimmed result; the default `summary` omits bulky snapshot fields. */
+    detail?: 'summary' | 'full'
+    /** Which features to look for; the document's settings when omitted. */
+    recognition?: Recognition | null
+  }
+  /** The part's PMI: features with their faces and measured sizes, annotations with display text, nominal values and placement, annotation views, and which annotations dangle. */
+  pmi_state: {
+    /** `full` returns the untrimmed result; the default `summary` omits bulky snapshot fields. */
+    detail?: 'summary' | 'full'
+  }
+  /** Add a 3D annotation: a size, location or angle dimension with a tolerance, a datum, datum target, feature control frame, note, surface finish or weld symbol. Targets are PMI features (from pmi_state) or faces and edges. View 1 front, 2 top, 3 right, 4 isometric, or omit to face the viewer. */
+  add_pmi_annotation: {
+    annotation: AnnotationKind3d
+    /** Text position, model mm; placed automatically when omitted. */
+    at?: [number, number, number] | null
+    /** `full` returns the untrimmed result; the default `summary` omits bulky snapshot fields. */
+    detail?: 'summary' | 'full'
+    /**
+     * Annotation view: 1 front, 2 top, 3 right, 4 isometric, or a custom
+     * view's ID; omitted for an unassigned annotation that faces the viewer.
+     */
+    view?: number | null
+  }
+  /** Change an annotation's content, view (0 unassigned), position, visibility or flip. */
+  update_pmi_annotation: {
+    id: number
+    /** Replaces the annotation's content. */
+    annotation?: AnnotationKind3d | null
+    at?: [number, number, number] | null
+    /** `full` returns the untrimmed result; the default `summary` omits bulky snapshot fields. */
+    detail?: 'summary' | 'full'
+    flipped?: boolean | null
+    hidden?: boolean | null
+    /** Moves it to another annotation view (`0` for unassigned). */
+    view?: number | null
+  }
+  /** Delete annotations, PMI features (with the annotations on them) or custom annotation views by ID. */
+  delete_pmi: {
+    /** Annotation, feature or custom view IDs. */
+    ids: number[]
+    /** `full` returns the untrimmed result; the default `summary` omits bulky snapshot fields. */
+    detail?: 'summary' | 'full'
+  }
+  /** Define a manufacturing feature by hand from faces, for geometry recognition doesn't find. Recognition keeps it. */
+  add_pmi_feature: {
+    feature: PmiFeatureKind
+    /** The feature's faces. */
+    faces: Ref[]
+    /** `full` returns the untrimmed result; the default `summary` omits bulky snapshot fields. */
+    detail?: 'summary' | 'full'
+    name?: string | null
+  }
+  /** Set the tolerancing standard (ASME or ISO), general tolerance (ISO 2768 class or block tolerances), recognition options and annotation text height. */
+  pmi_settings: {
+    settings: PmiSettings
+    /** `full` returns the untrimmed result; the default `summary` omits bulky snapshot fields. */
+    detail?: 'summary' | 'full'
+  }
+  /** Add a custom annotation view: a plane annotations lie in, by its normal toward the viewer and its up direction. */
+  add_annotation_view: {
+    name: string
+    /** Normal toward the viewer. */
+    normal: [number, number, number]
+    /** Up on screen. */
+    up: [number, number, number]
+    /** `full` returns the untrimmed result; the default `summary` omits bulky snapshot fields. */
+    detail?: 'summary' | 'full'
+    /** The plane or face it follows. */
+    plane?: Ref | null
   }
   /** Compare the open part with another .ofp: changed custom properties, material and units; added, deleted and modified features; and volume, area and face counts with the volume only in each. */
   compare_parts: {
@@ -5968,6 +6232,14 @@ export const TOOL_METHODS = {
   check_geometry: 'doc.check',
   geometry_analysis: 'doc.geometry_analysis',
   statistics: 'doc.statistics',
+  pmi_recognize: 'pmi.recognize',
+  pmi_state: 'pmi.state',
+  add_pmi_annotation: 'pmi.add_annotation',
+  update_pmi_annotation: 'pmi.update_annotation',
+  delete_pmi: 'pmi.delete',
+  add_pmi_feature: 'pmi.add_feature',
+  pmi_settings: 'pmi.settings',
+  add_annotation_view: 'pmi.add_view',
   compare_parts: 'doc.compare',
   new_sketch: 'sketch.new',
   edit_sketch: 'sketch.edit',
@@ -6068,6 +6340,14 @@ export const TOOL_EXAMPLES: { [K in ToolName]: ToolArgs[K][] } = {
   check_geometry: [{}, {"gap":0.0001,"short_edge":0.05}],
   geometry_analysis: [{}, {"knife_angle":0.2,"small_edge":0.5}],
   statistics: [{}, {"rebuild":true}],
+  pmi_recognize: [{}, {"recognition":{"chamfers":false,"fillets":false}}],
+  pmi_state: [{}],
+  add_pmi_annotation: [{"annotation":{"label":"A","target":{"reference":{"name":"2.start","type":"face"},"type":"topology"},"type":"datum"},"view":1}, {"annotation":{"from":{"reference":{"name":"2.start","type":"face"},"type":"topology"},"to":{"reference":{"name":"2.end","type":"face"},"type":"topology"},"tolerance":{"type":"symmetric","value":0.1},"type":"location"},"view":3}, {"annotation":{"text":"BREAK ALL SHARP EDGES","type":"note"}}],
+  update_pmi_annotation: [{"hidden":true,"id":5}, {"at":[10,10,20],"id":5}],
+  delete_pmi: [{"ids":[5]}],
+  add_pmi_feature: [{"faces":[{"name":"2.end","type":"face"}],"feature":{"type":"plane"},"name":"Top"}],
+  pmi_settings: [{"settings":{"general":{"class":"fine","type":"iso2768"},"standard":"iso"}}],
+  add_annotation_view: [{"name":"Section A","normal":[0,0,1],"up":[0,1,0]}],
   compare_parts: [{"path":"other.ofp"}],
   new_sketch: [{"plane":{"type":"front_plane"}}, {"plane":{"name":"2.end","type":"face"}}],
   edit_sketch: [{"id":3,"op":{"a":[5,5],"b":[20,15],"op":"rectangle"}}, {"id":3,"op":{"center":{"at":[45,20]},"op":"add_circle","radius":4}}, {"id":3,"op":{"a":{"id":3},"b":{"at":[10,30]},"op":"add_line"}}, {"id":3,"op":{"at":[50,30],"op":"add_point"}}, {"id":3,"op":{"a":[10,30],"b":[25,30],"op":"slot","width":4}}, {"id":3,"op":{"center":[45,30],"op":"polygon","sides":6,"vertex":[48,30]}}, {"id":3,"op":{"constraint":{"a":1,"b":3,"type":"horizontal_points"},"op":"constraint"}}, {"id":3,"op":{"constraint":{"a":0,"b":1,"type":"horizontal_distance","value":0},"op":"dimension","value":30}}, {"id":3,"op":{"id":4,"op":"set_value","value":12}}, {"id":3,"op":{"ids":[3],"op":"delete"}}],

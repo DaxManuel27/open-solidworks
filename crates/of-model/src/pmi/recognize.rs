@@ -746,6 +746,10 @@ fn patterns(topo: &Topo, out: &mut Vec<Found>) {
                 let d = *p - p0;
                 (d - dir * d.dot(dir)).length() < tol
             });
+        // A grid: points on rows and columns along two directions.
+        let grid =
+            !linear && pts.len() >= 4 && is_grid(&pts.iter().map(|p| p.0).collect::<Vec<_>>(), tol);
+        let linear = linear || grid;
         // Polar: equidistant from a centre on the common axis.
         let polar = !linear && pts.len() >= 3 && {
             let (a, b, c) = (pts[0].0, pts[1].0, pts[2].0);
@@ -774,6 +778,43 @@ fn patterns(topo: &Topo, out: &mut Vec<Found>) {
         });
     }
     out.extend(extra);
+}
+
+/// Whether points lie on a rectangular grid: the distinct coordinates
+/// along two square directions multiply to the point count.
+fn is_grid(pts: &[DVec3], tol: f64) -> bool {
+    let p0 = pts[0];
+    let Some(q) = pts[1..]
+        .iter()
+        .min_by(|a, b| (**a - p0).length().total_cmp(&(**b - p0).length()))
+    else {
+        return false;
+    };
+    let u = (*q - p0).normalize_or_zero();
+    // The second direction: from p0 to the nearest point off the u line.
+    let Some(v) = pts
+        .iter()
+        .map(|p| {
+            let d = *p - p0;
+            d - u * d.dot(u)
+        })
+        .filter(|d| d.length() > tol)
+        .min_by(|a, b| a.length().total_cmp(&b.length()))
+        .map(|d| d.normalize())
+    else {
+        return false;
+    };
+    let distinct = |axis: DVec3| {
+        let mut values: Vec<f64> = pts.iter().map(|p| (*p - p0).dot(axis)).collect();
+        values.sort_by(|a, b| a.total_cmp(b));
+        values.dedup_by(|a, b| (*a - *b).abs() < tol);
+        values.len()
+    };
+    let flat = pts.iter().all(|p| {
+        let d = *p - p0;
+        (d - u * d.dot(u) - v * d.dot(v)).length() < tol
+    });
+    flat && distinct(u) * distinct(v) == pts.len()
 }
 
 fn circle_centre(a: DVec3, b: DVec3, c: DVec3) -> Option<DVec3> {

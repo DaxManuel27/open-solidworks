@@ -989,3 +989,66 @@ table.results.tensor td {
   text-align: right;
   font-variant-numeric: tabular-nums;
 }
+
+.manager {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  height: 100%;
+}
+
+.manager-tabs {
+  display: flex;
+  border-bottom: 1px solid var(--line);
+  flex: none;
+}
+
+.manager-tabs button {
+  flex: 1;
+  background: none;
+  border: none;
+  border-bottom: 2px solid transparent;
+  padding: 6px 4px;
+  font-size: 12px;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.manager-tabs button[aria-selected='true'] {
+  color: var(--fg);
+  border-bottom-color: var(--accent);
+}
+
+.pmi-tree .tree-actions {
+  display: flex;
+  gap: 6px;
+  padding: 6px;
+}
+
+.pmi-tree .tree-actions button {
+  flex: 1;
+  font-size: 12px;
+}
+
+.tree-item.folder {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.tree-item.nested {
+  padding-left: 22px;
+}
+
+.tree-item .eye {
+  background: none;
+  border: none;
+  padding: 0 4px 0 0;
+  cursor: pointer;
+  color: var(--muted);
+}
+
+.note-text {
+  width: 100%;
+  font: inherit;
+  box-sizing: border-box;
+}

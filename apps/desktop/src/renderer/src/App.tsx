@@ -9,6 +9,7 @@ import { SheetTabs } from './drawing/SheetTabs'
 import { useDrawing } from './drawing/state'
 import { HeadsUpToolbar } from './toolbars/HeadsUpToolbar'
 import { FeatureTree } from './FeatureTree'
+import { PmiTree } from './PmiTree'
 import { PanelHost } from './panels/PanelHost'
 import { SketchPanel } from './panels/sketch'
 import { type ViewName, useStore } from './store'
@@ -75,6 +76,26 @@ async function onMenu(command: string): Promise<void> {
 function isTyping(e: KeyboardEvent): boolean {
   const t = e.target as HTMLElement
   return t.tagName === 'INPUT' || t.tagName === 'SELECT' || t.tagName === 'TEXTAREA'
+}
+
+/** The part sidebar's manager tabs: the feature tree and the PMI tree. */
+function PartManager() {
+  const tab = useStore((s) => s.sidebar)
+  const setTab = useStore((s) => s.setSidebar)
+  const count = useStore((s) => s.snapshot?.pmi?.annotations.length ?? 0)
+  return (
+    <div className="manager">
+      <div className="manager-tabs" role="tablist">
+        <button role="tab" aria-selected={tab === 'features'} onClick={() => setTab('features')}>
+          Features
+        </button>
+        <button role="tab" aria-selected={tab === 'pmi'} onClick={() => setTab('pmi')}>
+          PMI{count ? ` (${count})` : ''}
+        </button>
+      </div>
+      {tab === 'pmi' ? <PmiTree /> : <FeatureTree />}
+    </div>
+  )
 }
 
 export function App() {
@@ -182,7 +203,7 @@ export function App() {
           ) : assembly ? (
             <AssemblyTree />
           ) : (
-            <FeatureTree />
+            <PartManager />
           )}
         </aside>
         {drawing ? (

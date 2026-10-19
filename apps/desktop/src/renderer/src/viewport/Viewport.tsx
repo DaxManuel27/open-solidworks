@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import * as THREE from 'three'
 import { call } from '../core'
-import type { AsmScene, PlaneData, Ref, Scene, SketchView, Transform } from '../protocol'
+import type { AsmScene, PlaneData, Ref, Scene, SketchView, Transform, Vec3 } from '../protocol'
 import { type AsmPick, type Pick, type PickKind, useStore } from '../store'
 import { formatAngle, formatLength, parseAngle, parseLength } from '../units'
 import { AssemblyView, type TriadHandle } from './assembly-view'
@@ -210,6 +210,13 @@ export function Viewport() {
     engineRef.current?.setAnalysis(analysis)
   }, [analysis, scene])
 
+  const pmi = useStore((s) => (s.assembly || s.drawing ? undefined : s.snapshot?.pmi))
+  const pmiSelection = useStore((s) => s.pmiSelection)
+  const annotationsHidden = useStore((s) => !!s.snapshot?.display?.hidden_types?.annotations)
+  useEffect(() => {
+    engineRef.current?.setPmi(pmi ?? null, pmiSelection, annotationsHidden)
+  }, [pmi, pmiSelection, annotationsHidden])
+
   useEffect(() => {
     engineRef.current?.setFacets(facets)
   }, [facets, scene])
@@ -284,6 +291,7 @@ export function Viewport() {
     let spatialOwns = false
     let hoverFrame = 0
     let drag: ComponentDrag | null = null
+    let noteDrag: { id: number; at: Vec3 | null } | null = null
     let painting = false
     let handle: {
       origin: THREE.Vector3
@@ -468,6 +476,15 @@ export function Viewport() {
         }
       }
       if (startDrag(e)) return
+      // Dragging the selected annotation's text moves it.
+      const selectedNote = useStore.getState().pmiSelection
+      if (e.button === 0 && !sketcher.active && selectedNote !== null) {
+        const hitNote = engine.pickAnnotation(e.clientX, e.clientY)
+        if (hitNote === selectedNote) {
+          noteDrag = { id: hitNote, at: null }
+          return
+        }
+      }
       spatialOwns = spatial.onDown(e)
       if (spatialOwns) return
       if (e.button === 0 && sketcher.active && !e.altKey) {
@@ -480,6 +497,14 @@ export function Viewport() {
     }
 
     const onMove = (e: PointerEvent) => {
+      if (noteDrag) {
+        const at = engine.annotationDragPoint(noteDrag.id, e.clientX, e.clientY)
+        if (at) {
+          noteDrag.at = at
+          engine.moveAnnotation(noteDrag.id, at)
+        }
+        return
+      }
       if (painting) {
         paint(e.clientX, e.clientY)
         return
@@ -551,6 +576,18 @@ export function Viewport() {
 
     const onUp = (e: PointerEvent) => {
       canvas.releasePointerCapture(e.pointerId)
+      if (noteDrag) {
+        const { id, at } = noteDrag
+        noteDrag = null
+        if (at) {
+          void useStore
+            .getState()
+            .run('pmi.update_annotation', { id, at })
+            .finally(() => engine.moveAnnotation(id, null))
+        }
+        down = null
+        return
+      }
       const wasDown = down
       down = null
       nav = null
@@ -619,6 +656,15 @@ export function Viewport() {
         }
         if (!target) s.selectComponents([])
         return
+      }
+      // Annotations sit over the model, so they pick first when nothing
+      // else is being picked for a panel.
+      if (!useStore.getState().pickTarget) {
+        const note = engine.pickAnnotation(e.clientX, e.clientY)
+        if (note !== null) {
+          useStore.getState().selectPmi(note)
+          return
+        }
       }
       const kinds = useStore.getState().pickTarget?.kinds ?? DEFAULT_KINDS
       const p = engine.pick(e.clientX, e.clientY, kinds)

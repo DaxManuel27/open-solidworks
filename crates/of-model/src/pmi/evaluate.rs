@@ -131,6 +131,19 @@ fn axial(shape: &Shape, f: u32, origin: DVec3, axis: DVec3) -> (f64, f64) {
     (lo, hi)
 }
 
+/// How much a direction points toward the standard views (front +Z, top
+/// +Y, right +X): its largest component, signed.
+fn facing(d: DVec3) -> f64 {
+    let a = d.abs();
+    if a.z >= a.x && a.z >= a.y {
+        d.z
+    } else if a.y >= a.x {
+        d.y
+    } else {
+        d.x
+    }
+}
+
 /// Sizes and anchor of a feature from its faces.
 fn measure_feature(
     shape: &Shape,
@@ -223,17 +236,19 @@ fn measure_feature(
                     }
                 }
                 let _ = (mlo, mhi);
-                // Anchor at the entry: the end the hole is open at, away
-                // from any bottom.
-                let entry = if (centroid - c.axis_origin).dot(axis) < (lo + hi) / 2.0 {
+                let through = matches!(f.kind, PmiFeatureKind::Hole { through: true, .. });
+                // A through hole opens at both ends: anchor it on the end
+                // seen from the front, top or right. A blind hole opens
+                // away from its bottom, where most of its faces are.
+                let (axis, lo, hi) = if through && facing(axis) < 0.0 {
+                    (-axis, -hi, -lo)
+                } else {
+                    (axis, lo, hi)
+                };
+                let entry = if through || (centroid - c.axis_origin).dot(axis) < (lo + hi) / 2.0 {
                     hi
                 } else {
                     lo
-                };
-                let entry = if matches!(f.kind, PmiFeatureKind::Hole { through: true, .. }) {
-                    hi
-                } else {
-                    entry
                 };
                 return (sizes, c.axis_origin + axis * entry, axis);
             }

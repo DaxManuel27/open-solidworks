@@ -78,6 +78,9 @@ export type PanelType =
   | 'check_entity'
   | 'geometry_analysis'
   | 'compare_documents'
+  | 'annotation'
+  | 'pmi_settings'
+  | 'annotation_view'
   | 'undercut_analysis'
   | 'deviation_analysis'
   | 'compare_bodies'
@@ -215,6 +218,8 @@ export interface Panel {
   component?: string[]
   /** Pattern kind or mate type a panel starts with. */
   variant?: string
+  /** Annotation being edited (annotation panels). */
+  pmi?: number
 }
 
 export interface Toast {
@@ -236,6 +241,7 @@ export type Tab =
   | 'assembly'
   | 'drawing'
   | 'annotation'
+  | 'pmi'
 
 export type ViewName =
   'front' | 'back' | 'left' | 'right' | 'top' | 'bottom' | 'iso' | 'normal' | 'fit'
@@ -306,6 +312,10 @@ interface State {
   facets: FacetSelection | null
   /** Drag handles on faces change feature sizes. */
   instant3d: boolean
+  /** The sidebar's manager tab. */
+  sidebar: 'features' | 'pmi' | 'display'
+  /** The selected 3D annotation or PMI feature. */
+  pmiSelection: number | null
 }
 
 export interface AnalysisOverlay {
@@ -339,6 +349,8 @@ interface Actions {
   setStatus(text: string): void
   setTab(tab: Tab): void
   setAnalysis(a: AnalysisOverlay | null): void
+  setSidebar(tab: State['sidebar']): void
+  selectPmi(id: number | null): void
   setFacets(f: FacetSelection | null): void
   toggleInstant3d(): void
 
@@ -489,6 +501,8 @@ export const useStore = create<State & Actions>((set, get) => ({
   view: { name: 'iso', seq: 0 },
   status: '',
   tab: 'features',
+  sidebar: 'features',
+  pmiSelection: null,
   assembly: null,
   asmScene: null,
   asmPreview: null,
@@ -598,6 +612,14 @@ export const useStore = create<State & Actions>((set, get) => ({
 
   setTab(tab) {
     set({ tab })
+  },
+
+  setSidebar(sidebar) {
+    set({ sidebar })
+  },
+
+  selectPmi(pmiSelection) {
+    set({ pmiSelection, ...(pmiSelection !== null ? { sidebar: 'pmi' as const } : {}) })
   },
 
   setAnalysis(analysis) {

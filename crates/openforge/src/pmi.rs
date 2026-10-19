@@ -1,0 +1,311 @@
+//! `pmi.*` methods: recognise manufacturing features, add, change and
+//! delete 3D annotations and annotation views, and read PMI laid out for
+//! display. Annotations never rebuild the model.
+
+use of_model::Ref;
+use of_model::pmi::evaluate::evaluate;
+use of_model::pmi::recognize;
+use of_model::pmi::{
+    Annotation3d, AnnotationKind3d, AnnotationView, PmiFeature, PmiFeatureKind, PmiSettings,
+    Recognition,
+};
+use of_protocol::{ErrorCode, RpcError};
+use schemars::JsonSchema;
+use serde::Deserialize;
+use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
+
+use crate::session::Session;
+
+type R = Result<Value, RpcError>;
+
+fn args<T: DeserializeOwned>(params: Value) -> Result<T, RpcError> {
+    let params = if params.is_null() { json!({}) } else { params };
+    serde_json::from_value(params).map_err(|e| RpcError::params(e.to_string()))
+}
+
+#[derive(Deserialize, JsonSchema, Default)]
+pub struct RecognizeParams {
+    /// Which features to look for; the document's settings when omitted.
+    #[serde(default)]
+    pub recognition: Option<Recognition>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct AddAnnotation {
+    pub annotation: AnnotationKind3d,
+    /// Annotation view: 1 front, 2 top, 3 right, 4 isometric, or a custom
+    /// view's ID; omitted for an unassigned annotation that faces the viewer.
+    #[serde(default)]
+    pub view: Option<u32>,
+    /// Text position, model mm; placed automatically when omitted.
+    #[serde(default)]
+    pub at: Option<[f64; 3]>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct UpdateAnnotation {
+    pub id: u32,
+    /// Replaces the annotation's content.
+    #[serde(default)]
+    pub annotation: Option<AnnotationKind3d>,
+    /// Moves it to another annotation view (`0` for unassigned).
+    #[serde(default)]
+    pub view: Option<u32>,
+    #[serde(default)]
+    pub at: Option<[f64; 3]>,
+    #[serde(default)]
+    pub hidden: Option<bool>,
+    #[serde(default)]
+    pub flipped: Option<bool>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct DeletePmi {
+    /// Annotation, feature or custom view IDs.
+    #[schemars(length(min = 1))]
+    pub ids: Vec<u32>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct AddPmiFeature {
+    #[serde(default)]
+    pub name: Option<String>,
+    pub feature: PmiFeatureKind,
+    /// The feature's faces.
+    #[schemars(length(min = 1))]
+    pub faces: Vec<Ref>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct SetPmiSettings {
+    pub settings: PmiSettings,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct AddView {
+    pub name: String,
+    /// Normal toward the viewer.
+    pub normal: [f64; 3],
+    /// Up on screen.
+    pub up: [f64; 3],
+    /// The plane or face it follows.
+    #[serde(default)]
+    pub plane: Option<Ref>,
+}
+
+impl Session {
+    /// PMI laid out for display, with each feature's sizes.
+    pub(crate) fn pmi_state(&mut self) -> Value {
+        self.model_mut().rebuild();
+        let model = self.model();
+        let pmi = &model.doc.pmi;
+        let s = evaluate(pmi, model.state(), model.doc.units);
+        json!({
+            "settings": pmi.settings,
+            "features": pmi.features.iter().map(|f| {
+                let st = s.features.iter().find(|x| x.id == f.id);
+                json!({
+                    "id": f.id, "name": f.name, "feature": f,
+                    "faces": st.map(|x| x.faces.clone()).unwrap_or_default(),
+                    "dangling": st.is_none_or(|x| x.dangling),
+                    "sizes": st.map(|x| x.sizes.clone()).unwrap_or_default(),
+                    "anchor": st.map(|x| x.anchor),
+                })
+            }).collect::<Vec<_>>(),
+            "annotations": s.annotations.iter().map(|a| {
+                let mut v = json!(a);
+                v["annotation"] = json!(pmi.annotation(a.id));
+                v
+            }).collect::<Vec<_>>(),
+            "views": s.views,
+            "text_height": s.text_height,
+        })
+    }
+
+    fn pmi_changed(&mut self, pmi: of_model::pmi::Pmi) -> R {
+        pmi.validate().map_err(RpcError::params)?;
+        self.checkpoint();
+        self.model_mut().doc.pmi = pmi;
+        Ok(self.with_pmi())
+    }
+
+    /// The snapshot, with PMI even when the part has none.
+    fn with_pmi(&mut self) -> Value {
+        let mut v = self.snapshot();
+        if v.get("pmi").is_none() {
+            v["pmi"] = self.pmi_state();
+        }
+        v
+    }
+
+    /// Check an annotation evaluates against the model before keeping it.
+    fn check_annotation(&mut self, pmi: &of_model::pmi::Pmi, id: u32) -> Result<(), RpcError> {
+        self.model_mut().rebuild();
+        let model = self.model();
+        let s = evaluate(pmi, model.state(), model.doc.units);
+        match s.annotations.iter().find(|a| a.id == id) {
+            Some(a) if a.dangling => Err(RpcError::coded(
+                ErrorCode::UnknownRef,
+                a.error
+                    .clone()
+                    .unwrap_or_else(|| "the annotation doesn't resolve".into()),
+            )),
+            _ => Ok(()),
+        }
+    }
+
+    pub(crate) fn pmi_request(&mut self, method: &str, params: Value) -> R {
+        match method {
+            "pmi.state" => Ok(self.pmi_state()),
+            "pmi.recognize" => {
+                let p: RecognizeParams = args(params)?;
+                self.model_mut().rebuild();
+                let mut pmi = self.model().doc.pmi.clone();
+                if let Some(r) = p.recognition {
+                    pmi.settings.recognition = r;
+                }
+                let found = recognize::recognize(self.model().state(), &pmi.settings.recognition)
+                    .map_err(RpcError::failed)?;
+                let new = recognize::merge(&mut pmi, self.model().state(), &found);
+                if pmi == self.model().doc.pmi {
+                    let mut v = self.with_pmi();
+                    v["new"] = json!(new);
+                    return Ok(v);
+                }
+                let mut v = self.pmi_changed(pmi)?;
+                v["new"] = json!(new);
+                Ok(v)
+            }
+            "pmi.add_annotation" => {
+                let p: AddAnnotation = args(params)?;
+                let mut pmi = self.model().doc.pmi.clone();
+                let id = pmi.take_id();
+                pmi.annotations.push(Annotation3d {
+                    id,
+                    view: p.view.filter(|v| *v != 0),
+                    at: p.at,
+                    hidden: false,
+                    flipped: false,
+                    kind: p.annotation,
+                });
+                pmi.validate().map_err(RpcError::params)?;
+                self.check_annotation(&pmi, id)?;
+                let mut v = self.pmi_changed(pmi)?;
+                v["created"] = json!(id);
+                Ok(v)
+            }
+            "pmi.update_annotation" => {
+                let p: UpdateAnnotation = args(params)?;
+                let mut pmi = self.model().doc.pmi.clone();
+                let a = pmi
+                    .annotation_mut(p.id)
+                    .ok_or_else(|| RpcError::params(format!("no annotation {}", p.id)))?;
+                if let Some(k) = p.annotation {
+                    a.kind = k;
+                }
+                if let Some(v) = p.view {
+                    a.view = (v != 0).then_some(v);
+                }
+                if p.at.is_some() {
+                    a.at = p.at;
+                }
+                if let Some(h) = p.hidden {
+                    a.hidden = h;
+                }
+                if let Some(f) = p.flipped {
+                    a.flipped = f;
+                }
+                pmi.validate().map_err(RpcError::params)?;
+                self.check_annotation(&pmi, p.id)?;
+                self.pmi_changed(pmi)
+            }
+            "pmi.delete" => {
+                let p: DeletePmi = args(params)?;
+                let mut pmi = self.model().doc.pmi.clone();
+                for id in &p.ids {
+                    let known = pmi.annotation(*id).is_some()
+                        || pmi.feature(*id).is_some()
+                        || pmi.views.iter().any(|v| v.id == *id);
+                    if !known {
+                        return Err(RpcError::params(format!("no PMI item {id}")));
+                    }
+                }
+                pmi.annotations.retain(|a| !p.ids.contains(&a.id));
+                // Annotations on a deleted feature or in a deleted view go too.
+                pmi.annotations
+                    .retain(|a| a.kind.features().iter().all(|f| !p.ids.contains(f)));
+                for a in &mut pmi.annotations {
+                    if a.view.is_some_and(|v| p.ids.contains(&v)) {
+                        a.view = None;
+                    }
+                }
+                pmi.features.retain(|f| !p.ids.contains(&f.id));
+                for f in &mut pmi.features {
+                    f.members.retain(|m| !p.ids.contains(m));
+                }
+                pmi.views.retain(|v| !p.ids.contains(&v.id));
+                self.pmi_changed(pmi)
+            }
+            "pmi.add_feature" => {
+                let p: AddPmiFeature = args(params)?;
+                let mut pmi = self.model().doc.pmi.clone();
+                let id = pmi.take_id();
+                let name = p.name.unwrap_or_else(|| pmi.next_name(&p.feature));
+                pmi.features.push(PmiFeature {
+                    id,
+                    name,
+                    kind: p.feature,
+                    faces: p.faces,
+                    members: vec![],
+                    pattern: None,
+                    manual: true,
+                });
+                self.model_mut().rebuild();
+                if recognize::resolve_faces(self.model().state(), pmi.feature(id).unwrap())
+                    .is_none()
+                {
+                    return Err(RpcError::coded(
+                        ErrorCode::UnknownRef,
+                        "a face of the feature doesn't exist",
+                    ));
+                }
+                let mut v = self.pmi_changed(pmi)?;
+                v["created"] = json!(id);
+                Ok(v)
+            }
+            "pmi.settings" => {
+                let p: SetPmiSettings = args(params)?;
+                let mut pmi = self.model().doc.pmi.clone();
+                pmi.settings = p.settings;
+                self.pmi_changed(pmi)
+            }
+            "pmi.add_view" => {
+                let p: AddView = args(params)?;
+                let n = of_model::geom::DVec3::from_array(p.normal);
+                let u = of_model::geom::DVec3::from_array(p.up);
+                if n.length() < 1e-9 || u.length() < 1e-9 || n.cross(u).length() < 1e-6 {
+                    return Err(RpcError::params("the normal and up directions must differ"));
+                }
+                let mut pmi = self.model().doc.pmi.clone();
+                let id = pmi.take_id();
+                pmi.views.push(AnnotationView {
+                    id,
+                    name: p.name,
+                    normal: n.normalize().to_array(),
+                    up: (u - n.normalize() * u.dot(n.normalize()))
+                        .normalize()
+                        .to_array(),
+                    plane: p.plane,
+                });
+                let mut v = self.pmi_changed(pmi)?;
+                v["created"] = json!(id);
+                Ok(v)
+            }
+            _ => Err(RpcError::new(
+                RpcError::METHOD_NOT_FOUND,
+                format!("unknown method {method}"),
+            )),
+        }
+    }
+}

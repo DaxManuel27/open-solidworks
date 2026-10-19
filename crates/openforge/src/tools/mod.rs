@@ -118,6 +118,32 @@ pub const TOOLS: &[Tool] = &[
     tool!("statistics", "doc.statistics", crate::evaluate::StatisticsParams, read_only: true, draft: true,
         "Feature counts, body and topology counts, and each feature's rebuild time with its share of the total (performance evaluation). With rebuild: true every feature is rebuilt first so the times are fresh.",
         [{}, {"rebuild": true}]),
+    tool!("pmi_recognize", "pmi.recognize", crate::pmi::RecognizeParams, read_only: false, draft: true,
+        "Recognise manufacturing features from the geometry (holes with counterbores and countersinks, slots, pockets, bosses, widths, notches, planes, chamfers, fillets and patterns) and keep them in the part's PMI. Features keep their IDs when recognised again; `new` lists ones just found.",
+        [{}, {"recognition": {"fillets": false, "chamfers": false}}]),
+    tool!("pmi_state", "pmi.state", Empty, read_only: true, draft: true,
+        "The part's PMI: features with their faces and measured sizes, annotations with display text, nominal values and placement, annotation views, and which annotations dangle.",
+        [{}]),
+    tool!("add_pmi_annotation", "pmi.add_annotation", crate::pmi::AddAnnotation, read_only: false, draft: true,
+        "Add a 3D annotation: a size, location or angle dimension with a tolerance, a datum, datum target, feature control frame, note, surface finish or weld symbol. Targets are PMI features (from pmi_state) or faces and edges. View 1 front, 2 top, 3 right, 4 isometric, or omit to face the viewer.",
+        [{"annotation": {"type": "datum", "label": "A", "target": {"type": "topology", "reference": {"type": "face", "name": "2.start"}}}, "view": 1},
+         {"annotation": {"type": "location", "from": {"type": "topology", "reference": {"type": "face", "name": "2.start"}}, "to": {"type": "topology", "reference": {"type": "face", "name": "2.end"}}, "tolerance": {"type": "symmetric", "value": 0.1}}, "view": 3},
+         {"annotation": {"type": "note", "text": "BREAK ALL SHARP EDGES"}}]),
+    tool!("update_pmi_annotation", "pmi.update_annotation", crate::pmi::UpdateAnnotation, read_only: false, draft: true,
+        "Change an annotation's content, view (0 unassigned), position, visibility or flip.",
+        [{"id": 5, "hidden": true}, {"id": 5, "at": [10, 10, 20]}]),
+    tool!("delete_pmi", "pmi.delete", crate::pmi::DeletePmi, read_only: false, draft: true,
+        "Delete annotations, PMI features (with the annotations on them) or custom annotation views by ID.",
+        [{"ids": [5]}]),
+    tool!("add_pmi_feature", "pmi.add_feature", crate::pmi::AddPmiFeature, read_only: false, draft: true,
+        "Define a manufacturing feature by hand from faces, for geometry recognition doesn't find. Recognition keeps it.",
+        [{"feature": {"type": "plane"}, "faces": [{"type": "face", "name": "2.end"}], "name": "Top"}]),
+    tool!("pmi_settings", "pmi.settings", crate::pmi::SetPmiSettings, read_only: false, draft: true,
+        "Set the tolerancing standard (ASME or ISO), general tolerance (ISO 2768 class or block tolerances), recognition options and annotation text height.",
+        [{"settings": {"standard": "iso", "general": {"type": "iso2768", "class": "fine"}}}]),
+    tool!("add_annotation_view", "pmi.add_view", crate::pmi::AddView, read_only: false, draft: true,
+        "Add a custom annotation view: a plane annotations lie in, by its normal toward the viewer and its up direction.",
+        [{"name": "Section A", "normal": [0, 0, 1], "up": [0, 1, 0]}]),
     tool!("compare_parts", "doc.compare", crate::evaluate::CompareParams, read_only: true, draft: true,
         "Compare the open part with another .ofp: changed custom properties, material and units; added, deleted and modified features; and volume, area and face counts with the volume only in each.",
         [{"path": "other.ofp"}]),
@@ -926,6 +952,14 @@ mod tests {
             s.handle(
                 "sensor.add",
                 json!({ "sensor": { "type": "mass_property", "quantity": "mass" } }),
+            )
+            .unwrap();
+            s
+        } else if method == "pmi.update_annotation" || method == "pmi.delete" {
+            let mut s = example_part();
+            s.handle(
+                "pmi.add_annotation",
+                json!({ "annotation": { "type": "note", "text": "Example" } }),
             )
             .unwrap();
             s

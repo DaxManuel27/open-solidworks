@@ -317,6 +317,34 @@ export const evaluateGroups: CommandGroup[] = [
     ],
   },
 ]
+export const pmiGroups: CommandGroup[] = [
+  {
+    label: 'Features',
+    columns: [[{ command: 'pmiRecognize', variant: 'large' }]],
+  },
+  {
+    label: 'Dimensions',
+    columns: [
+      [{ command: 'sizeDimension', variant: 'large' }],
+      [{ command: 'locationDimension' }, { command: 'angleDimension' }],
+    ],
+  },
+  {
+    label: 'Tolerances',
+    columns: [
+      [{ command: 'pmiGtol', variant: 'large' }],
+      [{ command: 'pmiDatum' }, { command: 'pmiDatumTarget' }],
+    ],
+  },
+  {
+    label: 'Notes',
+    columns: [[{ command: 'pmiNote' }, { command: 'pmiSurfaceFinish' }, { command: 'pmiWeld' }]],
+  },
+  {
+    label: 'Views',
+    columns: [[{ command: 'annotationView' }, { command: 'pmiSettings' }]],
+  },
+]
 export const assemblyGroups: CommandGroup[] = [
   {
     label: 'Components',
@@ -535,8 +563,9 @@ export const availableTabs: { id: Tab; label: string }[] = [
   { id: 'mold_tools', label: 'Mold Tools' },
   { id: 'mesh', label: 'Mesh' },
   { id: 'evaluate', label: 'Evaluate' },
+  { id: 'pmi', label: 'Annotations' },
 ]
-export const unavailableTabs = ['Layout', 'Annotations', 'Add-ins'] as const
+export const unavailableTabs = ['Layout', 'Add-ins'] as const
 export const tabOrder = [
   'Features',
   'Sketch',

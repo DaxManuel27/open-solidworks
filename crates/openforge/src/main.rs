@@ -6,6 +6,7 @@ mod bench;
 mod drawing;
 mod evaluate;
 mod mcp;
+mod pmi;
 mod session;
 mod sheet;
 mod surfacing;

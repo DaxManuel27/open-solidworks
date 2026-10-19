@@ -13,6 +13,7 @@ import { sheetMetalSmoke } from './sheet-metal-smoke.mjs'
 import { weldmentSmoke } from './weldment-smoke.mjs'
 import { surfacingSmoke } from './surfacing-smoke.mjs'
 import { qualitySmoke } from './quality-smoke.mjs'
+import { mbdSmoke } from './mbd-smoke.mjs'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 process.env.OPENFORGE_CORE = join(
@@ -234,6 +235,10 @@ async function run(win) {
   )
   if (process.env.OPENFORGE_SMOKE_ASSISTANT_ONLY) {
     await assistantSmoke({ js, call, click, wait })
+    return
+  }
+  if (process.env.OPENFORGE_SMOKE_ONLY === 'mbd') {
+    await mbdSmoke({ js, call, wait, win })
     return
   }
   if (process.env.OPENFORGE_SMOKE_ONLY === 'quality') {

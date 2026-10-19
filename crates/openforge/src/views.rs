@@ -477,6 +477,18 @@ pub fn snapshot(model: &Model) -> Value {
         "sensors": sensors_view(model),
         "mass_override": model.doc.mass_override,
         "body_materials": model.doc.body_materials,
+        "display": model.doc.display,
+        "appearances": appearance_summary(&model.doc.appearances),
+    })
+}
+
+/// Appearance assignments and decals without image data, which the scene
+/// sends once per texture.
+fn appearance_summary(a: &of_model::appearance::Appearances) -> Value {
+    json!({
+        "assignments": a.assignments,
+        "decals": a.decals,
+        "textures": a.textures.iter().map(|(id, t)| json!({ "id": id, "name": t.name, "mime": t.mime })).collect::<Vec<_>>(),
     })
 }
 

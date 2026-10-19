@@ -168,6 +168,14 @@ const analysisPanel = (type: PanelType, label: string, icon: IconId, needs: Need
   unavailable: (s) =>
     (s.assembly ? 'Open a part to use this' : undefined) ?? part(s) ?? needsReason(s, needs),
 })
+/** A 3D annotation panel, which shows the PMI tree beside it. */
+const annotation = (variant: string, label: string, icon: IconId): Definition => ({
+  label,
+  icon,
+  run: (s) => (s.setSidebar('pmi'), s.openPanel({ type: 'annotation', variant })),
+  unavailable: (s) =>
+    (s.assembly ? 'Open a part to use this' : undefined) ?? part(s) ?? needsReason(s, 'body'),
+})
 const drawingOnly = (s: State) =>
   !s.drawing ? 'Requires a drawing' : s.panel ? 'Finish or cancel the current panel' : undefined
 const hasViews = (s: State) =>
@@ -650,6 +658,24 @@ export const commands = {
     'compareDocuments',
     'nothing',
   ),
+  pmiRecognize: {
+    label: 'Recognise Features',
+    icon: 'recognize',
+    run: (s) => (s.setSidebar('pmi'), s.run('pmi.recognize')),
+    unavailable: (s) =>
+      (s.assembly ? 'Open a part to use this' : undefined) ?? part(s) ?? needsReason(s, 'solid'),
+  },
+  sizeDimension: annotation('size', 'Size Dimension', 'sizeDimension'),
+  locationDimension: annotation('location', 'Location Dimension', 'locationDimension'),
+  angleDimension: annotation('angle', 'Angle Dimension', 'angleDimension'),
+  pmiDatum: annotation('datum', 'Datum', 'datum'),
+  pmiDatumTarget: annotation('datum_target', 'Datum Target', 'datumTarget'),
+  pmiGtol: annotation('gtol', 'Geometric Tolerance', 'gtol'),
+  pmiNote: annotation('note', 'Note', 'note'),
+  pmiSurfaceFinish: annotation('surface_finish', 'Surface Finish', 'finish'),
+  pmiWeld: annotation('weld', 'Weld Symbol', 'weld'),
+  annotationView: analysisPanel('annotation_view', 'Annotation View', 'annotationView', 'nothing'),
+  pmiSettings: analysisPanel('pmi_settings', 'PMI Settings', 'options', 'nothing'),
   undercutAnalysis: analysisPanel('undercut_analysis', 'Undercut Analysis', 'undercut', 'solid'),
   deviationAnalysis: analysisPanel('deviation_analysis', 'Deviation Analysis', 'deviation', 'mesh'),
   compareBodies: analysisPanel('compare_bodies', 'Body Compare', 'compareBodies', 'body'),
