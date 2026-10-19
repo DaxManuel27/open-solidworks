@@ -59,6 +59,14 @@ import {
   ThicknessPanel,
   ZebraPanel,
 } from './quality'
+import {
+  CheckPanel,
+  CompareDocumentsPanel,
+  GeometryAnalysisPanel,
+  PerformancePanel,
+  SectionPropertiesPanel,
+  SensorsPanel,
+} from './evaluate'
 import { AdvancedDressupPanel, BoundaryPanel, CurvePanel, SweepLoftPanel } from './advanced'
 import { ConfigurationsPanel } from './configurations'
 import { EquationsPanel } from './equations'
@@ -305,6 +313,18 @@ export function PanelHost({ panel }: { panel: Panel }) {
       return <CombsPanel key={key} />
     case 'symmetry_check':
       return <SymmetryPanel key={key} />
+    case 'section_properties':
+      return <SectionPropertiesPanel key={key} />
+    case 'sensors':
+      return <SensorsPanel key={key} />
+    case 'performance':
+      return <PerformancePanel key={key} />
+    case 'check_entity':
+      return <CheckPanel key={key} />
+    case 'geometry_analysis':
+      return <GeometryAnalysisPanel key={key} />
+    case 'compare_documents':
+      return <CompareDocumentsPanel key={key} />
     case 'undercut_analysis':
       return <UndercutPanel key={key} />
     case 'deviation_analysis':

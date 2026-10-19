@@ -288,6 +288,7 @@ run `cargo run -p openforge -- generate` instead. -->
 | `delete_body` | `bodies`, `keep?`, `scope?` | Remove bodies, or keep only the chosen ones. |
 | `intersect` | `tools`, `cap_planar?`, `consume_surfaces?`, `exclude?`, `merge?`, `mode?`, `scope?` | Solids from the regions bodies, surfaces and planes enclose. |
 | `scale` | `about?`, `bodies?`, `factor?`, `factors?`, `scope?`, `shrinkage?` | Scale bodies uniformly or per axis. |
+| `heal` | `bodies?`, `faces?`, `gaps?`, `scope?`, `tolerance?` | Repair imported geometry: faulty faces and gaps between faces. |
 | `flex` | `mode`, `origin`, `axis`, `accuracy?`, `bodies?`, `scope?`, `toward?`, `trim?` | Bend, twist, taper or stretch bodies between trim planes. |
 | `deform` | `mode`, `accuracy?`, `bodies?`, `scope?` | Freeform deformation: point, curve to curve or surface push. |
 | `indent` | `target`, `tool`, `thickness`, `clearance?`, `cut?`, `scope?` | Press a tool body into a target body. |
@@ -392,8 +393,18 @@ run `cargo run -p openforge -- generate` instead. -->
 | `topology` | `doc.topology` | read | `detail?` |
 | `get_sketch` | `sketch.get` | read | `id`, `detail?` |
 | `solve_spatial_sketch` | `sketch3d.solve` | read | `sketch`, `detail?`, `drag?` |
-| `measure` | `measure` | read | `refs`, `detail?` |
-| `mass_properties` | `mass_properties` | read | `detail?` |
+| `measure` | `measure` | read | `refs`, `detail?`, `options?` |
+| `mass_properties` | `mass_properties` | read | `bodies?`, `detail?`, `frame?`, `include_hidden?` |
+| `section_properties` | `section_properties` | read | `target`, `detail?`, `frame?` |
+| `add_sensor` | `sensor.add` | edit (draft) | `sensor`, `detail?`, `limit?`, `name?` |
+| `update_sensor` | `sensor.update` | edit (draft) | `id`, `detail?`, `enabled?`, `limit?`, `name?` |
+| `delete_sensor` | `sensor.delete` | edit (draft) | `id`, `detail?` |
+| `mass_override` | `doc.mass_override` | edit (draft) | `detail?`, `value?` |
+| `set_body_material` | `doc.set_body_material` | edit (draft) | `body`, `detail?`, `material?` |
+| `check_geometry` | `doc.check` | read | `bodies?`, `detail?`, `gap?`, `min_radius?`, `short_edge?` |
+| `geometry_analysis` | `doc.geometry_analysis` | read | `detail?`, `knife_angle?`, `sliver_width?`, `small_edge?`, `small_face?` |
+| `statistics` | `doc.statistics` | read | `detail?`, `rebuild?` |
+| `compare_parts` | `doc.compare` | read | `path`, `detail?` |
 | `new_sketch` | `sketch.new` | edit (draft) | `plane`, `detail?` |
 | `edit_sketch` | `sketch.edit` | edit (draft) | `id`, `op`, `detail?` |
 | `close_sketch` | `sketch.close` | edit (draft) | `detail?` |
@@ -409,7 +420,9 @@ run `cargo run -p openforge -- generate` instead. -->
 | `activate_configuration` | `configuration.activate` | edit (draft) | `id`, `detail?` |
 | `delete_configuration` | `configuration.delete` | edit (draft) | `id`, `detail?` |
 | `body_display` | `body.display` | edit (draft) | `id`, `detail?`, `hidden?`, `name?` |
-| `set_material` | `doc.set_material` | edit (draft) | `density?`, `detail?`, `name?` |
+| `set_material` | `doc.set_material` | edit (draft) | `density?`, `detail?`, `material?`, `name?` |
+| `list_materials` | `materials.list` | read | `detail?`, `libraries?` |
+| `save_material_library` | `materials.save_library` | file/session (not in drafts) | `path`, `name`, `materials`, `detail?` |
 | `new_part` | `doc.new` | file/session (not in drafts) | `detail?` |
 | `open_part` | `doc.open` | file/session (not in drafts) | `path`, `detail?` |
 | `save_part` | `doc.save` | file/session (not in drafts) | `detail?`, `path?` |

@@ -19,6 +19,7 @@ fn yes() -> bool {
 
 /// A camera pose: where it is, what it looks at and which way is up.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(rename = "CameraPose")]
 pub struct Pose {
     pub position: [f64; 3],
     pub target: [f64; 3],
@@ -138,6 +139,7 @@ impl Default for HiddenTypes {
 
 /// What fills the view behind the model.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(rename = "SceneBackground")]
 #[serde(rename_all = "snake_case", tag = "type")]
 pub enum Background {
     /// The app's theme background.

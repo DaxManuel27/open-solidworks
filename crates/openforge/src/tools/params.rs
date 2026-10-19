@@ -269,13 +269,6 @@ pub struct DeleteFeatures {
 }
 
 #[derive(Deserialize, JsonSchema)]
-pub struct Measure {
-    /// One to four face, edge or vertex refs.
-    #[schemars(length(min = 1, max = 4))]
-    pub refs: Vec<Ref>,
-}
-
-#[derive(Deserialize, JsonSchema)]
 pub struct SetMaterial {
     /// Library name such as `Aluminum 6061`, or a custom name with `density`.
     /// Omitted clears the material.
@@ -283,6 +276,10 @@ pub struct SetMaterial {
     /// kg/m³, for a custom material.
     #[schemars(extend("exclusiveMinimum" = 0))]
     pub density: Option<f64>,
+    /// A complete material with its properties, as from a custom library;
+    /// takes the place of `name` and `density`.
+    #[serde(default)]
+    pub material: Option<of_model::materials::Material>,
 }
 
 #[derive(Deserialize, JsonSchema)]

@@ -44,7 +44,10 @@ export interface OpenForgeApi {
       | 'model'
       | 'standard'
       | 'template'
-      | 'folder',
+      | 'folder'
+      | 'material_library'
+      | 'image'
+      | 'pdf_template',
   ): Promise<string | null>
   saveDialog(
     kind:
@@ -56,7 +59,12 @@ export interface OpenForgeApi {
       | 'pdf'
       | 'dxf'
       | 'drawing-export'
-      | 'standard',
+      | 'standard'
+      | 'material_library'
+      | 'image'
+      | 'pdf3d'
+      | 'video'
+      | 'pdf_template',
     defaultName: string,
   ): Promise<string | null>
   /** Report the window title, unsaved-changes state and file. */

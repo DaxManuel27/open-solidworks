@@ -184,27 +184,23 @@ pub struct MassProperties {
     pub principal_axes: [DVec3; 3],
 }
 
+/// Mass properties in the model's axes, with body materials and any
+/// override applied.
 pub fn mass_properties(doc: &Document, state: &State) -> Result<MassProperties, String> {
-    let effective = crate::configurations::resolve(doc)?;
-    let doc = &effective;
-    let body = state.body.as_ref().ok_or("there's no body")?;
-    let m = body.shape.mass_props().map_err(|e| e.0)?;
-    let density = doc
-        .material
-        .as_ref()
-        .map(|m| m.density)
-        .unwrap_or(DEFAULT_DENSITY);
-    // Volume integrals are in mm; density per mm³ is density * 1e-9.
-    let k = density * 1e-9;
+    let r = crate::evaluate::mass(doc, state, &Default::default())?;
     Ok(MassProperties {
-        material: doc.material.as_ref().map(|m| m.name.clone()),
-        density,
-        mass: m.volume * k,
-        volume: m.volume,
-        area: m.area,
-        center: m.center,
-        inertia: m.inertia * k,
-        principal_moments: m.principal_moments * k,
-        principal_axes: m.principal_axes,
+        material: r.material,
+        density: if r.volume > 0.0 {
+            r.density
+        } else {
+            DEFAULT_DENSITY
+        },
+        mass: r.mass,
+        volume: r.volume,
+        area: r.area,
+        center: r.center,
+        inertia: r.inertia,
+        principal_moments: r.principal_moments,
+        principal_axes: r.principal_axes,
     })
 }

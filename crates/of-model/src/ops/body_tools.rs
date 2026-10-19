@@ -7,7 +7,7 @@ use of_geom::{BoolOp, DAffine3, DMat3, DVec3, Kind, Shape, SurfaceKind};
 
 use super::geo;
 use crate::body_tools::{
-    Defeature, Deform, DeformMode, DeleteBody, Flex, FlexMode, Indent, InsertPart, Intersect,
+    Defeature, Deform, DeformMode, DeleteBody, Flex, FlexMode, Heal, Indent, InsertPart, Intersect,
     IntersectMode, Scale, ScaleAbout, Slicing,
 };
 use crate::build::{Body, State};
@@ -742,4 +742,97 @@ pub(crate) fn slicing(fid: FeatureId, p: &Slicing, prev: &State, state: &mut Sta
         },
     );
     Ok(())
+}
+
+/// Keep face names through an operation without history: each new face
+/// takes the name of the old face of the same kind nearest its centroid with
+/// a similar area.
+fn matched(fid: FeatureId, body: &Body, shape: Shape) -> Body {
+    let old: Vec<_> = (0..body.shape.count(Kind::Face))
+        .map(|f| body.shape.face_info(f).ok())
+        .collect();
+    let size = shape.bbox().map_or(1.0, |b| b.diagonal());
+    let mut used = vec![false; old.len()];
+    let mut faces = Vec::new();
+    for f in 0..shape.count(Kind::Face) {
+        let Ok(info) = shape.face_info(f) else {
+            faces.push(vec![format!("{fid}.h{f}")]);
+            continue;
+        };
+        let best = old
+            .iter()
+            .enumerate()
+            .filter_map(|(i, o)| o.as_ref().map(|o| (i, o)))
+            .filter(|(i, o)| {
+                !used[*i]
+                    && o.kind == info.kind
+                    && (o.area - info.area).abs() <= 0.05 * o.area.max(info.area) + 1e-9
+            })
+            .min_by(|a, b| {
+                (a.1.centroid - info.centroid)
+                    .length()
+                    .total_cmp(&(b.1.centroid - info.centroid).length())
+            })
+            .filter(|(_, o)| (o.centroid - info.centroid).length() < size * 0.01);
+        match best {
+            Some((i, _)) => {
+                used[i] = true;
+                faces.push(body.names.faces[i].clone());
+            }
+            None => faces.push(vec![format!("{fid}.h{f}")]),
+        }
+    }
+    Body {
+        names: Naming::from_faces(&shape, faces),
+        shape,
+    }
+}
+
+pub(crate) fn heal(fid: FeatureId, p: &Heal, prev: &State, state: &mut State) -> RResult<()> {
+    if !p.faces && !p.gaps {
+        return Err("choose faces, gaps or both to repair".into());
+    }
+    let (solids, surfaces) = chosen(prev, &p.bodies, true)?;
+    if solids.is_empty() && surfaces.is_empty() {
+        return Err("there's nothing to repair".into());
+    }
+    let repair = |body: &Body| -> RResult<(Body, bool)> {
+        let mut shape = body.shape.clone();
+        if p.faces {
+            shape = shape.fix(p.tolerance).map_err(geo)?;
+        }
+        let mut closed = shape.count(Kind::Solid) > 0;
+        if p.gaps {
+            let sewn = shape.sew(p.tolerance).map_err(geo)?;
+            shape = sewn.result.shape;
+            if sewn.free_edges == 0 && !closed {
+                if let Ok(solid) = shape.solidify() {
+                    shape = solid.shape;
+                    closed = true;
+                }
+            }
+        }
+        Ok((matched(fid, body, shape), closed))
+    };
+    for i in solids {
+        let (b, closed) = repair(&prev.bodies[i].geometry)?;
+        if !closed {
+            return Err("repairing opened the solid; try a smaller tolerance".into());
+        }
+        state.bodies[i].geometry = b;
+    }
+    // Surfaces that close become solids, keeping their IDs.
+    let mut promoted = Vec::new();
+    for i in surfaces {
+        let (b, closed) = repair(&prev.surfaces[i].geometry)?;
+        state.surfaces[i].geometry = b;
+        if closed {
+            promoted.push(i);
+        }
+    }
+    for i in promoted.into_iter().rev() {
+        let body = state.surfaces.remove(i);
+        state.bodies.push(body);
+    }
+    state.aggregate_bodies()
 }

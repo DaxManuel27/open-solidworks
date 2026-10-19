@@ -4,6 +4,7 @@
 mod asm;
 mod bench;
 mod drawing;
+mod evaluate;
 mod mcp;
 mod session;
 mod sheet;

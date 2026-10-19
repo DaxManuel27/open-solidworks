@@ -179,7 +179,13 @@ pub fn cut(scene: &Scene, c: &Cut) -> Result<ViewShape, String> {
             edges.extend(refs);
             continue;
         }
-        let material = piece.part.doc().material.as_ref().map(|m| m.name.clone());
+        // The material's own hatch when it names one, else its name.
+        let material = piece
+            .part
+            .doc()
+            .material
+            .as_ref()
+            .map(|m| m.hatch.clone().unwrap_or_else(|| m.name.clone()));
         // Each part of the piece and the tools that cut it.
         let parts: Vec<(Shape, Vec<&Shape>, Option<DAffine3>)> = match &c.aligned {
             None => vec![(placed, tools.iter().collect(), None)],

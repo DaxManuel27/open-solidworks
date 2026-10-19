@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { sensorValue } from './panels/evaluate'
 import type { FeatureView, Ref } from './protocol'
 import { useCutList } from './panels/weldment/cutlist'
 import { type PanelType, useStore } from './store'
@@ -389,6 +390,31 @@ export function FeatureTree() {
           </div>
         )
       })}
+      {!!snapshot.sensors?.length && (
+        <>
+          <div
+            className="tree-item meta"
+            onDoubleClick={() => void useStore.getState().openPanel({ type: 'sensors' })}
+            title="Double-click to manage sensors"
+          >
+            Sensors ({snapshot.sensors.length})
+            {snapshot.sensors.some((x) => x.alert) && <span className="tree-alert"> ⚠</span>}
+          </div>
+          {snapshot.sensors.map((x) => (
+            <div
+              key={`sensor-${x.id}`}
+              className={`tree-item${x.alert ? ' alert' : ''}`}
+              title={x.error ?? (x.alert ? 'Outside its limit' : undefined)}
+              onDoubleClick={() => void useStore.getState().openPanel({ type: 'sensors' })}
+            >
+              <span className="icon">{x.alert ? '⚠' : '◔'}</span>
+              <span className="name">
+                {x.name}: {x.sensor.enabled ? sensorValue(x, snapshot.units) : 'off'}
+              </span>
+            </div>
+          ))}
+        </>
+      )}
       {!!snapshot.sheet_metal?.length && (
         <>
           <div className="tree-item meta">Sheet Metal ({snapshot.sheet_metal.length})</div>

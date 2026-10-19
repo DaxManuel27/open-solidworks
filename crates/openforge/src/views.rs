@@ -474,7 +474,34 @@ pub fn snapshot(model: &Model) -> Value {
         "bodies": body_views(&model.doc, model.state()).unwrap_or_default(),
         "sheet_metal": sheet_metal_views(&model.doc, model.state()),
         "mold": mold_view(model.state()),
+        "sensors": sensors_view(model),
+        "mass_override": model.doc.mass_override,
+        "body_materials": model.doc.body_materials,
     })
+}
+
+/// Sensors with their readings. Reading costs a mass calculation, so parts
+/// without sensors skip it.
+fn sensors_view(model: &Model) -> Value {
+    if model.doc.sensors.is_empty() {
+        return json!([]);
+    }
+    let readings = of_model::evaluate::read_sensors(&model.doc, model.state());
+    json!(
+        model
+            .doc
+            .sensors
+            .iter()
+            .map(|s| {
+                let r = readings.iter().find(|r| r.id == s.id);
+                json!({
+                    "id": s.id, "name": s.name, "sensor": s,
+                    "value": r.and_then(|r| r.value), "alert": r.is_some_and(|r| r.alert),
+                    "error": r.and_then(|r| r.error.clone()),
+                })
+            })
+            .collect::<Vec<_>>()
+    )
 }
 
 /// The mould folders, for the tree.

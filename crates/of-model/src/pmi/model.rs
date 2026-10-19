@@ -361,6 +361,7 @@ pub struct PmiFeature {
 
 /// What an annotation points at.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(rename = "PmiTarget")]
 #[serde(rename_all = "snake_case", tag = "type")]
 pub enum Target {
     /// A manufacturing feature (or a pattern of them).

@@ -6,7 +6,7 @@ use of_model::geom::{DVec2, DVec3, Kind};
 use of_model::sketch::{self as sk, Geometry, Id, Sketch, tools};
 use of_model::{
     Document, FeatureId, FeatureKind, Import, ImportFormat, Model, Ref, SketchFeature, State,
-    Units, file, materials, measure,
+    Units, file, materials,
 };
 use of_protocol::{ErrorCode, RpcError};
 use serde::Deserialize;
@@ -268,6 +268,7 @@ impl Session {
             method,
             "core.info"
                 | "materials.list"
+                | "materials.save_library"
                 | "units.parse"
                 | "hole.sizes"
                 | "hole.dims"
@@ -830,14 +831,18 @@ impl Session {
             }
             "doc.set_material" => {
                 let p: SetMaterial = args(params)?;
-                let m = match (p.name, p.density) {
-                    (None, _) => None,
-                    (Some(n), Some(d)) => Some(materials::Material {
+                let m = match (p.material, p.name, p.density) {
+                    (Some(m), _, _) => {
+                        m.validate().map_err(RpcError::params)?;
+                        Some(m)
+                    }
+                    (None, None, _) => None,
+                    (None, Some(n), Some(d)) => Some(materials::Material {
                         name: n,
                         density: d,
                         ..Default::default()
                     }),
-                    (Some(n), None) => Some(
+                    (None, Some(n), None) => Some(
                         materials::by_name(&n)
                             .ok_or_else(|| RpcError::params(format!("unknown material {n}")))?,
                     ),
@@ -1183,12 +1188,124 @@ impl Session {
                 }
             }
             "measure" => {
-                let p: Measure = args(params)?;
+                let p: crate::evaluate::MeasureParams = args(params)?;
                 let state = self.visible();
                 Ok(json!(
-                    measure::measure(&state, &p.refs)
+                    of_model::evaluate::measure(&state, &p.refs, &p.options)
                         .map_err(|e| RpcError::coded(ErrorCode::UnknownRef, e))?
                 ))
+            }
+            "section_properties" => {
+                let p: crate::evaluate::SectionParams = args(params)?;
+                self.model.rebuild();
+                crate::evaluate::section(&self.model, &p).map_err(fail)
+            }
+            "sensor.add" => {
+                let p: crate::evaluate::AddSensor = args(params)?;
+                let id = self
+                    .model
+                    .doc
+                    .sensors
+                    .iter()
+                    .map(|s| s.id)
+                    .max()
+                    .unwrap_or(0)
+                    + 1;
+                let sensor = of_model::sensors::Sensor {
+                    id,
+                    name: p.name.unwrap_or_else(|| format!("Sensor{id}")),
+                    kind: p.sensor,
+                    limit: p.limit,
+                    enabled: true,
+                };
+                if let Some(l) = &sensor.limit {
+                    l.validate().map_err(RpcError::params)?;
+                }
+                self.checkpoint();
+                self.model.doc.sensors.push(sensor);
+                let mut v = self.snapshot();
+                v["created"] = json!(id);
+                Ok(v)
+            }
+            "sensor.update" => {
+                let p: crate::evaluate::UpdateSensor = args(params)?;
+                let mut doc = self.model.doc.clone();
+                let s = doc
+                    .sensors
+                    .iter_mut()
+                    .find(|s| s.id == p.id)
+                    .ok_or_else(|| RpcError::params(format!("no sensor {}", p.id)))?;
+                if let Some(n) = p.name {
+                    s.name = n;
+                }
+                if let Some(l) = p.limit {
+                    s.limit = l;
+                }
+                if let Some(e) = p.enabled {
+                    s.enabled = e;
+                }
+                doc.validate().map_err(RpcError::params)?;
+                self.checkpoint();
+                self.model.doc = doc;
+                Ok(self.snapshot())
+            }
+            "sensor.delete" => {
+                let p: crate::evaluate::SensorRef = args(params)?;
+                if !self.model.doc.sensors.iter().any(|s| s.id == p.id) {
+                    return Err(RpcError::params(format!("no sensor {}", p.id)));
+                }
+                self.checkpoint();
+                self.model.doc.sensors.retain(|s| s.id != p.id);
+                Ok(self.snapshot())
+            }
+            "doc.mass_override" => {
+                let p: crate::evaluate::SetMassOverride = args(params)?;
+                if let Some(o) = &p.value {
+                    o.validate().map_err(RpcError::params)?;
+                }
+                self.checkpoint();
+                self.model.doc.mass_override = p.value;
+                Ok(self.snapshot())
+            }
+            "doc.set_body_material" => {
+                let p: crate::evaluate::SetBodyMaterial = args(params)?;
+                self.model.rebuild();
+                if self.model.state().any_body(&p.body).is_err() {
+                    return Err(RpcError::coded(ErrorCode::UnknownBody, "no such body"));
+                }
+                if let Some(m) = &p.material {
+                    m.validate().map_err(RpcError::params)?;
+                }
+                self.checkpoint();
+                match p.material {
+                    Some(m) => self.model.doc.body_materials.insert(p.body, m),
+                    None => self.model.doc.body_materials.remove(&p.body),
+                };
+                Ok(self.snapshot())
+            }
+            "doc.check" => {
+                let p: crate::evaluate::CheckParams = args(params)?;
+                self.model.rebuild();
+                crate::evaluate::check(&self.model, &p).map_err(fail)
+            }
+            "doc.geometry_analysis" => {
+                let p: crate::evaluate::GeometryParams = args(params)?;
+                self.model.rebuild();
+                crate::evaluate::geometry(&self.model, &p).map_err(fail)
+            }
+            "doc.statistics" => {
+                let p: crate::evaluate::StatisticsParams = args(params)?;
+                if p.rebuild {
+                    self.model.rebuild_all();
+                } else {
+                    self.model.rebuild();
+                }
+                Ok(crate::evaluate::statistics(&self.model))
+            }
+            "doc.compare" => {
+                let p: crate::evaluate::CompareParams = args(params)?;
+                self.model.rebuild();
+                crate::evaluate::compare(&self.model, &p).map_err(fail)
             }
             "weldment.profiles" => {
                 use of_model::weldment::{Family, profiles};
@@ -1235,10 +1352,9 @@ impl Session {
                 Ok(crate::sheet::info(&self.model, p.outline))
             }
             "mass_properties" => {
-                let state = self.model.state().clone();
-                Ok(json!(
-                    measure::mass_properties(&self.model.doc, &state).map_err(fail)?
-                ))
+                let p: crate::evaluate::MassParams = args(params)?;
+                self.model.rebuild();
+                crate::evaluate::mass(&self.model, &p).map_err(fail)
             }
             "export" => {
                 let p: Export = args(params)?;
@@ -1354,11 +1470,12 @@ impl Session {
                 Ok(json!({ "diameter": d.diameter, "cbore": d.cbore, "csink": d.csink }))
             }
             "materials.list" => {
-                let list: Vec<Value> = materials::LIBRARY
-                    .iter()
-                    .map(|(n, d)| json!({ "name": n, "density": d }))
-                    .collect();
-                Ok(json!(list))
+                let p: crate::evaluate::ListMaterials = args(params)?;
+                Ok(crate::evaluate::list_materials(&p))
+            }
+            "materials.save_library" => {
+                let p: crate::evaluate::SaveLibrary = args(params)?;
+                crate::evaluate::save_library(&p).map_err(fail)
             }
             "units.parse" => {
                 #[derive(Deserialize)]

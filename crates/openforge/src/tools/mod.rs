@@ -80,13 +80,47 @@ pub const TOOLS: &[Tool] = &[
     tool!("solve_spatial_sketch", "sketch3d.solve", SolveSpatialSketch, read_only: true, draft: true,
         "Solve or drag a supplied spatial sketch without changing the document. Returns sketch and solver DOF/conflict report. Commit the returned sketch with add_feature/update_feature type sketch3d. Failed solves preserve the supplied geometry.",
         [{"sketch": {"entities": [], "constraints": [], "next_id": 1}}]),
-    tool!("measure", "measure", Measure, read_only: true, draft: true,
-        "Lengths, areas, radii, distances and angles of face, edge or vertex refs in the visible model. Results are mm and radians.",
+    tool!("measure", "measure", crate::evaluate::MeasureParams, read_only: true, draft: true,
+        "Lengths, areas, radii, distances and angles of face, edge or vertex refs in the visible model. Options: distances to arc centres or far sides, projection onto a plane, and dX/dY/dZ and coordinates in a coordinate system. Results are mm and radians.",
         [{"refs": [{"type": "face", "name": "2.end"}]},
-         {"refs": [{"type": "face", "name": "2.start"}, {"type": "face", "name": "2.end"}]}]),
-    tool!("mass_properties", "mass_properties", Empty, read_only: true, draft: true,
-        "Volume (mm³), surface area (mm²), mass (kg) from the part's material, center of mass and inertia of the active configuration. Use it to check the requested size.",
-        [{}]),
+         {"refs": [{"type": "face", "name": "2.start"}, {"type": "face", "name": "2.end"}]},
+         {"refs": [{"type": "face", "name": "2.start"}, {"type": "face", "name": "2.end"}], "options": {"projection": {"type": "plane", "plane": {"type": "top_plane"}}}}]),
+    tool!("mass_properties", "mass_properties", crate::evaluate::MassParams, read_only: true, draft: true,
+        "Volume (mm³), surface area (mm²), mass (kg), centre of mass and inertia (kg·mm²) of the active configuration, each body with its own material and any override applied. Optionally in a coordinate system (`frame`), for chosen bodies, or without hidden bodies. Returns per-body masses, products and principal moments too.",
+        [{}, {"include_hidden": false}]),
+    tool!("section_properties", "section_properties", crate::evaluate::SectionParams, read_only: true, draft: true,
+        "Area, centroid and second moments (mm⁴) of planar faces, a sketch's closed regions, or the cut a plane makes through the solids. Never changes the part.",
+        [{"target": {"type": "faces", "faces": [{"type": "face", "name": "2.end"}]}},
+         {"target": {"type": "sketch", "sketch": 4}},
+         {"target": {"type": "plane", "plane": {"type": "right_plane"}}}]),
+    tool!("add_sensor", "sensor.add", crate::evaluate::AddSensor, read_only: false, draft: true,
+        "Watch a mass property, a measurement or a dimension after every rebuild, with an optional limit that raises an alert. Readings appear in part_info `sensors`.",
+        [{"sensor": {"type": "mass_property", "quantity": "mass"}, "limit": {"type": "greater_than", "value": 0.5}},
+         {"sensor": {"type": "dimension", "key": "f2.end1.depth"}, "name": "Plate thickness"}]),
+    tool!("update_sensor", "sensor.update", crate::evaluate::UpdateSensor, read_only: false, draft: true,
+        "Rename, enable or disable a sensor, or change its limit (null removes it).",
+        [{"id": 1, "limit": {"type": "within", "min": 0, "max": 1}}, {"id": 1, "enabled": false}]),
+    tool!("delete_sensor", "sensor.delete", crate::evaluate::SensorRef, read_only: false, draft: true,
+        "Delete a sensor.",
+        [{"id": 1}]),
+    tool!("mass_override", "doc.mass_override", crate::evaluate::SetMassOverride, read_only: false, draft: true,
+        "Type in mass (kg), centre of mass (mm) or inertia about it (kg·mm²) in place of the computed values, for parts modelled as simple shapes; assemblies use them. null goes back to computed values.",
+        [{"value": {"mass": 0.25}}, {"value": null}]),
+    tool!("set_body_material", "doc.set_body_material", crate::evaluate::SetBodyMaterial, read_only: false, draft: true,
+        "Give one body its own material, over the part's; null clears it. Mass properties use it.",
+        [{"body": EXAMPLE_BODY, "material": {"name": "Brass", "density": 8500}}]),
+    tool!("check_geometry", "doc.check", crate::evaluate::CheckParams, read_only: true, draft: true,
+        "Check bodies for invalid faces and edges, short edges, gaps (edge and vertex tolerances) and open edges, and find the tightest radius of curvature. Use it on imported parts before modelling on them.",
+        [{}, {"short_edge": 0.05, "gap": 0.0001}]),
+    tool!("geometry_analysis", "doc.geometry_analysis", crate::evaluate::GeometryParams, read_only: true, draft: true,
+        "Find problem areas: small edges and faces, sliver faces, knife edges and vertices, and faces or edges with internal discontinuities. Lengths mm, areas mm², angle radians.",
+        [{}, {"small_edge": 0.5, "knife_angle": 0.2}]),
+    tool!("statistics", "doc.statistics", crate::evaluate::StatisticsParams, read_only: true, draft: true,
+        "Feature counts, body and topology counts, and each feature's rebuild time with its share of the total (performance evaluation). With rebuild: true every feature is rebuilt first so the times are fresh.",
+        [{}, {"rebuild": true}]),
+    tool!("compare_parts", "doc.compare", crate::evaluate::CompareParams, read_only: true, draft: true,
+        "Compare the open part with another .ofp: changed custom properties, material and units; added, deleted and modified features; and volume, area and face counts with the volume only in each.",
+        [{"path": "other.ofp"}]),
     tool!("new_sketch", "sketch.new", NewSketch, read_only: false, draft: true,
         "Create an empty sketch on a standard plane, a reference plane or a planar face, and start editing it. Returns the sketch ID as `id`. Add geometry with edit_sketch, then close_sketch.",
         [{"plane": {"type": "front_plane"}},
@@ -155,8 +189,15 @@ pub const TOOLS: &[Tool] = &[
         "Rename, hide or show a body by its stable ID from part_info `bodies`. Hidden bodies still count for mass and export.",
         [{"id": EXAMPLE_BODY, "name": "Plate"}, {"id": EXAMPLE_BODY, "hidden": true}]),
     tool!("set_material", "doc.set_material", SetMaterial, read_only: false, draft: true,
-        "Set the base material by library name, or a custom name with density in kg/m³. Omit both to clear it.",
-        [{"name": "Aluminum 6061"}, {"name": "Resin", "density": 1150}]),
+        "Set the base material by library name, a custom name with density in kg/m³, or a complete material with properties. Omit all to clear it.",
+        [{"name": "Aluminum 6061"}, {"name": "Resin", "density": 1150},
+         {"material": {"name": "Shop PA12", "density": 1010, "properties": {"elastic_modulus": 1700, "tensile_strength": 48}}}]),
+    tool!("list_materials", "materials.list", crate::evaluate::ListMaterials, read_only: true, draft: true,
+        "The built-in materials with density, mechanical and thermal properties, linked appearance and hatch, plus custom libraries (.ofmat) from the given paths.",
+        [{}]),
+    tool!("save_material_library", "materials.save_library", crate::evaluate::SaveLibrary, read_only: false, draft: false,
+        "Write a custom material library (.ofmat) that list_materials can read.",
+        [{"path": "shop.ofmat", "name": "Shop", "materials": [{"name": "Shop PA12", "density": 1010}]}]),
     tool!("new_part", "doc.new", Empty, read_only: false, draft: false,
         "Replace the open part with an empty one. Lengths are mm and angles radians.",
         [{}]),
@@ -880,6 +921,19 @@ mod tests {
             example_assembly(dir)
         } else if method.starts_with("drawing.") && method != "drawing.new" {
             example_drawing(dir)
+        } else if method.starts_with("sensor.") && method != "sensor.add" {
+            let mut s = example_part();
+            s.handle(
+                "sensor.add",
+                json!({ "sensor": { "type": "mass_property", "quantity": "mass" } }),
+            )
+            .unwrap();
+            s
+        } else if method == "doc.compare" {
+            let mut s = example_part();
+            s.handle("doc.save", json!({ "path": dir.join("other.ofp") }))
+                .unwrap();
+            s
         } else if method == "bodies.save" || method == "part.mirror" {
             // Derived parts link to the saved part.
             let mut s = example_part();

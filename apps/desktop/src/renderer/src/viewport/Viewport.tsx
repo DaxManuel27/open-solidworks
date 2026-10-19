@@ -6,6 +6,7 @@ import { type AsmPick, type Pick, type PickKind, useStore } from '../store'
 import { formatAngle, formatLength, parseAngle, parseLength } from '../units'
 import { AssemblyView, type TriadHandle } from './assembly-view'
 import { Engine } from './engine'
+import { setActiveEngine } from './active'
 import { instantEdit } from './instant3d'
 import { useMove } from './move-state'
 import { type Label, Sketcher } from './sketcher'
@@ -110,6 +111,7 @@ export function Viewport() {
     // Clicking the canvas restores sketch shortcuts after keyboard toolbar navigation.
     engine.canvas.tabIndex = -1
     engineRef.current = engine
+    setActiveEngine(engine)
     const askValue = (x: number, y: number, initial: number, angle: boolean) =>
       new Promise<number | null>((resolve) => {
         const u = useStore.getState().snapshot!.units
@@ -152,6 +154,7 @@ export function Viewport() {
     return () => {
       sketcher.dispose()
       spatial.dispose()
+      setActiveEngine(null)
       engine.dispose()
     }
   }, [])

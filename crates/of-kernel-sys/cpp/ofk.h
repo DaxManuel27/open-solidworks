@@ -179,6 +179,10 @@ rust::Vec<double> edge_samples(const Shape &s, uint32_t edge, double linear, dou
 rust::Vec<double> vertex_curvatures(const Shape &s, double linear, double angular);
 rust::Vec<double> edge_continuity(const Shape &s, uint32_t edge, uint32_t samples);
 rust::Vec<double> curve_curvature(const Shape &s, uint32_t edge, uint32_t samples);
+MassProps surface_props(const Shape &s);
+rust::Vec<double> entity_report(const Shape &s);
+rust::Vec<int8_t> edge_convexity(const Shape &s);
+std::unique_ptr<Shape> fix_shape(const Shape &s, double precision);
 MassProps mass_props(const Shape &s);
 BBox bbox(const Shape &s);
 FaceInfo face_info(const Shape &s, uint32_t face);

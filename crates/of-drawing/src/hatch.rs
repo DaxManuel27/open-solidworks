@@ -38,8 +38,17 @@ pub enum Pattern {
 }
 
 impl Pattern {
-    /// The pattern for a material name (by keyword, case-insensitive).
+    /// The pattern a material names for its hatch (`steel`, `general`, ...).
+    pub fn named(name: &str) -> Option<Pattern> {
+        serde_json::from_value(serde_json::Value::String(name.to_ascii_lowercase())).ok()
+    }
+
+    /// The pattern for a material: the hatch it names, else by keywords in
+    /// its name (case-insensitive).
     pub fn for_material(name: Option<&str>) -> Pattern {
+        if let Some(p) = name.and_then(Pattern::named) {
+            return p;
+        }
         let n = name.unwrap_or_default().to_ascii_lowercase();
         let has = |words: &[&str]| words.iter().any(|w| n.contains(w));
         if has(&["steel", "iron", "stainless"]) {

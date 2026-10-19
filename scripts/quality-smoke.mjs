@@ -165,5 +165,81 @@ export async function qualitySmoke({ js, call, wait, win }) {
   await noErrors('symmetry')
   await shot('symmetry')
   await closePanel()
+  // Evaluate tools. A material from the library: brass, with properties.
+  await command('material')
+  await panel('Material')
+  await js(
+    `[...document.querySelectorAll('.material-row')].find(b => b.textContent.startsWith('Brass')).click()`,
+  )
+  await frame()
+  assert.ok(await js(`document.querySelector('.panel').textContent.includes('Elastic modulus')`))
+  await js(`document.querySelector('.panel .ok').click()`)
+  await wait(() => js(`!document.querySelector('.panel')`), 'material set')
+  assert.equal(await store('s.snapshot.material.name'), 'Brass')
+
+  // Mass properties show the brass density and the inertia tensors.
+  await command('mass')
+  await panel('Mass Properties')
+  await wait(
+    () => js(`document.querySelector('.panel').textContent.includes('8500 kg/m³')`),
+    'brass mass',
+  )
+  assert.ok(await js(`document.querySelector('.panel').textContent.includes('Moments of Inertia')`))
+  await js(`document.querySelector('.panel .cancel').click()`)
+  await wait(() => js(`!document.querySelector('.panel')`), 'mass closed')
+
+  // Section properties of the cut the right plane makes through the block.
+  await command('sectionProperties')
+  await panel('Section Properties')
+  await choose('Of', 'plane')
+  await store(
+    `(s.pickTarget.onPick({ kind: 'std_plane', ref: { type: 'right_plane' } }, { type: 'right_plane' }), true)`,
+  )
+  await wait(
+    () => js(`document.querySelector('.panel').textContent.includes('Polar moment')`),
+    'section results',
+  )
+  await closePanel()
+
+  // A mass sensor appears in the tree with its reading.
+  await command('sensors')
+  await panel('Sensors')
+  await js(
+    `[...document.querySelectorAll('.panel button')].find(b => b.textContent === 'Add sensor').click()`,
+  )
+  await wait(() => store('(s.snapshot.sensors ?? []).length === 1'), 'sensor added')
+  await js(`document.querySelector('.panel .ok').click()`)
+  await wait(
+    () =>
+      js(
+        `[...document.querySelectorAll('.tree-item.meta')].some(e => e.textContent.startsWith('Sensors (1)'))`,
+      ),
+    'sensors folder',
+  )
+
+  // Performance evaluation times every feature.
+  await command('performance')
+  await panel('Performance Evaluation')
+  await js(
+    `[...document.querySelectorAll('.panel button')].find(b => b.textContent.startsWith('Rebuild all')).click()`,
+  )
+  await wait(() => js(`document.querySelectorAll('.perf-row').length === 4`), 'per-feature times')
+  await js(`document.querySelector('.panel .ok').click()`)
+  await wait(() => js(`!document.querySelector('.panel')`), 'performance closed')
+
+  // Check entity finds nothing wrong with a modelled part.
+  await command('checkEntity')
+  await panel('Check Entity')
+  await js(
+    `[...document.querySelectorAll('.panel button')].find(b => b.textContent === 'Check').click()`,
+  )
+  await wait(
+    () => js(`document.querySelector('.panel').textContent.includes('No invalid geometry')`),
+    'check result',
+  )
+  await js(`document.querySelector('.panel .ok').click()`)
+  await wait(() => js(`!document.querySelector('.panel')`), 'check closed')
+  await noErrors('evaluate tools')
+  await shot('evaluate')
   console.log('Phase 7 quality smoke passed')
 }

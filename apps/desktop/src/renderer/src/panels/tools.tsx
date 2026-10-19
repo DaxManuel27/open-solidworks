@@ -1,6 +1,16 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { call } from '../core'
-import type { MassProperties, Measurement, Ref, Units, Vec3 } from '../protocol'
+import type {
+  MassProperties,
+  Material,
+  MaterialLibrary,
+  MaterialProperties,
+  Measurement,
+  Ref,
+  Units,
+  Vec3,
+} from '../protocol'
+import { activeEngine } from '../viewport/active'
 import { useStore } from '../store'
 import { formatAngle, formatLength } from '../units'
 import {
@@ -38,17 +48,61 @@ function useClose() {
   return () => void close()
 }
 
+/** Coordinate systems in the part, for output frames. */
+function useFrames(): { value: number; label: string }[] {
+  const features = useStore((s) => s.snapshot!.features)
+  return useMemo(
+    () =>
+      features
+        .filter((f) => f.type === 'coord_sys' && !f.suppressed && !f.error)
+        .map((f) => ({ value: f.id, label: f.name })),
+    [features],
+  )
+}
+
+type ArcMode = 'minimum' | 'center' | 'maximum'
+type ProjectionMode = 'none' | 'screen' | 'plane'
+
+/** Measurements this session, newest first, kept across panel openings. */
+const history: { refs: Ref[]; text: string }[] = []
+
+const SENSOR_QUANTITIES: Record<string, 'distance' | 'angle' | 'length' | 'area' | 'radius'> = {
+  Distance: 'distance',
+  Angle: 'angle',
+  Length: 'length',
+  Area: 'area',
+  Radius: 'radius',
+}
+
 export function MeasurePanel() {
   const units = useStore((s) => s.snapshot!.units)
+  const run = useStore((s) => s.run)
+  const toast = useStore((s) => s.toast)
+  const frames = useFrames()
   const [refs, setRefs] = useState<Ref[]>(() => useStore.getState().selection.map((s) => s.ref))
+  const [arc, setArc] = useState<ArcMode>('minimum')
+  const [projection, setProjection] = useState<ProjectionMode>('none')
+  const [plane, setPlane] = useState<Ref[]>([])
+  const [frame, setFrame] = useState<number | 0>(0)
   const [result, setResult] = useState<Measurement | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const json = JSON.stringify(refs)
+  const [, setHistoryVersion] = useState(0)
+  const options = {
+    arc,
+    frame: frame ? { type: 'feature', id: frame } : null,
+    projection:
+      projection === 'screen'
+        ? { type: 'screen', normal: activeEngine()?.viewDirection() ?? [0, 0, 1] }
+        : projection === 'plane' && plane[0]
+          ? { type: 'plane', plane: plane[0] }
+          : null,
+  }
+  const json = JSON.stringify({ refs, options })
   useEffect(() => {
-    const list = JSON.parse(json) as Ref[]
-    if (!list.length) return
+    const req = JSON.parse(json) as { refs: Ref[]; options: object }
+    if (!req.refs.length) return
     let live = true
-    call<Measurement>('measure', { refs: list })
+    call<Measurement>('measure', req)
       .then((m) => {
         if (!live) return
         setResult(m)
@@ -73,6 +127,25 @@ export function MeasurePanel() {
         return formatLength(q.value, units)
     }
   }
+  const sensorValue = result?.values.find((v) => SENSOR_QUANTITIES[v.label])
+  const addSensor = async () => {
+    if (!sensorValue || !refs[0]) return
+    const r = await run('sensor.add', {
+      type: 'measurement',
+      quantity: SENSOR_QUANTITIES[sensorValue.label],
+      a: refs[0],
+      ...(refs[1] ? { b: refs[1] } : {}),
+      name: `${sensorValue.label} sensor`,
+    })
+    if (r) toast(`Added a sensor for the ${sensorValue.label.toLowerCase()}`, 'info')
+  }
+  const remember = () => {
+    if (!result) return
+    const first = result.values[0]
+    history.unshift({ refs, text: first ? `${first.label} ${format(first)}` : 'Measurement' })
+    history.splice(10)
+    setHistoryVersion((v) => v + 1)
+  }
   return (
     <PanelShell title="Measure" onCancel={useClose()} error={refs.length ? error : null}>
       <Section title="Selections">
@@ -86,10 +159,49 @@ export function MeasurePanel() {
           onActivate={() => {}}
         />
         {refs.length > 0 && (
-          <button className="link" onClick={() => setRefs([])}>
+          <button className="link" onClick={() => (remember(), setRefs([]))}>
             Clear selections
           </button>
         )}
+      </Section>
+      <Section title="Options" open={false}>
+        <Choice
+          label="Arcs and circles"
+          value={arc}
+          options={[
+            { value: 'minimum', label: 'Minimum distance' },
+            { value: 'center', label: 'Centre distance' },
+            { value: 'maximum', label: 'Maximum distance' },
+          ]}
+          onChange={setArc}
+        />
+        <Choice
+          label="Projected on"
+          value={projection}
+          options={[
+            { value: 'none', label: 'None' },
+            { value: 'screen', label: 'Screen' },
+            { value: 'plane', label: 'Selected plane' },
+          ]}
+          onChange={setProjection}
+        />
+        {projection === 'plane' && (
+          <RefBox
+            label="Plane"
+            refs={plane}
+            onChange={setPlane}
+            kinds={['face', 'datum', 'std_plane']}
+            single
+            active={false}
+            onActivate={() => {}}
+          />
+        )}
+        <Choice
+          label="Relative to"
+          value={frame}
+          options={[{ value: 0, label: 'Model origin' }, ...frames]}
+          onChange={setFrame}
+        />
       </Section>
       {result && refs.length > 0 && (
         <Section title="Results">
@@ -103,41 +215,127 @@ export function MeasurePanel() {
               ))}
             </tbody>
           </table>
+          <div className="button-row">
+            <button className="link" onClick={remember}>
+              Keep in history
+            </button>
+            {sensorValue && (
+              <button className="link" onClick={() => void addSensor()}>
+                Create sensor
+              </button>
+            )}
+            <button
+              className="link"
+              onClick={() =>
+                void navigator.clipboard.writeText(
+                  result.values.map((v) => `${v.label}\t${format(v)}`).join('\n'),
+                )
+              }
+            >
+              Copy
+            </button>
+          </div>
+        </Section>
+      )}
+      {history.length > 0 && (
+        <Section title="History" open={false}>
+          {history.map((h, i) => (
+            <button key={i} className="region-row" onClick={() => setRefs(h.refs)}>
+              <span>{i + 1}</span>
+              <span>{h.text}</span>
+              <span />
+            </button>
+          ))}
         </Section>
       )}
     </PanelShell>
   )
 }
 
+function tensorRows(t: [Vec3, Vec3, Vec3], fmt: (v: number) => string) {
+  const axes = ['x', 'y', 'z']
+  return t.map((row, i) => (
+    <tr key={i}>
+      {row.map((v, j) => (
+        <td key={j} title={`L${axes[i]}${axes[j]}`}>
+          {fmt(v)}
+        </td>
+      ))}
+    </tr>
+  ))
+}
+
 export function MassPanel() {
   const units = useStore((s) => s.snapshot!.units)
   const snapshot = useStore((s) => s.snapshot)
+  const run = useStore((s) => s.run)
   const openPanel = useStore((s) => s.openPanel)
+  const frames = useFrames()
+  const [frame, setFrame] = useState(0)
+  const [hidden, setHidden] = useState(true)
   const [mp, setMp] = useState<MassProperties | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const override = snapshot?.mass_override ?? null
+  const [editing, setEditing] = useState(false)
+  const [mass, setMass] = useState(override?.mass ?? 0)
+  const [center, setCenter] = useState<Vec3 | null>(override?.center ?? null)
   useEffect(() => {
-    call<MassProperties>('mass_properties')
+    let live = true
+    call<MassProperties>('mass_properties', {
+      frame: frame ? { type: 'feature', id: frame } : null,
+      include_hidden: hidden,
+    })
       .then((m) => {
+        if (!live) return
         setMp(m)
         setError(null)
       })
-      .catch((e: Error) => setError(e.message))
-  }, [snapshot])
-  const inertia = (kgmm2: number) => {
-    const k = KG[units.mass] * MM[units.length] ** 2
-    return `${(kgmm2 / k).toFixed(units.decimals)} ${units.mass}·${units.length}²`
+      .catch((e: Error) => live && setError(e.message))
+    return () => {
+      live = false
+    }
+  }, [snapshot, frame, hidden])
+  const k = KG[units.mass] * MM[units.length] ** 2
+  const inertia = (kgmm2: number) => `${(kgmm2 / k).toFixed(units.decimals)}`
+  const unit = `${units.mass}·${units.length}²`
+  const copy = () => {
+    if (!mp) return
+    const lines = [
+      `Mass\t${formatMass(mp.mass, units)}`,
+      `Volume\t${formatVolume(mp.volume, units)}`,
+      `Surface area\t${formatArea(mp.area, units)}`,
+      `Center of mass\t${formatPoint(mp.center, units)}`,
+      `Moments of inertia at the centre of mass (${unit})`,
+      ...mp.inertia.map((r) => r.map(inertia).join('\t')),
+      `Moments of inertia at the output frame (${unit})`,
+      ...mp.inertia_at_origin.map((r) => r.map(inertia).join('\t')),
+    ]
+    void navigator.clipboard.writeText(lines.join('\n'))
+  }
+  const saveOverride = async (value: object | null) => {
+    if (await run('doc.mass_override', { value })) setEditing(false)
   }
   return (
     <PanelShell title="Mass Properties" onCancel={useClose()} error={error}>
+      <Section title="Options">
+        <Choice
+          label="Output coordinate system"
+          value={frame}
+          options={[{ value: 0, label: 'Model origin' }, ...frames]}
+          onChange={setFrame}
+        />
+        <Check label="Include hidden bodies" value={hidden} onChange={setHidden} />
+      </Section>
       {mp && (
         <>
           <Section title="Material">
             <p className="hint">
-              {mp.material ?? 'No material set'} · {mp.density} kg/m³{' '}
+              {mp.material ?? 'No material set'} · {mp.density.toFixed(0)} kg/m³{' '}
               <button className="link" onClick={() => openPanel({ type: 'material' })}>
                 Change…
               </button>
             </p>
+            {mp.overridden && <p className="hint">Some values are overridden (typed in).</p>}
           </Section>
           <Section title="Properties">
             <table className="results">
@@ -160,6 +358,23 @@ export function MassPanel() {
                 </tr>
               </tbody>
             </table>
+            <button className="link" onClick={copy}>
+              Copy to clipboard
+            </button>
+          </Section>
+          <Section title={`Moments of Inertia (${unit})`} open={false}>
+            <p className="hint">At the centre of mass, aligned with the output coordinate system</p>
+            <table className="results tensor">
+              <tbody>{tensorRows(mp.inertia, inertia)}</tbody>
+            </table>
+            <p className="hint">At the output coordinate system</p>
+            <table className="results tensor">
+              <tbody>{tensorRows(mp.inertia_at_origin, inertia)}</tbody>
+            </table>
+            <p className="hint">
+              Products of inertia Pxy {inertia(mp.products[0])}, Pyz {inertia(mp.products[1])}, Pzx{' '}
+              {inertia(mp.products[2])}
+            </p>
           </Section>
           <Section title="Principal Moments of Inertia" open={false}>
             <table className="results">
@@ -167,14 +382,82 @@ export function MassPanel() {
                 {mp.principal_moments.map((m, i) => (
                   <tr key={i}>
                     <th>
-                      I{['x', 'y', 'z'][i]} along (
-                      {mp.principal_axes[i]!.map((a) => a.toFixed(3)).join(', ')})
+                      I{i + 1} along ({mp.principal_axes[i]!.map((a) => a.toFixed(3)).join(', ')})
                     </th>
-                    <td>{inertia(m)}</td>
+                    <td>
+                      {inertia(m)} {unit}
+                    </td>
                   </tr>
                 ))}
               </tbody>
             </table>
+          </Section>
+          {mp.bodies.length > 1 && (
+            <Section title="Bodies" open={false}>
+              <table className="results">
+                <tbody>
+                  {mp.bodies.map((b) => (
+                    <tr key={b.body}>
+                      <th>{b.material ?? 'No material'}</th>
+                      <td>{formatMass(b.mass, units)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </Section>
+          )}
+          <Section title="Override Mass Properties" open={!!override}>
+            {!editing ? (
+              <div className="button-row">
+                <button className="link" onClick={() => setEditing(true)}>
+                  {override ? 'Edit override…' : 'Override…'}
+                </button>
+                {override && (
+                  <button className="link" onClick={() => void saveOverride(null)}>
+                    Use computed values
+                  </button>
+                )}
+              </div>
+            ) : (
+              <>
+                <NumberField
+                  label={`Mass (${units.mass})`}
+                  value={mass / KG[units.mass]}
+                  onChange={(v) => setMass(v * KG[units.mass])}
+                  min={0}
+                />
+                <Check
+                  label="Override centre of mass"
+                  value={!!center}
+                  onChange={(on) => setCenter(on ? (mp.center as Vec3) : null)}
+                />
+                {center &&
+                  (['X', 'Y', 'Z'] as const).map((axis, i) => (
+                    <LengthField
+                      key={axis}
+                      label={`Centre ${axis}`}
+                      value={center[i]!}
+                      onChange={(v) => {
+                        const c = [...center] as Vec3
+                        c[i] = v
+                        setCenter(c)
+                      }}
+                    />
+                  ))}
+                <div className="button-row">
+                  <button
+                    className="primary"
+                    disabled={mass <= 0}
+                    onClick={() => void saveOverride({ mass, ...(center ? { center } : {}) })}
+                  >
+                    Apply override
+                  </button>
+                  <button className="link" onClick={() => setEditing(false)}>
+                    Cancel
+                  </button>
+                </div>
+              </>
+            )}
           </Section>
         </>
       )}
@@ -182,48 +465,236 @@ export function MassPanel() {
   )
 }
 
+/** Custom library paths, remembered per viewer. */
+function savedLibraries(): string[] {
+  try {
+    return JSON.parse(localStorage.getItem('openforge.materialLibraries') ?? '[]') as string[]
+  } catch {
+    return []
+  }
+}
+
+function saveLibraries(paths: string[]): void {
+  try {
+    localStorage.setItem('openforge.materialLibraries', JSON.stringify(paths))
+  } catch {
+    // Storage may be unavailable; the list just isn't remembered.
+  }
+}
+
+const PROPERTY_ROWS: [keyof MaterialProperties, string, string][] = [
+  ['elastic_modulus', 'Elastic modulus', 'MPa'],
+  ['poisson_ratio', "Poisson's ratio", ''],
+  ['shear_modulus', 'Shear modulus', 'MPa'],
+  ['thermal_expansion', 'Thermal expansion', '/K'],
+  ['thermal_conductivity', 'Thermal conductivity', 'W/(m·K)'],
+  ['specific_heat', 'Specific heat', 'J/(kg·K)'],
+  ['tensile_strength', 'Tensile strength', 'MPa'],
+  ['yield_strength', 'Yield strength', 'MPa'],
+  ['compressive_strength', 'Compressive strength', 'MPa'],
+]
+
 export function MaterialPanel() {
   const current = useStore((s) => s.snapshot!.material)
+  const bodies = useStore((s) => s.scene?.bodies)
+  const bodyMaterials = useStore((s) => s.snapshot!.body_materials)
   const run = useStore((s) => s.run)
+  const toast = useStore((s) => s.toast)
   const close = useClose()
-  const [list, setList] = useState<{ name: string; density: number }[]>([])
-  const [name, setName] = useState(current?.name ?? '')
-  const [custom, setCustom] = useState(current?.density ?? 1000)
+  const [paths, setPaths] = useState<string[]>(savedLibraries)
+  const [libraries, setLibraries] = useState<MaterialLibrary[]>([])
+  const [target, setTarget] = useState('')
+  const [picked, setPicked] = useState<Material | null>(current)
+  const [filter, setFilter] = useState('')
+  const [custom, setCustom] = useState<Material | null>(null)
   useEffect(() => {
-    void call<{ name: string; density: number }[]>('materials.list').then(setList)
-  }, [])
-  const isCustom = name !== '' && !list.some((m) => m.name === name)
+    void call<{ libraries: MaterialLibrary[] }>('materials.list', { libraries: paths }).then((r) =>
+      setLibraries(r.libraries),
+    )
+  }, [paths])
+  const solids = (bodies ?? []).filter((b) => (b.kind ?? 'solid') === 'solid')
+  const chosen = custom ?? picked
   const apply = async () => {
-    const params = name === '' ? { name: null } : isCustom ? { name, density: custom } : { name }
-    if (await run('doc.set_material', params)) close()
+    const material = chosen
+    const ok = target
+      ? await run('doc.set_body_material', { body: target, material })
+      : await run('doc.set_material', material ? { material } : { name: null })
+    if (ok) close()
   }
+  const addLibrary = async () => {
+    const path = await window.openforge.openDialog('material_library')
+    if (!path || paths.includes(path)) return
+    const next = [...paths, path]
+    setPaths(next)
+    saveLibraries(next)
+  }
+  const saveToLibrary = async () => {
+    if (!chosen) return
+    const path = await window.openforge.saveDialog('material_library', 'My Materials.ofmat')
+    if (!path) return
+    const existing = libraries.find((l) => l.path === path)?.materials ?? []
+    try {
+      await call('materials.save_library', {
+        path,
+        name: path
+          .split(/[\\/]/)
+          .pop()!
+          .replace(/\.ofmat$/i, ''),
+        materials: [...existing.filter((m) => m.name !== chosen.name), chosen],
+      })
+      if (!paths.includes(path)) {
+        const next = [...paths, path]
+        setPaths(next)
+        saveLibraries(next)
+      }
+      toast(`Saved ${chosen.name} to the library`, 'info')
+    } catch (e) {
+      toast((e as Error).message)
+    }
+  }
+  const match = (m: Material) => m.name.toLowerCase().includes(filter.toLowerCase())
   return (
     <PanelShell title="Material" onOk={() => void apply()} onCancel={close}>
-      <Section title="Material">
+      <Section title="Apply to">
         <Choice
-          label="Material"
-          value={isCustom ? '__custom' : name}
+          label="Apply to"
+          value={target}
           options={[
-            { value: '', label: 'None (water density)' },
-            ...list.map((m) => ({ value: m.name, label: `${m.name} — ${m.density} kg/m³` })),
-            { value: '__custom', label: 'Custom…' },
+            { value: '', label: 'The whole part' },
+            ...solids.map((b) => ({
+              value: b.id,
+              label: `${b.name}${bodyMaterials?.[b.id] ? ` (${bodyMaterials[b.id]!.name})` : ''}`,
+            })),
           ]}
-          onChange={(v) => setName(v === '__custom' ? 'Custom material' : v)}
+          onChange={(v) => {
+            setTarget(v)
+            setPicked(v ? (bodyMaterials?.[v] ?? null) : current)
+            setCustom(null)
+          }}
         />
-        {isCustom && (
-          <>
-            <label className="field">
-              <span>Name</span>
-              <input
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                onKeyDown={(e) => e.stopPropagation()}
-              />
-            </label>
-            <NumberField label="Density" unit="kg/m³" value={custom} onChange={setCustom} min={0} />
-          </>
-        )}
       </Section>
+      <Section title="Library">
+        <label className="field">
+          <span>Search</span>
+          <input
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+            onKeyDown={(e) => e.stopPropagation()}
+          />
+        </label>
+        <div className="material-list">
+          <button
+            className={`material-row${!chosen ? ' selected' : ''}`}
+            onClick={() => (setPicked(null), setCustom(null))}
+          >
+            {target ? "The part's material" : 'None (water density)'}
+          </button>
+          {libraries.map((lib) => (
+            <div key={lib.path ?? lib.name}>
+              <div className="material-group">
+                {lib.name}
+                {lib.error && <span className="error-text"> — {lib.error}</span>}
+              </div>
+              {lib.materials.filter(match).map((m) => (
+                <button
+                  key={m.name}
+                  className={`material-row${chosen?.name === m.name ? ' selected' : ''}`}
+                  onClick={() => (setPicked(m), setCustom(null))}
+                >
+                  <span>{m.name}</span>
+                  <span className="muted">{m.category}</span>
+                </button>
+              ))}
+            </div>
+          ))}
+        </div>
+        <div className="button-row">
+          <button className="link" onClick={() => void addLibrary()}>
+            Open library…
+          </button>
+          <button
+            className="link"
+            onClick={() =>
+              setCustom({
+                ...(chosen ?? { name: 'Custom', density: 1000 }),
+                name: `${chosen?.name ?? 'Custom'} (copy)`,
+              })
+            }
+          >
+            Copy as custom…
+          </button>
+        </div>
+      </Section>
+      {custom && (
+        <Section title="Custom material">
+          <label className="field">
+            <span>Name</span>
+            <input
+              value={custom.name}
+              onChange={(e) => setCustom({ ...custom, name: e.target.value })}
+              onKeyDown={(e) => e.stopPropagation()}
+            />
+          </label>
+          <NumberField
+            label="Density"
+            unit="kg/m³"
+            value={custom.density}
+            onChange={(density) => setCustom({ ...custom, density })}
+            min={0}
+          />
+          {PROPERTY_ROWS.map(([key, label, unit]) => (
+            <NumberField
+              key={key}
+              label={label}
+              unit={unit || undefined}
+              value={custom.properties?.[key] ?? 0}
+              onChange={(v) =>
+                setCustom({
+                  ...custom,
+                  properties: { ...custom.properties, [key]: v || undefined },
+                })
+              }
+            />
+          ))}
+          <button className="link" onClick={() => void saveToLibrary()}>
+            Save to a library…
+          </button>
+        </Section>
+      )}
+      {chosen && !custom && (
+        <Section title="Properties">
+          <table className="results">
+            <tbody>
+              <tr>
+                <th>Density</th>
+                <td>{chosen.density} kg/m³</td>
+              </tr>
+              {PROPERTY_ROWS.filter(([k]) => chosen.properties?.[k] !== undefined).map(
+                ([key, label, unit]) => (
+                  <tr key={key}>
+                    <th>{label}</th>
+                    <td>
+                      {chosen.properties![key]} {unit}
+                    </td>
+                  </tr>
+                ),
+              )}
+              {chosen.appearance && (
+                <tr>
+                  <th>Appearance</th>
+                  <td>{chosen.appearance}</td>
+                </tr>
+              )}
+              {chosen.hatch && (
+                <tr>
+                  <th>Section hatch</th>
+                  <td>{chosen.hatch}</td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </Section>
+      )}
     </PanelShell>
   )
 }

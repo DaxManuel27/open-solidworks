@@ -439,6 +439,16 @@ pub mod ffi {
         fn edge_continuity(s: &Shape, edge: u32, samples: u32) -> Result<Vec<f64>>;
         /// `[x y z k nx ny nz]` at evenly spaced points along an edge.
         fn curve_curvature(s: &Shape, edge: u32, samples: u32) -> Result<Vec<f64>>;
+        /// Area, centroid and area inertia about the centroid of faces.
+        fn surface_props(s: &Shape) -> Result<MassProps>;
+        /// Per face `[valid area perimeter continuity]`, per edge
+        /// `[valid length tolerance continuity degenerate]`, per vertex
+        /// `[tolerance]`; continuity 0 C0 .. 4 C2.
+        fn entity_report(s: &Shape) -> Result<Vec<f64>>;
+        /// Per edge: 1 convex, -1 concave, 0 tangent or free.
+        fn edge_convexity(s: &Shape) -> Result<Vec<i8>>;
+        /// Repair faces, wires and edges at a precision.
+        fn fix_shape(s: &Shape, precision: f64) -> Result<UniquePtr<Shape>>;
         fn mass_props(s: &Shape) -> Result<MassProps>;
         fn bbox(s: &Shape) -> BBox;
         fn face_info(s: &Shape, face: u32) -> Result<FaceInfo>;

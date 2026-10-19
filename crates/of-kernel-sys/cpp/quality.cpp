@@ -7,6 +7,15 @@
 #include "of-kernel-sys/src/lib.rs.h"
 
 #include <BRepAdaptor_Curve.hxx>
+#include <BRepCheck_Analyzer.hxx>
+#include <BRepOffset_Analyse.hxx>
+#include <BRepOffset_Interval.hxx>
+#include <ChFiDS_TypeOfConcavity.hxx>
+#include <BRepGProp.hxx>
+#include <GProp_GProps.hxx>
+#include <GProp_PrincipalProps.hxx>
+#include <ShapeFix_Shape.hxx>
+#include <TopoDS_Vertex.hxx>
 #include <BRepAdaptor_Surface.hxx>
 #include <BRepLProp_CLProps.hxx>
 #include <BRepLProp_SLProps.hxx>
@@ -163,6 +172,118 @@ rust::Vec<double> curve_curvature(const Shape &s, uint32_t edge, uint32_t sample
     out.push_back(has_normal ? nr.Z() : 0.0);
   }
   return out;
+}
+
+// Area properties of faces: area, centroid and the inertia tensor of the
+// area (unit surface density) about the centroid.
+MassProps surface_props(const Shape &s) {
+  GProp_GProps sp;
+  BRepGProp::SurfaceProperties(s.shape, sp);
+  if (sp.Mass() <= 0) throw std::runtime_error("the faces have no area");
+  MassProps out{};
+  out.volume = 0;
+  out.area = sp.Mass();
+  const gp_XYZ c = sp.CentreOfMass().XYZ();
+  out.center = Vec3{c.X(), c.Y(), c.Z()};
+  gp_Mat m = sp.MatrixOfInertia();
+  for (int r = 1; r <= 3; ++r)
+    for (int col = 1; col <= 3; ++col) out.inertia.push_back(m(r, col));
+  GProp_PrincipalProps pp = sp.PrincipalProperties();
+  double i1, i2, i3;
+  pp.Moments(i1, i2, i3);
+  out.principal_moments = Vec3{i1, i2, i3};
+  for (const gp_Vec &v : {pp.FirstAxisOfInertia(), pp.SecondAxisOfInertia(), pp.ThirdAxisOfInertia()})
+    out.principal_axes.push_back(Vec3{v.X(), v.Y(), v.Z()});
+  return out;
+}
+
+namespace {
+// 0 C0 or worse, 1 G1, 2 C1, 3 G2, 4 C2 or better.
+double continuity_rank(GeomAbs_Shape c) {
+  switch (c) {
+  case GeomAbs_C0: return 0;
+  case GeomAbs_G1: return 1;
+  case GeomAbs_C1: return 2;
+  case GeomAbs_G2: return 3;
+  default: return 4;
+  }
+}
+} // namespace
+
+// What check entity and geometry analysis need, per sub-shape:
+// faces `[valid area perimeter continuity]`, then edges
+// `[valid length tolerance continuity degenerate]`, then vertices
+// `[tolerance]`, in index order.
+rust::Vec<double> entity_report(const Shape &s) {
+  rust::Vec<double> out;
+  auto faces = s.map(TopAbs_FACE);
+  auto edges = s.map(TopAbs_EDGE);
+  auto vertices = s.map(TopAbs_VERTEX);
+  for (int i = 1; i <= faces->Extent(); ++i) {
+    const TopoDS_Face &f = TopoDS::Face((*faces)(i));
+    GProp_GProps a, l;
+    BRepGProp::SurfaceProperties(f, a);
+    BRepGProp::LinearProperties(f, l);
+    BRepAdaptor_Surface surf(f, false);
+    out.push_back(BRepCheck_Analyzer(f).IsValid() ? 1.0 : 0.0);
+    out.push_back(a.Mass());
+    out.push_back(l.Mass());
+    out.push_back(std::min(continuity_rank(surf.UContinuity()), continuity_rank(surf.VContinuity())));
+  }
+  for (int i = 1; i <= edges->Extent(); ++i) {
+    const TopoDS_Edge &e = TopoDS::Edge((*edges)(i));
+    const bool degenerate = BRep_Tool::Degenerated(e);
+    double length = 0, cont = 4;
+    if (!degenerate) {
+      GProp_GProps l;
+      BRepGProp::LinearProperties(e, l);
+      length = l.Mass();
+      cont = continuity_rank(BRepAdaptor_Curve(e).Continuity());
+    }
+    out.push_back(BRepCheck_Analyzer(e).IsValid() ? 1.0 : 0.0);
+    out.push_back(length);
+    out.push_back(BRep_Tool::Tolerance(e));
+    out.push_back(cont);
+    out.push_back(degenerate ? 1.0 : 0.0);
+  }
+  for (int i = 1; i <= vertices->Extent(); ++i)
+    out.push_back(BRep_Tool::Tolerance(TopoDS::Vertex((*vertices)(i))));
+  return out;
+}
+
+// How the faces meet along each edge, in index order: 1 convex (an outside
+// corner), -1 concave (an inside corner), 0 tangent or a free edge. Edges
+// that change along their length take the type of most of their length.
+rust::Vec<int8_t> edge_convexity(const Shape &s) {
+  // Faces within 1° count as tangent.
+  BRepOffset_Analyse analyse(s.shape, 1.0 * M_PI / 180.0);
+  auto edges = s.map(TopAbs_EDGE);
+  rust::Vec<int8_t> out;
+  for (int i = 1; i <= edges->Extent(); ++i) {
+    const TopoDS_Edge &e = TopoDS::Edge((*edges)(i));
+    int8_t kind = 0;
+    if (!BRep_Tool::Degenerated(e) && analyse.HasAncestor(e)) {
+      double convex = 0, concave = 0;
+      for (const BRepOffset_Interval &iv : analyse.Type(e)) {
+        const double len = iv.Last() - iv.First();
+        if (iv.Type() == ChFiDS_Convex) convex += len;
+        else if (iv.Type() == ChFiDS_Concave) concave += len;
+      }
+      if (convex > concave && convex > 0) kind = 1;
+      else if (concave > 0) kind = -1;
+    }
+    out.push_back(kind);
+  }
+  return out;
+}
+
+// Repair faces, wires and edges with ShapeFix at `precision`.
+std::unique_ptr<Shape> fix_shape(const Shape &s, double precision) {
+  ShapeFix_Shape fix(s.shape);
+  fix.SetPrecision(precision);
+  fix.SetMaxTolerance(precision * 10);
+  fix.Perform();
+  return std::make_unique<Shape>(fix.Shape());
 }
 
 } // namespace ofk

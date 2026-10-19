@@ -3,8 +3,10 @@
 //! name, the features they apply to, and the views they are shown in.
 //! Drawings, STEP AP242 and 3D PDF all read this one definition.
 
+pub mod evaluate;
 pub mod fits;
 mod model;
+pub mod recognize;
 pub mod symbols;
 mod tolerance;
 

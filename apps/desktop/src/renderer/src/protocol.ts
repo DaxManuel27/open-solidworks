@@ -210,8 +210,8 @@ export interface Snapshot {
   features: FeatureView[]
   rollback: number | null
   units: Units
-  material: { name: string; density: number } | null
-  effective_material: { name: string; density: number } | null
+  material: Material | null
+  effective_material: Material | null
   path: string | null
   dirty: boolean
   can_undo: boolean
@@ -220,6 +220,74 @@ export interface Snapshot {
   sheet_metal?: SheetMetalView[]
   mold?: MoldView
   scene?: Scene
+  sensors?: SensorView[]
+  mass_override?: MassOverride | null
+  body_materials?: Record<string, Material>
+}
+
+/** Physical and strength properties: MPa, 1/K, W/(m·K), J/(kg·K). */
+export interface MaterialProperties {
+  elastic_modulus?: number
+  poisson_ratio?: number
+  shear_modulus?: number
+  thermal_expansion?: number
+  thermal_conductivity?: number
+  specific_heat?: number
+  tensile_strength?: number
+  yield_strength?: number
+  compressive_strength?: number
+}
+
+export interface Material {
+  name: string
+  /** kg/m³ */
+  density: number
+  properties?: MaterialProperties
+  appearance?: string
+  hatch?: string
+  category?: string
+}
+
+export interface MaterialLibrary {
+  name: string
+  path: string | null
+  materials: Material[]
+  error?: string
+}
+
+export interface MassOverride {
+  mass?: number
+  center?: Vec3
+  inertia?: [Vec3, Vec3, Vec3]
+}
+
+export type SensorLimit =
+  | { type: 'greater_than'; value: number }
+  | { type: 'less_than'; value: number }
+  | { type: 'within'; min: number; max: number }
+  | { type: 'outside'; min: number; max: number }
+
+export type SensorKind =
+  | {
+      type: 'mass_property'
+      quantity: 'mass' | 'volume' | 'surface_area' | 'center_x' | 'center_y' | 'center_z'
+      bodies?: string[]
+    }
+  | {
+      type: 'measurement'
+      quantity: 'distance' | 'angle' | 'length' | 'area' | 'radius'
+      a: Ref
+      b?: Ref
+    }
+  | { type: 'dimension'; key: string }
+
+export interface SensorView {
+  id: number
+  name: string
+  sensor: SensorKind & { limit?: SensorLimit; enabled: boolean }
+  value: number | null
+  alert: boolean
+  error: string | null
 }
 
 export interface Quantity {
@@ -315,9 +383,16 @@ export interface MassProperties {
   volume: number
   area: number
   center: Vec3
-  inertia: number[]
+  /** About the centre of mass, row-major, kg·mm². */
+  inertia: [Vec3, Vec3, Vec3]
+  /** About the output frame's origin. */
+  inertia_at_origin: [Vec3, Vec3, Vec3]
+  /** ∫xy, ∫yz, ∫zx dm about the centre of mass. */
+  products: Vec3
   principal_moments: Vec3
   principal_axes: [Vec3, Vec3, Vec3]
+  bodies: { body: string; material: string | null; density: number; mass: number; volume: number }[]
+  overridden: boolean
 }
 
 export function decodeF32(b64: string): Float32Array {

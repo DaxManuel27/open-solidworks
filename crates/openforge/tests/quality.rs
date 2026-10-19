@@ -235,14 +235,12 @@ fn long_requests_report_progress_and_cancel() {
     core.cancel(1);
     let id = core.send(
         "doc.analysis",
-        json!({"analysis": {"type": "thickness", "target": 5, "precision": 0.6}}),
+        json!({"analysis": {"type": "thickness", "target": 5, "method": "sphere", "precision": 0.8}}),
     );
     let done = core.wait(id);
     assert!(done.get("error").is_none(), "{done}");
     assert!(
-        core.progress
-            .iter()
-            .any(|(r, _, m)| *r == id && m == "Tessellating"),
+        core.progress.iter().any(|(r, _, _)| *r == id),
         "{:?}",
         core.progress
     );

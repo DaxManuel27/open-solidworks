@@ -871,3 +871,121 @@ input.bad {
 .region-row:hover {
   background: var(--accent-soft);
 }
+
+.tree-item.alert,
+.sensor-row.alert {
+  color: var(--danger);
+}
+
+.tree-alert {
+  color: var(--danger);
+}
+
+.sensor-row {
+  display: grid;
+  grid-template-columns: 1fr auto auto auto;
+  gap: 6px;
+  align-items: center;
+  padding: 3px 0;
+  font-size: 12px;
+}
+
+.perf-row {
+  display: grid;
+  grid-template-columns: 1fr 64px 60px auto;
+  gap: 6px;
+  align-items: center;
+  font-size: 12px;
+  padding: 2px 0;
+}
+
+.perf-bar {
+  height: 6px;
+  background: var(--line);
+  border-radius: 3px;
+  overflow: hidden;
+}
+
+.perf-bar > span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+}
+
+.change-row {
+  display: grid;
+  grid-template-columns: 72px 1fr;
+  font-size: 12px;
+  padding: 2px 0;
+}
+
+.change-row.added > span:first-child {
+  color: var(--ok);
+}
+
+.change-row.deleted > span:first-child {
+  color: var(--danger);
+}
+
+.change-row.modified > span:first-child {
+  color: var(--warn);
+}
+
+.button-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 6px;
+}
+
+.material-list {
+  max-height: 260px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+}
+
+.material-group {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+  padding: 4px 6px;
+  background: var(--panel);
+  position: sticky;
+  top: 0;
+}
+
+.material-row {
+  display: flex;
+  justify-content: space-between;
+  width: 100%;
+  background: none;
+  border: none;
+  padding: 3px 8px;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.material-row:hover {
+  background: var(--accent-soft);
+}
+
+.material-row.selected {
+  background: var(--accent);
+  color: white;
+}
+
+.material-row .muted,
+.muted {
+  color: var(--muted);
+}
+
+.error-text {
+  color: var(--danger);
+}
+
+table.results.tensor td {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}

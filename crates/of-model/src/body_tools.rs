@@ -78,6 +78,29 @@ pub enum ScaleAbout {
     },
 }
 
+/// Repair imported geometry: fix faulty faces and close gaps between faces.
+/// A surface body whose gaps close becomes a solid.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Heal {
+    /// Bodies to repair; every solid and surface when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bodies: Vec<BodyId>,
+    /// Rebuild faulty faces, wires and edges.
+    #[serde(default = "yes")]
+    pub faces: bool,
+    /// Sew faces whose edges are within `tolerance` of each other.
+    #[serde(default = "yes")]
+    pub gaps: bool,
+    /// mm.
+    #[serde(default = "heal_tolerance")]
+    #[schemars(range(min = 0.000001, max = 10.0))]
+    pub tolerance: f64,
+}
+
+fn heal_tolerance() -> f64 {
+    0.01
+}
+
 /// Scale bodies, uniformly or along each axis, as for mould shrinkage.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Scale {

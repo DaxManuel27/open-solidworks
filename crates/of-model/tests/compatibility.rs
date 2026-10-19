@@ -127,7 +127,7 @@ fn version_eight_display_data_round_trips_without_rebuilding() {
     use of_model::appearance::{AppearanceTarget, by_name};
     use of_model::display::{Camera, Pose, default_lights};
     use of_model::pmi::{Annotation3d, AnnotationKind3d, Target};
-    use of_model::sensors::{Limit, MassQuantity, Sensor, SensorKind};
+    use of_model::sensors::{MassQuantity, Sensor, SensorKind, SensorLimit};
     use of_model::{Ref, materials};
 
     let doc = file::from_str(include_str!("fixtures/v1-block.ofp")).unwrap();
@@ -182,7 +182,7 @@ fn version_eight_display_data_round_trips_without_rebuilding() {
             quantity: MassQuantity::Mass,
             bodies: vec![],
         },
-        limit: Some(Limit::LessThan { value: 0.5 }),
+        limit: Some(SensorLimit::LessThan { value: 0.5 }),
         enabled: true,
     });
     doc.body_materials

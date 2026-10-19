@@ -58,6 +58,7 @@ pub enum MappingKind {
 
 /// A texture's placement. Lengths are model mm.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(rename = "TextureMapping")]
 pub struct Mapping {
     #[serde(default)]
     pub kind: MappingKind,

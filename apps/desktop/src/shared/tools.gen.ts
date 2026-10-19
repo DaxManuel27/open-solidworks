@@ -766,6 +766,9 @@ export type AnnotationKind =
     text_height?: number | null
   }
 
+/** How distances to arcs and circles are taken. */
+export type ArcMode = 'center' | 'minimum' | 'maximum'
+
 export type Arrows = 'auto' | 'inside' | 'outside'
 
 export type Axis3 = 'x' | 'y' | 'z'
@@ -3035,6 +3038,19 @@ export type Feature =
     shrinkage?: boolean
   }
   | {
+    type: 'heal'
+    /** Bodies to repair; every solid and surface when empty. */
+    bodies?: string[]
+    /** Rebuild faulty faces, wires and edges. */
+    faces?: boolean
+    /** Sew faces whose edges are within `tolerance` of each other. */
+    gaps?: boolean
+    /** Body IDs this feature acts on; omitted acts on the whole part. */
+    scope?: string[] | null
+    /** mm. */
+    tolerance?: number
+  }
+  | {
     type: 'flex'
     mode: FlexMode
     /** A point on the axis. */
@@ -3622,6 +3638,22 @@ export type LoftMethod = 'bent' | 'formed'
 
 export type MarkPattern = 'single' | 'linear' | 'circular'
 
+/**
+ * Typed-in mass properties that replace the computed ones in this part and
+ * every assembly using it.
+ */
+export type MassOverride = {
+  /** Centre of mass, mm. */
+  center?: [number, number, number] | null
+  /** Inertia tensor about the centre of mass, kg·mm². */
+  inertia?: [[number, number, number], [number, number, number], [number, number, number]] | null
+  /** kg. */
+  mass?: number | null
+}
+
+/** A mass property a sensor watches. */
+export type MassQuantity = 'center_y' | 'center_z' | 'mass' | 'volume' | 'surface_area' | 'center_x'
+
 /** The mate types: standard, advanced and mechanical. */
 export type MateKind =
   | {
@@ -3789,6 +3821,27 @@ export type MaterialOverride =
     mode: 'set'
     value: Material
   }
+
+export type MeasureOptions = {
+  arc?: ArcMode
+  /** Coordinate system for coordinates and dX/dY/dZ. */
+  frame?: Ref | null
+  projection?: MeasureProjection | null
+}
+
+/** Measure distances projected onto a plane. */
+export type MeasureProjection =
+  | {
+    type: 'screen'
+    normal: [number, number, number]
+  }
+  | {
+    type: 'plane'
+    plane: Ref
+  }
+
+/** A measured quantity. */
+export type MeasureQuantity = 'distance' | 'angle' | 'length' | 'area' | 'radius'
 
 export type Measurements = {
   volume_mm3: number
@@ -4381,6 +4434,64 @@ export type ScaleAbout =
 
 export type SectionKind = 'full' | 'half' | 'aligned'
 
+/** What to take section properties of. */
+export type SectionTarget =
+  | {
+    type: 'faces'
+    faces: Ref[]
+  }
+  | {
+    type: 'sketch'
+    sketch: number
+  }
+  | {
+    type: 'plane'
+    plane: Ref
+  }
+
+export type SensorKind =
+  | {
+    type: 'mass_property'
+    quantity: MassQuantity
+    /** Bodies included; all solids when empty. */
+    bodies?: string[]
+  }
+  | {
+    type: 'measurement'
+    quantity: MeasureQuantity
+    a: Ref
+    b?: Ref | null
+  }
+  | {
+    type: 'dimension'
+    key: string
+  }
+  | {
+    type: 'interference'
+    components?: number[]
+  }
+
+/** When a sensor alerts. */
+export type SensorLimit =
+  | {
+    type: 'greater_than'
+    value: number
+  }
+  | {
+    type: 'less_than'
+    value: number
+  }
+  | {
+    type: 'within'
+    min: number
+    max: number
+  }
+  | {
+    type: 'outside'
+    min: number
+    max: number
+  }
+
 /** The defaults of one sheet metal body. */
 export type SheetMetalParams = {
   /** mm. */
@@ -4927,15 +5038,110 @@ export interface ToolArgs {
     detail?: 'summary' | 'full'
     drag?: SpatialDrag | null
   }
-  /** Lengths, areas, radii, distances and angles of face, edge or vertex refs in the visible model. Results are mm and radians. */
+  /** Lengths, areas, radii, distances and angles of face, edge or vertex refs in the visible model. Options: distances to arc centres or far sides, projection onto a plane, and dX/dY/dZ and coordinates in a coordinate system. Results are mm and radians. */
   measure: {
     /** One to four face, edge or vertex refs. */
     refs: Ref[]
     /** `full` returns the untrimmed result; the default `summary` omits bulky snapshot fields. */
     detail?: 'summary' | 'full'
+    options?: MeasureOptions
   }
-  /** Volume (mm³), surface area (mm²), mass (kg) from the part's material, center of mass and inertia of the active configuration. Use it to check the requested size. */
+  /** Volume (mm³), surface area (mm²), mass (kg), centre of mass and inertia (kg·mm²) of the active configuration, each body with its own material and any override applied. Optionally in a coordinate system (`frame`), for chosen bodies, or without hidden bodies. Returns per-body masses, products and principal moments too. */
   mass_properties: {
+    /** Only these bodies; every solid when empty. */
+    bodies?: string[]
+    /** `full` returns the untrimmed result; the default `summary` omits bulky snapshot fields. */
+    detail?: 'summary' | 'full'
+    /** Coordinate system the results are given in. */
+    frame?: Ref | null
+    /** Count hidden bodies. */
+    include_hidden?: boolean
+  }
+  /** Area, centroid and second moments (mm⁴) of planar faces, a sketch's closed regions, or the cut a plane makes through the solids. Never changes the part. */
+  section_properties: {
+    target: SectionTarget
+    /** `full` returns the untrimmed result; the default `summary` omits bulky snapshot fields. */
+    detail?: 'summary' | 'full'
+    /** Coordinate system for the centroid and in-plane axes. */
+    frame?: Ref | null
+  }
+  /** Watch a mass property, a measurement or a dimension after every rebuild, with an optional limit that raises an alert. Readings appear in part_info `sensors`. */
+  add_sensor: {
+    /** What to watch. */
+    sensor: SensorKind
+    /** `full` returns the untrimmed result; the default `summary` omits bulky snapshot fields. */
+    detail?: 'summary' | 'full'
+    limit?: SensorLimit | null
+    name?: string | null
+  }
+  /** Rename, enable or disable a sensor, or change its limit (null removes it). */
+  update_sensor: {
+    id: number
+    /** `full` returns the untrimmed result; the default `summary` omits bulky snapshot fields. */
+    detail?: 'summary' | 'full'
+    enabled?: boolean | null
+    /** Replaces the limit; `null` removes it. */
+    limit?: SensorLimit | null
+    name?: string | null
+  }
+  /** Delete a sensor. */
+  delete_sensor: {
+    id: number
+    /** `full` returns the untrimmed result; the default `summary` omits bulky snapshot fields. */
+    detail?: 'summary' | 'full'
+  }
+  /** Type in mass (kg), centre of mass (mm) or inertia about it (kg·mm²) in place of the computed values, for parts modelled as simple shapes; assemblies use them. null goes back to computed values. */
+  mass_override: {
+    /** `full` returns the untrimmed result; the default `summary` omits bulky snapshot fields. */
+    detail?: 'summary' | 'full'
+    /** The typed values; `null` uses computed mass properties again. */
+    value?: MassOverride | null
+  }
+  /** Give one body its own material, over the part's; null clears it. Mass properties use it. */
+  set_body_material: {
+    body: string
+    /** `full` returns the untrimmed result; the default `summary` omits bulky snapshot fields. */
+    detail?: 'summary' | 'full'
+    /** `null` uses the part's material. */
+    material?: Material | null
+  }
+  /** Check bodies for invalid faces and edges, short edges, gaps (edge and vertex tolerances) and open edges, and find the tightest radius of curvature. Use it on imported parts before modelling on them. */
+  check_geometry: {
+    /** Bodies to check; all when empty. */
+    bodies?: string[]
+    /** `full` returns the untrimmed result; the default `summary` omits bulky snapshot fields. */
+    detail?: 'summary' | 'full'
+    /** Edge or vertex tolerances above this are gaps, mm. */
+    gap?: number
+    /** Report the tightest radius of curvature. */
+    min_radius?: boolean
+    /** Edges shorter than this are reported, mm. */
+    short_edge?: number
+  }
+  /** Find problem areas: small edges and faces, sliver faces, knife edges and vertices, and faces or edges with internal discontinuities. Lengths mm, areas mm², angle radians. */
+  geometry_analysis: {
+    /** `full` returns the untrimmed result; the default `summary` omits bulky snapshot fields. */
+    detail?: 'summary' | 'full'
+    /** Faces or edges meeting at less than this are knife-like, radians. */
+    knife_angle?: number
+    /** Faces narrower than this are slivers, mm. */
+    sliver_width?: number
+    /** mm. */
+    small_edge?: number
+    /** mm². */
+    small_face?: number
+  }
+  /** Feature counts, body and topology counts, and each feature's rebuild time with its share of the total (performance evaluation). With rebuild: true every feature is rebuilt first so the times are fresh. */
+  statistics: {
+    /** `full` returns the untrimmed result; the default `summary` omits bulky snapshot fields. */
+    detail?: 'summary' | 'full'
+    /** Rebuild every feature first, to time each one. */
+    rebuild?: boolean
+  }
+  /** Compare the open part with another .ofp: changed custom properties, material and units; added, deleted and modified features; and volume, area and face counts with the volume only in each. */
+  compare_parts: {
+    /** The other `.ofp` file. */
+    path: string
     /** `full` returns the untrimmed result; the default `summary` omits bulky snapshot fields. */
     detail?: 'summary' | 'full'
   }
@@ -5074,17 +5280,37 @@ export interface ToolArgs {
     hidden?: boolean | null
     name?: string | null
   }
-  /** Set the base material by library name, or a custom name with density in kg/m³. Omit both to clear it. */
+  /** Set the base material by library name, a custom name with density in kg/m³, or a complete material with properties. Omit all to clear it. */
   set_material: {
     /** kg/m³, for a custom material. */
     density?: number | null
     /** `full` returns the untrimmed result; the default `summary` omits bulky snapshot fields. */
     detail?: 'summary' | 'full'
     /**
+     * A complete material with its properties, as from a custom library;
+     * takes the place of `name` and `density`.
+     */
+    material?: Material | null
+    /**
      * Library name such as `Aluminum 6061`, or a custom name with `density`.
      * Omitted clears the material.
      */
     name?: string | null
+  }
+  /** The built-in materials with density, mechanical and thermal properties, linked appearance and hatch, plus custom libraries (.ofmat) from the given paths. */
+  list_materials: {
+    /** `full` returns the untrimmed result; the default `summary` omits bulky snapshot fields. */
+    detail?: 'summary' | 'full'
+    /** Custom library files (`.ofmat`) to include. */
+    libraries?: string[]
+  }
+  /** Write a custom material library (.ofmat) that list_materials can read. */
+  save_material_library: {
+    path: string
+    name: string
+    materials: Material[]
+    /** `full` returns the untrimmed result; the default `summary` omits bulky snapshot fields. */
+    detail?: 'summary' | 'full'
   }
   /** Replace the open part with an empty one. Lengths are mm and angles radians. */
   new_part: {
@@ -5733,6 +5959,16 @@ export const TOOL_METHODS = {
   solve_spatial_sketch: 'sketch3d.solve',
   measure: 'measure',
   mass_properties: 'mass_properties',
+  section_properties: 'section_properties',
+  add_sensor: 'sensor.add',
+  update_sensor: 'sensor.update',
+  delete_sensor: 'sensor.delete',
+  mass_override: 'doc.mass_override',
+  set_body_material: 'doc.set_body_material',
+  check_geometry: 'doc.check',
+  geometry_analysis: 'doc.geometry_analysis',
+  statistics: 'doc.statistics',
+  compare_parts: 'doc.compare',
   new_sketch: 'sketch.new',
   edit_sketch: 'sketch.edit',
   close_sketch: 'sketch.close',
@@ -5749,6 +5985,8 @@ export const TOOL_METHODS = {
   delete_configuration: 'configuration.delete',
   body_display: 'body.display',
   set_material: 'doc.set_material',
+  list_materials: 'materials.list',
+  save_material_library: 'materials.save_library',
   new_part: 'doc.new',
   open_part: 'doc.open',
   save_part: 'doc.save',
@@ -5819,8 +6057,18 @@ export const TOOL_EXAMPLES: { [K in ToolName]: ToolArgs[K][] } = {
   topology: [{}],
   get_sketch: [{"id":3}],
   solve_spatial_sketch: [{"sketch":{"constraints":[],"entities":[],"next_id":1}}],
-  measure: [{"refs":[{"name":"2.end","type":"face"}]}, {"refs":[{"name":"2.start","type":"face"},{"name":"2.end","type":"face"}]}],
-  mass_properties: [{}],
+  measure: [{"refs":[{"name":"2.end","type":"face"}]}, {"refs":[{"name":"2.start","type":"face"},{"name":"2.end","type":"face"}]}, {"options":{"projection":{"plane":{"type":"top_plane"},"type":"plane"}},"refs":[{"name":"2.start","type":"face"},{"name":"2.end","type":"face"}]}],
+  mass_properties: [{}, {"include_hidden":false}],
+  section_properties: [{"target":{"faces":[{"name":"2.end","type":"face"}],"type":"faces"}}, {"target":{"sketch":4,"type":"sketch"}}, {"target":{"plane":{"type":"right_plane"},"type":"plane"}}],
+  add_sensor: [{"limit":{"type":"greater_than","value":0.5},"sensor":{"quantity":"mass","type":"mass_property"}}, {"name":"Plate thickness","sensor":{"key":"f2.end1.depth","type":"dimension"}}],
+  update_sensor: [{"id":1,"limit":{"max":1,"min":0,"type":"within"}}, {"enabled":false,"id":1}],
+  delete_sensor: [{"id":1}],
+  mass_override: [{"value":{"mass":0.25}}, {"value":null}],
+  set_body_material: [{"body":"b2:17a163b7910805aa","material":{"density":8500,"name":"Brass"}}],
+  check_geometry: [{}, {"gap":0.0001,"short_edge":0.05}],
+  geometry_analysis: [{}, {"knife_angle":0.2,"small_edge":0.5}],
+  statistics: [{}, {"rebuild":true}],
+  compare_parts: [{"path":"other.ofp"}],
   new_sketch: [{"plane":{"type":"front_plane"}}, {"plane":{"name":"2.end","type":"face"}}],
   edit_sketch: [{"id":3,"op":{"a":[5,5],"b":[20,15],"op":"rectangle"}}, {"id":3,"op":{"center":{"at":[45,20]},"op":"add_circle","radius":4}}, {"id":3,"op":{"a":{"id":3},"b":{"at":[10,30]},"op":"add_line"}}, {"id":3,"op":{"at":[50,30],"op":"add_point"}}, {"id":3,"op":{"a":[10,30],"b":[25,30],"op":"slot","width":4}}, {"id":3,"op":{"center":[45,30],"op":"polygon","sides":6,"vertex":[48,30]}}, {"id":3,"op":{"constraint":{"a":1,"b":3,"type":"horizontal_points"},"op":"constraint"}}, {"id":3,"op":{"constraint":{"a":0,"b":1,"type":"horizontal_distance","value":0},"op":"dimension","value":30}}, {"id":3,"op":{"id":4,"op":"set_value","value":12}}, {"id":3,"op":{"ids":[3],"op":"delete"}}],
   close_sketch: [{}],
@@ -5836,7 +6084,9 @@ export const TOOL_EXAMPLES: { [K in ToolName]: ToolArgs[K][] } = {
   activate_configuration: [{"id":2}],
   delete_configuration: [{"id":2}],
   body_display: [{"id":"b2:17a163b7910805aa","name":"Plate"}, {"hidden":true,"id":"b2:17a163b7910805aa"}],
-  set_material: [{"name":"Aluminum 6061"}, {"density":1150,"name":"Resin"}],
+  set_material: [{"name":"Aluminum 6061"}, {"density":1150,"name":"Resin"}, {"material":{"density":1010,"name":"Shop PA12","properties":{"elastic_modulus":1700,"tensile_strength":48}}}],
+  list_materials: [{}],
+  save_material_library: [{"materials":[{"density":1010,"name":"Shop PA12"}],"name":"Shop","path":"shop.ofmat"}],
   new_part: [{}],
   open_part: [{"path":"part.ofp"}],
   save_part: [{"path":"part.ofp"}],

@@ -290,6 +290,17 @@ export const evaluateGroups: CommandGroup[] = [
     ],
   },
   {
+    label: 'Check',
+    columns: [
+      [{ command: 'sectionProperties' }, { command: 'sensors' }, { command: 'performance' }],
+      [
+        { command: 'checkEntity' },
+        { command: 'geometryAnalysis' },
+        { command: 'compareDocuments' },
+      ],
+    ],
+  },
+  {
     label: 'Document',
     columns: [
       [{ command: 'material', variant: 'large' }],

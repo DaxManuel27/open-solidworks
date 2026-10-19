@@ -126,6 +126,8 @@ pub struct Model {
     /// and any equation error that `states[i]` was built from. A state is reused
     /// only while its input and every earlier input are unchanged.
     inputs: Vec<(Feature, Option<String>)>,
+    /// Seconds each cached state took to build, for performance evaluation.
+    times: Vec<f64>,
     /// Features built since the model was created, for cache diagnostics.
     builds: usize,
 }
@@ -138,6 +140,7 @@ impl Model {
             statuses: Vec::new(),
             empty: State::default(),
             inputs: Vec::new(),
+            times: Vec::new(),
             builds: 0,
         };
         m.rebuild();
@@ -148,9 +151,21 @@ impl Model {
     /// any earlier state whose effective definition changed, such as a feature
     /// driven by an equation on the edited one.
     pub fn invalidate_from(&mut self, index: usize) {
+        self.times.truncate(index);
         self.states.truncate(index);
         self.statuses.truncate(index);
         self.inputs.truncate(index);
+    }
+
+    /// Seconds each built feature took the last time it was rebuilt, in
+    /// tree order (features past the rollback bar are absent).
+    pub fn build_times(&self) -> Vec<(FeatureId, f64)> {
+        self.doc
+            .features
+            .iter()
+            .zip(&self.times)
+            .map(|(f, t)| (f.id, *t))
+            .collect()
     }
 
     /// How many features have been built since this model was created.
@@ -186,7 +201,13 @@ impl Model {
         };
         let input = evaluation.document.features[i].clone();
         let error = evaluation.errors.get(&input.id).cloned();
+        crate::progress::report(
+            i as f64 / self.doc.features.len().max(1) as f64,
+            &format!("Rebuilding {}", input.name),
+        );
+        let started = std::time::Instant::now();
         let (state, status) = evaluated_feature(evaluation, i, prev);
+        self.times.push(started.elapsed().as_secs_f64());
         self.builds += 1;
         self.states.push(state);
         self.statuses.push(status);
@@ -566,6 +587,7 @@ fn build_kind(id: FeatureId, kind: &FeatureKind, prev: &State, state: &mut State
         FeatureKind::DeleteBody(p) => return ops::body_tools::delete_body(id, p, prev, state),
         FeatureKind::Intersect(p) => return ops::body_tools::intersect(id, p, prev, state),
         FeatureKind::Scale(p) => return ops::body_tools::scale(id, p, prev, state),
+        FeatureKind::Heal(p) => return ops::body_tools::heal(id, p, prev, state),
         FeatureKind::Flex(p) => return ops::body_tools::flex(id, p, prev, state),
         FeatureKind::Deform(p) => return ops::body_tools::deform(id, p, prev, state),
         FeatureKind::Indent(p) => return ops::body_tools::indent(id, p, prev, state),

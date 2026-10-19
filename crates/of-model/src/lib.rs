@@ -27,6 +27,7 @@ pub use curves::{
 pub mod analysis;
 pub mod appearance;
 pub mod equations;
+pub mod evaluate;
 mod features;
 pub mod file;
 pub mod flat;
@@ -327,6 +328,8 @@ pub enum FeatureKind {
     Intersect(body_tools::Intersect),
     /// Scale bodies uniformly or per axis.
     Scale(body_tools::Scale),
+    /// Repair imported geometry: faulty faces and gaps between faces.
+    Heal(body_tools::Heal),
     /// Bend, twist, taper or stretch bodies between trim planes.
     Flex(body_tools::Flex),
     /// Freeform deformation: point, curve to curve or surface push.
@@ -470,6 +473,7 @@ impl FeatureKind {
             FeatureKind::DeleteBody(_) => "Body-Delete",
             FeatureKind::Intersect(_) => "Intersect",
             FeatureKind::Scale(_) => "Scale",
+            FeatureKind::Heal(_) => "Heal",
             FeatureKind::Flex(_) => "Flex",
             FeatureKind::Deform(_) => "Deform",
             FeatureKind::Indent(_) => "Indent",
@@ -743,6 +747,7 @@ impl FeatureKind {
             }
             FeatureKind::DeleteBody(d) => out.extend(d.bodies.iter().filter_map(BodyId::creator)),
             FeatureKind::Intersect(i) => refs.extend(&i.tools),
+            FeatureKind::Heal(h) => out.extend(h.bodies.iter().filter_map(BodyId::creator)),
             FeatureKind::Scale(s) => {
                 out.extend(s.bodies.iter().filter_map(BodyId::creator));
                 if let body_tools::ScaleAbout::CoordinateSystem { coordinate_system } = &s.about {

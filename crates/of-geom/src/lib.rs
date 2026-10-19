@@ -238,6 +238,47 @@ pub struct MassProps {
     pub principal_axes: [DVec3; 3],
 }
 
+fn mass_props_of(m: ffi::MassProps) -> MassProps {
+    let i = &m.inertia;
+    let axes: Vec<DVec3> = m.principal_axes.iter().map(|a| dv3(*a)).collect();
+    MassProps {
+        volume: m.volume,
+        area: m.area,
+        center: dv3(m.center),
+        inertia: DMat3::from_cols_array(&[i[0], i[3], i[6], i[1], i[4], i[7], i[2], i[5], i[8]]),
+        principal_moments: dv3(m.principal_moments),
+        principal_axes: [axes[0], axes[1], axes[2]],
+    }
+}
+
+/// One face in an [`EntityReport`]. Continuity is 0 C0, 1 G1, 2 C1, 3 G2,
+/// 4 C2 or better.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct FaceReport {
+    pub valid: bool,
+    pub area: f64,
+    pub perimeter: f64,
+    pub continuity: u8,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct EdgeReport {
+    pub valid: bool,
+    pub length: f64,
+    /// The kernel's tolerance: how far the edge may be from its faces.
+    pub tolerance: f64,
+    pub continuity: u8,
+    pub degenerate: bool,
+}
+
+/// Checks of every face, edge and vertex, by index.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct EntityReport {
+    pub faces: Vec<FaceReport>,
+    pub edges: Vec<EdgeReport>,
+    pub vertex_tolerances: Vec<f64>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct BBox {
     pub min: DVec3,
@@ -539,19 +580,58 @@ impl Shape {
     }
 
     pub fn mass_props(&self) -> Result<MassProps> {
-        let m = ffi::mass_props(&self.0)?;
-        let i = &m.inertia;
-        let axes: Vec<DVec3> = m.principal_axes.iter().map(|a| dv3(*a)).collect();
-        Ok(MassProps {
-            volume: m.volume,
-            area: m.area,
-            center: dv3(m.center),
-            inertia: DMat3::from_cols_array(&[
-                i[0], i[3], i[6], i[1], i[4], i[7], i[2], i[5], i[8],
-            ]),
-            principal_moments: dv3(m.principal_moments),
-            principal_axes: [axes[0], axes[1], axes[2]],
+        Ok(mass_props_of(ffi::mass_props(&self.0)?))
+    }
+
+    /// Area properties of faces: `area`, `center` (the centroid) and the
+    /// area inertia tensor about it (unit surface density). `volume` is 0.
+    pub fn surface_props(&self) -> Result<MassProps> {
+        Ok(mass_props_of(ffi::surface_props(&self.0)?))
+    }
+
+    /// Validity, sizes, tolerances and continuity of every sub-shape.
+    pub fn entity_report(&self) -> Result<EntityReport> {
+        let raw = ffi::entity_report(&self.0)?;
+        let (nf, ne) = (
+            self.count(Kind::Face) as usize,
+            self.count(Kind::Edge) as usize,
+        );
+        let faces = raw[..4 * nf]
+            .chunks_exact(4)
+            .map(|c| FaceReport {
+                valid: c[0] > 0.5,
+                area: c[1],
+                perimeter: c[2],
+                continuity: c[3] as u8,
+            })
+            .collect();
+        let edges = raw[4 * nf..4 * nf + 5 * ne]
+            .chunks_exact(5)
+            .map(|c| EdgeReport {
+                valid: c[0] > 0.5,
+                length: c[1],
+                tolerance: c[2],
+                continuity: c[3] as u8,
+                degenerate: c[4] > 0.5,
+            })
+            .collect();
+        let vertices = raw[4 * nf + 5 * ne..].to_vec();
+        Ok(EntityReport {
+            faces,
+            edges,
+            vertex_tolerances: vertices,
         })
+    }
+
+    /// How faces meet along each edge: 1 convex (outside corner), -1
+    /// concave (inside corner), 0 tangent or free.
+    pub fn edge_convexity(&self) -> Result<Vec<i8>> {
+        Ok(ffi::edge_convexity(&self.0)?)
+    }
+
+    /// Repair faces, wires and edges with shape healing at `precision` mm.
+    pub fn fix(&self, precision: f64) -> Result<Shape> {
+        Ok(Shape(ffi::fix_shape(&self.0, precision)?))
     }
 
     pub fn bbox(&self) -> Option<BBox> {

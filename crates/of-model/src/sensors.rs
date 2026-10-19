@@ -65,27 +65,27 @@ pub enum SensorKind {
 /// When a sensor alerts.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case", tag = "type")]
-pub enum Limit {
+pub enum SensorLimit {
     GreaterThan { value: f64 },
     LessThan { value: f64 },
     Within { min: f64, max: f64 },
     Outside { min: f64, max: f64 },
 }
 
-impl Limit {
+impl SensorLimit {
     /// Whether `v` breaks the limit (raises the alert).
     pub fn alerts(&self, v: f64) -> bool {
         match *self {
-            Limit::GreaterThan { value } => v > value,
-            Limit::LessThan { value } => v < value,
-            Limit::Within { min, max } => (min..=max).contains(&v),
-            Limit::Outside { min, max } => !(min..=max).contains(&v),
+            SensorLimit::GreaterThan { value } => v > value,
+            SensorLimit::LessThan { value } => v < value,
+            SensorLimit::Within { min, max } => (min..=max).contains(&v),
+            SensorLimit::Outside { min, max } => !(min..=max).contains(&v),
         }
     }
 
     pub fn validate(&self) -> Result<(), String> {
         match *self {
-            Limit::Within { min, max } | Limit::Outside { min, max } if max < min => {
+            SensorLimit::Within { min, max } | SensorLimit::Outside { min, max } if max < min => {
                 Err("the limit's max is below its min".into())
             }
             _ => Ok(()),
@@ -100,7 +100,7 @@ pub struct Sensor {
     #[serde(flatten)]
     pub kind: SensorKind,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub limit: Option<Limit>,
+    pub limit: Option<SensorLimit>,
     #[serde(default = "yes")]
     pub enabled: bool,
 }
@@ -161,11 +161,15 @@ mod tests {
 
     #[test]
     fn limits_alert() {
-        assert!(Limit::GreaterThan { value: 0.5 }.alerts(0.6));
-        assert!(!Limit::LessThan { value: 0.5 }.alerts(0.6));
-        assert!(Limit::Within { min: 1.0, max: 2.0 }.alerts(1.5));
-        assert!(Limit::Outside { min: 1.0, max: 2.0 }.alerts(3.0));
-        assert!(Limit::Within { min: 2.0, max: 1.0 }.validate().is_err());
+        assert!(SensorLimit::GreaterThan { value: 0.5 }.alerts(0.6));
+        assert!(!SensorLimit::LessThan { value: 0.5 }.alerts(0.6));
+        assert!(SensorLimit::Within { min: 1.0, max: 2.0 }.alerts(1.5));
+        assert!(SensorLimit::Outside { min: 1.0, max: 2.0 }.alerts(3.0));
+        assert!(
+            SensorLimit::Within { min: 2.0, max: 1.0 }
+                .validate()
+                .is_err()
+        );
     }
 
     #[test]

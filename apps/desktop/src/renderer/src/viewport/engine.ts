@@ -1143,6 +1143,12 @@ export class Engine {
 
   // ---- Camera ----
 
+  /** Unit direction from the camera into the scene. */
+  viewDirection(): Vec3 {
+    const d = this.camera.getWorldDirection(new THREE.Vector3())
+    return [d.x, d.y, d.z]
+  }
+
   rotate(dx: number, dy: number, pivot?: THREE.Vector3): void {
     const q = this.camera.quaternion.clone()
     const up = new THREE.Vector3(0, 1, 0).applyQuaternion(q)

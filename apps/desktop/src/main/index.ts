@@ -294,83 +294,118 @@ type OpenKind =
   | 'standard'
   | 'template'
   | 'folder'
+  | 'material_library'
+  | 'image'
+  | 'pdf_template'
+
+const IMPORT_FILTERS = [
+  {
+    name: 'Models, meshes and point clouds',
+    extensions: [
+      'step',
+      'stp',
+      'iges',
+      'igs',
+      'stl',
+      'obj',
+      'off',
+      'ply',
+      '3mf',
+      'amf',
+      'xyz',
+      'txt',
+      'asc',
+    ],
+  },
+  { name: 'STEP or IGES', extensions: ['step', 'stp', 'iges', 'igs'] },
+  { name: 'Meshes', extensions: ['stl', 'obj', 'off', 'ply', '3mf', 'amf'] },
+  { name: 'Point clouds', extensions: ['xyz', 'txt', 'asc'] },
+]
+
+const OPEN_FILTERS: Record<Exclude<OpenKind, 'folder'>, Electron.FileFilter[]> = {
+  part: [DOCUMENT_FILTER, PART_FILTER, ASSEMBLY_FILTER, DRAWING_FILTER],
+  document: [DOCUMENT_FILTER, PART_FILTER, ASSEMBLY_FILTER, DRAWING_FILTER],
+  component: [MODEL_FILTER, PART_FILTER, ASSEMBLY_FILTER],
+  model: [MODEL_FILTER, PART_FILTER, ASSEMBLY_FILTER],
+  standard: [{ name: 'Drafting Standard', extensions: ['ofstd'] }],
+  template: [{ name: 'Sheet Format', extensions: ['ofdt'] }],
+  step: [{ name: 'STEP', extensions: ['step', 'stp'] }],
+  import: IMPORT_FILTERS,
+  material_library: [{ name: 'Material Library', extensions: ['ofmat'] }],
+  image: [{ name: 'Images', extensions: ['png', 'jpg', 'jpeg'] }],
+  pdf_template: [{ name: '3D PDF Template', extensions: ['oft3d'] }],
+}
+
 ipcMain.handle('dialog:open', async (e, kind: OpenKind) => {
+  const win = BrowserWindow.fromWebContents(e.sender) ?? undefined
   if (kind === 'folder') {
-    const win = BrowserWindow.fromWebContents(e.sender) ?? undefined
     const r = await dialog.showOpenDialog(win!, {
       properties: ['openDirectory', 'createDirectory'],
     })
     return r.canceled ? null : (r.filePaths[0] ?? null)
   }
-  const filters =
-    kind === 'part' || kind === 'document'
-      ? [DOCUMENT_FILTER, PART_FILTER, ASSEMBLY_FILTER, DRAWING_FILTER]
-      : kind === 'component' || kind === 'model'
-        ? [MODEL_FILTER, PART_FILTER, ASSEMBLY_FILTER]
-        : kind === 'standard'
-          ? [{ name: 'Drafting Standard', extensions: ['ofstd'] }]
-          : kind === 'template'
-            ? [{ name: 'Sheet Format', extensions: ['ofdt'] }]
-            : kind === 'step'
-              ? [{ name: 'STEP', extensions: ['step', 'stp'] }]
-              : [
-                  {
-                    name: 'Models, meshes and point clouds',
-                    extensions: [
-                      'step',
-                      'stp',
-                      'iges',
-                      'igs',
-                      'stl',
-                      'obj',
-                      'off',
-                      'ply',
-                      '3mf',
-                      'amf',
-                      'xyz',
-                      'txt',
-                      'asc',
-                    ],
-                  },
-                  { name: 'STEP or IGES', extensions: ['step', 'stp', 'iges', 'igs'] },
-                  { name: 'Meshes', extensions: ['stl', 'obj', 'off', 'ply', '3mf', 'amf'] },
-                  { name: 'Point clouds', extensions: ['xyz', 'txt', 'asc'] },
-                ]
-  const win = BrowserWindow.fromWebContents(e.sender) ?? undefined
-  const r = await dialog.showOpenDialog(win!, { properties: ['openFile'], filters })
+  const r = await dialog.showOpenDialog(win!, {
+    properties: ['openFile'],
+    filters: OPEN_FILTERS[kind] ?? IMPORT_FILTERS,
+  })
   return r.canceled ? null : (r.filePaths[0] ?? null)
 })
 
 type SaveKind =
-  'part' | 'assembly' | 'drawing' | 'export' | 'csv' | 'pdf' | 'dxf' | 'drawing-export' | 'standard'
+  | 'part'
+  | 'assembly'
+  | 'drawing'
+  | 'export'
+  | 'csv'
+  | 'pdf'
+  | 'dxf'
+  | 'drawing-export'
+  | 'standard'
+  | 'material_library'
+  | 'image'
+  | 'pdf3d'
+  | 'video'
+  | 'pdf_template'
+
+const SAVE_FILTERS: Record<SaveKind, Electron.FileFilter[]> = {
+  part: [PART_FILTER],
+  assembly: [ASSEMBLY_FILTER],
+  drawing: [DRAWING_FILTER],
+  csv: [{ name: 'CSV', extensions: ['csv'] }],
+  pdf: [{ name: 'PDF', extensions: ['pdf'] }],
+  dxf: [{ name: 'DXF', extensions: ['dxf'] }],
+  'drawing-export': [
+    { name: 'PDF', extensions: ['pdf'] },
+    { name: 'DXF', extensions: ['dxf'] },
+  ],
+  standard: [{ name: 'Drafting Standard', extensions: ['ofstd'] }],
+  export: [
+    { name: 'STEP', extensions: ['step'] },
+    { name: 'STL', extensions: ['stl'] },
+    { name: 'IGES', extensions: ['iges'] },
+    { name: 'glTF binary', extensions: ['glb'] },
+    { name: 'glTF', extensions: ['gltf'] },
+    { name: 'OBJ', extensions: ['obj'] },
+    { name: '3MF', extensions: ['3mf'] },
+  ],
+  material_library: [{ name: 'Material Library', extensions: ['ofmat'] }],
+  image: [
+    { name: 'PNG', extensions: ['png'] },
+    { name: 'JPEG', extensions: ['jpg', 'jpeg'] },
+    { name: 'TIFF', extensions: ['tif', 'tiff'] },
+    { name: 'BMP', extensions: ['bmp'] },
+  ],
+  pdf3d: [{ name: '3D PDF', extensions: ['pdf'] }],
+  video: [{ name: 'WebM video', extensions: ['webm'] }],
+  pdf_template: [{ name: '3D PDF Template', extensions: ['oft3d'] }],
+}
+
 ipcMain.handle('dialog:save', async (e, kind: SaveKind, defaultName: string) => {
-  const filters =
-    kind === 'part'
-      ? [PART_FILTER]
-      : kind === 'assembly'
-        ? [ASSEMBLY_FILTER]
-        : kind === 'drawing'
-          ? [DRAWING_FILTER]
-          : kind === 'csv'
-            ? [{ name: 'CSV', extensions: ['csv'] }]
-            : kind === 'pdf'
-              ? [{ name: 'PDF', extensions: ['pdf'] }]
-              : kind === 'dxf'
-                ? [{ name: 'DXF', extensions: ['dxf'] }]
-                : kind === 'drawing-export'
-                  ? [
-                      { name: 'PDF', extensions: ['pdf'] },
-                      { name: 'DXF', extensions: ['dxf'] },
-                    ]
-                  : kind === 'standard'
-                    ? [{ name: 'Drafting Standard', extensions: ['ofstd'] }]
-                    : [
-                        { name: 'STEP', extensions: ['step'] },
-                        { name: 'STL', extensions: ['stl'] },
-                        { name: 'IGES', extensions: ['iges'] },
-                      ]
   const win = BrowserWindow.fromWebContents(e.sender) ?? undefined
-  const r = await dialog.showSaveDialog(win!, { defaultPath: defaultName, filters })
+  const r = await dialog.showSaveDialog(win!, {
+    defaultPath: defaultName,
+    filters: SAVE_FILTERS[kind] ?? SAVE_FILTERS.export,
+  })
   return r.canceled ? null : (r.filePath ?? null)
 })
 
