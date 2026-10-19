@@ -49,6 +49,7 @@ class Core {
     this.lines.on('line', (line) => {
       try {
         const response = JSON.parse(line)
+        if (response.method) return // progress notifications
         const pending = this.pending.get(response.id)
         if (!pending) throw new Error(`Unexpected RPC response ID ${response.id}`)
         this.pending.delete(response.id)

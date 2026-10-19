@@ -102,13 +102,16 @@ pub enum ErrorCode {
     /// The operation is not available here (for example, a file operation in a draft).
     #[serde(rename = "E_NOT_ALLOWED")]
     NotAllowed,
+    /// The client cancelled the request with `$/cancelRequest`.
+    #[serde(rename = "E_CANCELLED")]
+    Cancelled,
     /// Any other failure.
     #[serde(rename = "E_FAILED")]
     Failed,
 }
 
 impl ErrorCode {
-    pub const ALL: [ErrorCode; 16] = [
+    pub const ALL: [ErrorCode; 17] = [
         Self::InvalidArgs,
         Self::UnknownFeature,
         Self::NotASketch,
@@ -124,6 +127,7 @@ impl ErrorCode {
         Self::EditInProgress,
         Self::DraftMissing,
         Self::NotAllowed,
+        Self::Cancelled,
         Self::Failed,
     ];
 
@@ -171,6 +175,7 @@ impl ErrorCode {
             Self::NotAllowed => {
                 "Use a tool from the catalog; file operations and undo stay with the user."
             }
+            Self::Cancelled => "Nothing changed; run the request again if it is still wanted.",
             Self::Failed => {
                 "Read the message, inspect the part with part_info, and try a different approach."
             }

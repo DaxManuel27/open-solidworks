@@ -9,6 +9,8 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+pub use of_model::pmi::symbols::{FinishProcess, TargetKind};
+
 use crate::document::{Anchor, ViewRef};
 use crate::hatch::Pattern;
 
@@ -284,28 +286,6 @@ pub enum MarkPattern {
     Linear,
     /// Marks joined by a center circle through them.
     Circular,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum FinishProcess {
-    /// Any process allowed (basic symbol).
-    #[default]
-    Any,
-    /// Material removal required (bar across).
-    Removal,
-    /// Material removal prohibited (circle).
-    NoRemoval,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum TargetKind {
-    #[default]
-    Point,
-    Line,
-    /// A hatched circular area of the given size.
-    Area,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]

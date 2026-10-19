@@ -5,7 +5,9 @@ use std::path::{Path, PathBuf};
 
 use of_model::body_tools::{InsertPart, InsertTransfer};
 use of_model::geom::{DVec3, Kind, Shape, SurfaceKind};
+use of_model::quality::{self, CurvatureKind, ThicknessMethod, ThicknessMode};
 use of_model::{BodyId, Document, FeatureKind, Model, Ref, State};
+use of_protocol::{b64_f32, b64_u32};
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -49,6 +51,92 @@ pub enum Analysis {
     /// Which faces two bodies share, which changed, and how their volumes
     /// differ.
     Compare { a: BodyId, b: BodyId },
+    /// Exact curvature at every vertex of a fine tessellation: 1/mm, or
+    /// 1/mm² for Gaussian. Convex is positive.
+    Curvature {
+        #[serde(default = "mean_curvature")]
+        kind: CurvatureKind,
+        /// 0 display quality to 1 about ten times finer.
+        #[serde(default = "default_precision")]
+        precision: f64,
+    },
+    /// The tessellation zebra stripes are drawn on.
+    Zebra {
+        #[serde(default = "default_precision")]
+        precision: f64,
+    },
+    /// Wall thickness at every vertex, with the regions thinner (or
+    /// thicker) than `target` mm.
+    Thickness {
+        #[serde(default)]
+        method: ThicknessMethod,
+        target: f64,
+        #[serde(default)]
+        mode: ThicknessMode,
+        #[serde(default = "default_precision")]
+        precision: f64,
+        /// Sphere method: let sharp convex edges read zero.
+        #[serde(default)]
+        corners_zero: bool,
+    },
+    /// The angle between faces along edges; every edge shared by two faces
+    /// when `edges` is empty.
+    EdgeDeviation {
+        #[serde(default)]
+        edges: Vec<Ref>,
+        #[serde(default = "default_samples")]
+        samples: u32,
+    },
+    /// Curvature combs on model edges or sketch entities: teeth `scale` mm
+    /// long per 1/mm of curvature.
+    CurvatureCombs {
+        #[serde(default)]
+        edges: Vec<Ref>,
+        /// A sketch whose curves get combs, all of them when `entities` is
+        /// empty.
+        #[serde(default)]
+        sketch: Option<of_model::FeatureId>,
+        #[serde(default)]
+        entities: Vec<u32>,
+        #[serde(default = "default_density")]
+        density: u32,
+        #[serde(default = "default_scale")]
+        scale: f64,
+    },
+    /// Faces whose mirror image in a plane is (or isn't) on the model.
+    Symmetry {
+        plane: Ref,
+        /// mm.
+        #[serde(default = "default_tolerance")]
+        tolerance: f64,
+    },
+    /// Draft angle at every vertex against a pull direction, radians.
+    DraftField {
+        pull: Ref,
+        #[serde(default)]
+        reverse: bool,
+        #[serde(default = "default_precision")]
+        precision: f64,
+    },
+}
+
+fn mean_curvature() -> CurvatureKind {
+    CurvatureKind::Mean
+}
+fn default_precision() -> f64 {
+    0.3
+}
+fn default_samples() -> u32 {
+    24
+}
+fn default_density() -> u32 {
+    40
+}
+fn default_scale() -> f64 {
+    50.0
+}
+fn default_tolerance() -> f64 {
+    0.01
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -131,7 +219,156 @@ pub fn analysis(model: &Model, p: &AnalysisParams) -> Result<Value, String> {
             Ok(json!({ "area": round(area), "error": round(error) }))
         }
         Analysis::Compare { a, b } => compare(state, a, b),
+        Analysis::Curvature { kind, precision } => {
+            let f = quality::curvature(whole(state)?, *kind, *precision)?;
+            Ok(json!({ "field": field_json(&f) }))
+        }
+        Analysis::Zebra { precision } => {
+            let m = quality::field_mesh(whole(state)?, *precision)?;
+            Ok(json!({ "mesh": mesh_json(&m) }))
+        }
+        Analysis::Thickness {
+            method,
+            target,
+            mode,
+            precision,
+            corners_zero,
+        } => {
+            let t = quality::thickness(
+                whole(state)?,
+                *method,
+                *target,
+                *mode,
+                *precision,
+                *corners_zero,
+            )?;
+            let regions: Vec<Value> = t
+                .regions
+                .iter()
+                .map(|r| {
+                    json!({
+                        "faces": r.faces.iter().map(|f| face_ref(*f)).collect::<Vec<_>>(),
+                        "area": round(r.area), "volume": round(r.volume),
+                        "min": round(r.min), "max": round(r.max),
+                    })
+                })
+                .collect();
+            Ok(json!({ "field": field_json(&t.field), "regions": regions }))
+        }
+        Analysis::EdgeDeviation { edges, samples } => {
+            let shape = whole(state)?;
+            let indices = if edges.is_empty() {
+                quality::shared_edges(shape)
+            } else {
+                edges
+                    .iter()
+                    .map(|r| match state.any_index_of(r)? {
+                        (Kind::Edge, i) => Ok(i),
+                        _ => Err("select edges".to_string()),
+                    })
+                    .collect::<Result<Vec<_>, String>>()?
+            };
+            let list = quality::edge_deviation(shape, &indices, *samples)?;
+            let worst = list.iter().map(|d| d.max).fold(0.0, f64::max);
+            Ok(json!({
+                "max": round(worst),
+                "edges": list.iter().map(|d| json!({
+                    "edge": d.edge, "ref": state.ref_for(Kind::Edge, d.edge),
+                    "max": round(d.max), "min": round(d.min), "mean": round(d.mean),
+                    "worst": d.worst, "samples": d.samples,
+                })).collect::<Vec<_>>(),
+            }))
+        }
+        Analysis::CurvatureCombs {
+            edges,
+            sketch,
+            entities,
+            density,
+            scale,
+        } => {
+            let mut combs = Vec::new();
+            if !edges.is_empty() {
+                let shape = whole(state)?;
+                let indices = edges
+                    .iter()
+                    .map(|r| match state.any_index_of(r)? {
+                        (Kind::Edge, i) => Ok(i),
+                        _ => Err("select edges".to_string()),
+                    })
+                    .collect::<Result<Vec<_>, String>>()?;
+                combs.extend(quality::edge_combs(shape, &indices, *density, *scale)?);
+            }
+            if let Some(id) = sketch {
+                let (plane, sk) = state
+                    .sketches
+                    .get(id)
+                    .ok_or_else(|| format!("feature {id} is not a sketch"))?;
+                let ids: Vec<u32> = if entities.is_empty() {
+                    sk.curve_ids().collect()
+                } else {
+                    entities.clone()
+                };
+                for e in ids {
+                    let curve = sk.curve(e).map_err(|e| e.to_string())?;
+                    let pts: Vec<DVec3> = curve
+                        .sample(0.002)
+                        .iter()
+                        .map(|p| plane.to_world(*p))
+                        .collect();
+                    combs.push(quality::polyline_comb(&pts, *scale, *density as usize));
+                }
+            }
+            if combs.is_empty() {
+                return Err("select edges or a sketch to draw combs on".into());
+            }
+            Ok(json!({ "combs": combs }))
+        }
+        Analysis::Symmetry { plane, tolerance } => {
+            let plane = of_model::resolve(state, plane)?.plane()?;
+            let classes = quality::symmetry(whole(state)?, &plane, *tolerance)?;
+            let list: Vec<Value> = classes
+                .iter()
+                .enumerate()
+                .map(|(f, c)| json!({ "face": f, "ref": face_ref(f as u32), "class": c }))
+                .collect();
+            Ok(json!({ "faces": list }))
+        }
+        Analysis::DraftField {
+            pull,
+            reverse,
+            precision,
+        } => {
+            let f =
+                quality::draft_field(whole(state)?, pull_of(state, pull, *reverse)?, *precision)?;
+            Ok(json!({ "field": field_json(&f) }))
+        }
     }
+}
+
+/// Every solid and surface body in one shape, as the viewport shows them.
+fn whole(state: &State) -> Result<&Shape, String> {
+    state
+        .everything()
+        .map(|b| &b.shape)
+        .ok_or_else(|| "there's no body to analyse".to_string())
+}
+
+fn mesh_json(m: &quality::FieldMesh) -> Value {
+    json!({
+        "positions": b64_f32(&m.positions),
+        "normals": b64_f32(&m.normals),
+        "indices": b64_u32(&m.indices),
+        "face_ranges": b64_u32(&m.face_ranges),
+    })
+}
+
+/// A field for the viewport: its mesh, one value per vertex and the range.
+fn field_json(f: &quality::Field) -> Value {
+    let mut v = mesh_json(&f.mesh);
+    v["values"] = json!(b64_f32(&f.values));
+    v["min"] = json!(f.min);
+    v["max"] = json!(f.max);
+    v
 }
 
 /// Faces of `b`'s whole-model indices, with their info.

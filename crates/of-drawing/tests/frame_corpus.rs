@@ -98,6 +98,7 @@ fn machine_frame() -> (Model, FeatureId) {
     doc.material = Some(of_model::materials::Material {
         name: "Steel".into(),
         density: 7850.0,
+        ..Default::default()
     });
     doc.add(FeatureKind::Weldment(WeldmentDef::default()));
     // Base: mitered SHS 40 rectangle at z = 0, two RHS cross members.

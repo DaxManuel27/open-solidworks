@@ -28,6 +28,7 @@ fn plate(dir: &Scratch) -> std::path::PathBuf {
     doc.material = Some(of_model::materials::Material {
         name: "Steel".into(),
         density: 7850.0,
+        ..Default::default()
     });
     save(&doc, &dir.path("plate.ofp"))
 }

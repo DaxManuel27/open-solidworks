@@ -24,6 +24,7 @@ let next = 0
 const pending = new Map()
 lines.on('line', (line) => {
   const message = JSON.parse(line)
+  if (message.method) return // progress notifications
   pending.get(message.id)?.(message)
   pending.delete(message.id)
 })

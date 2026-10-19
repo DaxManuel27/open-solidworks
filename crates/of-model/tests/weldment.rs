@@ -644,6 +644,7 @@ fn frame_with_bracket() -> (Model, FeatureId, FeatureId) {
     doc.material = Some(of_model::materials::Material {
         name: "Steel".into(),
         density: 7850.0,
+        ..Default::default()
     });
     let f1 = doc.add(FeatureKind::StructuralMember(member(
         frame,

@@ -14,7 +14,7 @@ mod views;
 use std::io::{BufRead, Write};
 use std::path::PathBuf;
 
-use anyhow::{Context, bail};
+use anyhow::bail;
 use clap::{Parser, Subcommand};
 use of_protocol::{Response, parse_request};
 use session::Session;
@@ -113,24 +113,96 @@ fn main() -> anyhow::Result<()> {
     }
 }
 
+/// The request a `$/cancelRequest` notification names, if `line` is one.
+fn cancel_target(line: &str) -> Option<String> {
+    let v: serde_json::Value = serde_json::from_str(line).ok()?;
+    (v.get("method")?.as_str()? == "$/cancelRequest").then(|| v["params"]["id"].to_string())
+}
+
 fn serve() -> anyhow::Result<()> {
+    use std::collections::HashSet;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex, mpsc};
+
     let mut session = Session::new();
-    let stdin = std::io::stdin();
-    let mut out = std::io::stdout().lock();
-    for line in stdin.lock().lines() {
-        let line = line.context("reading stdin")?;
+    // The request being handled, with its cancel flag, and requests cancelled
+    // before they started. Shared with the reader so a cancel arrives while
+    // the core is busy.
+    type Running = Option<(String, Arc<AtomicBool>)>;
+    let current: Arc<Mutex<Running>> = Default::default();
+    let cancelled: Arc<Mutex<HashSet<String>>> = Default::default();
+    let (tx, rx) = mpsc::channel::<String>();
+    {
+        let (current, cancelled) = (current.clone(), cancelled.clone());
+        std::thread::spawn(move || {
+            for line in std::io::stdin().lock().lines() {
+                let Ok(line) = line else { break };
+                if let Some(id) = cancel_target(&line) {
+                    match &*current.lock().unwrap() {
+                        Some((running, flag)) if *running == id => {
+                            flag.store(true, Ordering::Relaxed)
+                        }
+                        _ => {
+                            cancelled.lock().unwrap().insert(id);
+                        }
+                    }
+                    continue;
+                }
+                if tx.send(line).is_err() {
+                    break;
+                }
+            }
+        });
+    }
+    let write = |text: &str| -> std::io::Result<()> {
+        let mut out = std::io::stdout().lock();
+        writeln!(out, "{text}")?;
+        out.flush()
+    };
+    for line in rx {
         if line.trim().is_empty() {
             continue;
         }
         let resp = match parse_request(&line) {
             Ok(req) => {
+                let key = req.id.as_ref().map(|id| id.to_string());
+                if let Some(k) = &key
+                    && cancelled.lock().unwrap().remove(k)
+                {
+                    let e = of_protocol::RpcError::coded(
+                        of_protocol::ErrorCode::Cancelled,
+                        "cancelled before it started",
+                    );
+                    write(&serde_json::to_string(&Response::err(req.id.unwrap(), e))?)?;
+                    continue;
+                }
+                let flag = Arc::new(AtomicBool::new(false));
+                *current.lock().unwrap() = key.clone().map(|k| (k, flag.clone()));
+                let id = req.id.clone();
+                let ctx =
+                    of_model::progress::Context::new(flag.clone(), move |fraction, message| {
+                        let Some(id) = &id else { return };
+                        let note = serde_json::json!({
+                            "jsonrpc": "2.0",
+                            "method": "$/progress",
+                            "params": { "id": id, "fraction": fraction, "message": message },
+                        });
+                        let _ = write(&note.to_string());
+                    });
                 // A panic in one request must not take the app's core down.
-                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    session.handle(&req.method, req.params)
-                }));
+                let result = of_model::progress::with(ctx, || {
+                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        session.handle(&req.method, req.params)
+                    }))
+                });
+                *current.lock().unwrap() = None;
                 let Some(id) = req.id else { continue };
                 match result {
                     Ok(Ok(v)) => Response::ok(id, v),
+                    Ok(Err(e)) if flag.load(Ordering::Relaxed) => Response::err(
+                        id,
+                        of_protocol::RpcError::coded(of_protocol::ErrorCode::Cancelled, e.message),
+                    ),
                     Ok(Err(e)) => Response::err(id, e),
                     Err(_) => Response::err(
                         id,
@@ -142,8 +214,7 @@ fn serve() -> anyhow::Result<()> {
             }
             Err(resp) => *resp,
         };
-        writeln!(out, "{}", serde_json::to_string(&resp)?)?;
-        out.flush()?;
+        write(&serde_json::to_string(&resp)?)?;
     }
     Ok(())
 }

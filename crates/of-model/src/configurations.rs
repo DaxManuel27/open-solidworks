@@ -12,7 +12,7 @@ pub enum MaterialOverride {
     #[default]
     Inherit,
     Clear,
-    Set(Material),
+    Set(Box<Material>),
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -152,7 +152,7 @@ pub fn resolve(doc: &Document) -> Result<Document, String> {
     effective.material = match &config.material {
         MaterialOverride::Inherit => doc.material.clone(),
         MaterialOverride::Clear => None,
-        MaterialOverride::Set(m) => Some(m.clone()),
+        MaterialOverride::Set(m) => Some((**m).clone()),
     };
     Ok(effective)
 }

@@ -66,10 +66,11 @@ fn configurations_isolate_values_suppression_material_and_roundtrip() {
         .insert("f2.end1.depth".into(), "height".into());
     let mut tall = Configuration::new(2, "Tall".into());
     tall.variables.insert("height".into(), "12mm".into());
-    tall.material = MaterialOverride::Set(materials::Material {
+    tall.material = MaterialOverride::Set(Box::new(materials::Material {
         name: "Test material".into(),
         density: 2000.0,
-    });
+        ..Default::default()
+    }));
     let mut hidden = Configuration::new(3, "Suppressed".into());
     hidden.suppressed.insert(2, true);
     doc.configurations.items.extend([tall, hidden]);

@@ -599,6 +599,7 @@ run `cargo run -p openforge -- generate` instead. -->
 | `E_EDIT_IN_PROGRESS` | A manual feature or sketch edit is open. | Wait until the user finishes the open feature or sketch edit. |
 | `E_DRAFT_MISSING` | The draft does not exist or expired. | Start a new draft; drafts expire after ten minutes. |
 | `E_NOT_ALLOWED` | The operation is not available here (for example, a file operation in a draft). | Use a tool from the catalog; file operations and undo stay with the user. |
+| `E_CANCELLED` | The client cancelled the request with `$/cancelRequest`. | Nothing changed; run the request again if it is still wanted. |
 | `E_FAILED` | Any other failure. | Read the message, inspect the part with part_info, and try a different approach. |
 
 | Warning | Meaning |

@@ -18,12 +18,14 @@ pub mod cosmetic_thread;
 pub use cosmetic_thread::{CosmeticThread, Thread};
 pub mod curves;
 pub mod direct;
+pub mod display;
 pub use curves::{
     Boundary, CompositeCurve, ContourSelection, CurveSelection, Helix, HelixInput, HelixPitch,
     Loft, LoftEnd, OrderedFloat, ProfileSelection, ProjectedCurve, ProjectionMode, Sweep,
     SweepOrientation,
 };
 pub mod analysis;
+pub mod appearance;
 pub mod equations;
 mod features;
 pub mod file;
@@ -34,10 +36,15 @@ pub mod meshes;
 pub mod mold;
 pub mod naming;
 mod ops;
+pub mod pmi;
+pub mod progress;
 pub mod properties;
+pub mod quality;
 mod resolve;
+pub mod sensors;
 pub mod sheet_metal;
 pub mod sheet_tables;
+pub mod sun;
 pub mod surfaces;
 pub mod units;
 pub mod weldment;
@@ -882,6 +889,22 @@ pub struct Document {
         skip_serializing_if = "weldment::cutlist::CutListSettings::is_empty"
     )]
     pub cut_list: weldment::cutlist::CutListSettings,
+    /// Dimensions, tolerances and datums on the model (part file v8).
+    #[serde(default, skip_serializing_if = "pmi::Pmi::is_empty")]
+    pub pmi: pmi::Pmi,
+    /// Colours, textures and decals (part file v8).
+    #[serde(default, skip_serializing_if = "appearance::Appearances::is_empty")]
+    pub appearances: appearance::Appearances,
+    /// Scene, lights, cameras, saved views and display settings (part file v8).
+    #[serde(default, skip_serializing_if = "display::Display::is_empty")]
+    pub display: display::Display,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sensors: Vec<sensors::Sensor>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mass_override: Option<sensors::MassOverride>,
+    /// Materials of single bodies, over the part's material.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub body_materials: std::collections::BTreeMap<BodyId, materials::Material>,
     next_id: FeatureId,
 }
 
@@ -899,6 +922,12 @@ impl Default for Document {
             features: Vec::new(),
             rollback: None,
             cut_list: Default::default(),
+            pmi: Default::default(),
+            appearances: Default::default(),
+            display: Default::default(),
+            sensors: Vec::new(),
+            mass_override: None,
+            body_materials: Default::default(),
             next_id: 1,
         }
     }
@@ -966,6 +995,25 @@ impl Document {
             || self.features.iter().any(|f| f.id >= self.next_id)
         {
             return Err("next feature id must be greater than existing ids".into());
+        }
+        self.pmi.validate()?;
+        self.appearances.validate()?;
+        self.display.validate()?;
+        if let Some(o) = &self.mass_override {
+            o.validate()?;
+        }
+        for m in self.body_materials.values().chain(&self.material) {
+            m.validate()?;
+        }
+        let mut sensor_ids = std::collections::HashSet::new();
+        for sensor in &self.sensors {
+            if !sensor_ids.insert(sensor.id) {
+                return Err(format!("sensor id {} is used twice", sensor.id));
+            }
+            if let Some(l) = &sensor.limit {
+                l.validate()
+                    .map_err(|e| format!("sensor {}: {e}", sensor.name))?;
+            }
         }
         if self.rollback.is_some_and(|r| r > self.features.len()) {
             return Err("rollback position is outside the feature tree".into());

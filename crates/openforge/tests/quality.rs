@@ -1,0 +1,249 @@
+//! Phase 7 analyses, progress and cancellation over `openforge serve`.
+
+use std::io::{BufRead, BufReader, Write};
+use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+
+use serde_json::{Value, json};
+
+struct Core {
+    child: Child,
+    stdin: ChildStdin,
+    stdout: BufReader<ChildStdout>,
+    next: u64,
+    /// Progress notifications seen, by request ID.
+    progress: Vec<(u64, f64, String)>,
+}
+
+impl Core {
+    fn start() -> Core {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_openforge"))
+            .arg("serve")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let stdin = child.stdin.take().unwrap();
+        let stdout = BufReader::new(child.stdout.take().unwrap());
+        Core {
+            child,
+            stdin,
+            stdout,
+            next: 1,
+            progress: Vec::new(),
+        }
+    }
+
+    fn send(&mut self, method: &str, params: Value) -> u64 {
+        let id = self.next;
+        self.next += 1;
+        let req = json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params });
+        writeln!(self.stdin, "{req}").unwrap();
+        self.stdin.flush().unwrap();
+        id
+    }
+
+    fn cancel(&mut self, id: u64) {
+        let note = json!({ "jsonrpc": "2.0", "method": "$/cancelRequest", "params": { "id": id } });
+        writeln!(self.stdin, "{note}").unwrap();
+        self.stdin.flush().unwrap();
+    }
+
+    /// The response to `id`, collecting progress on the way.
+    fn wait(&mut self, id: u64) -> Value {
+        loop {
+            let mut line = String::new();
+            self.stdout.read_line(&mut line).unwrap();
+            let msg: Value = serde_json::from_str(&line).unwrap();
+            if msg["method"] == "$/progress" {
+                let p = &msg["params"];
+                self.progress.push((
+                    p["id"].as_u64().unwrap(),
+                    p["fraction"].as_f64().unwrap(),
+                    p["message"].as_str().unwrap().to_string(),
+                ));
+                continue;
+            }
+            assert_eq!(msg["id"], json!(id));
+            return msg;
+        }
+    }
+
+    fn ok(&mut self, method: &str, params: Value) -> Value {
+        let id = self.send(method, params);
+        let msg = self.wait(id);
+        assert!(msg.get("error").is_none(), "{method}: {}", msg["error"]);
+        msg["result"].clone()
+    }
+}
+
+impl Drop for Core {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+/// A 10 mm cube with one edge rounded.
+fn rounded_block(core: &mut Core) {
+    core.ok("doc.new", json!({}));
+    let sketch = core.ok("sketch.new", json!({"plane": {"type": "front_plane"}}))["id"].clone();
+    core.ok(
+        "sketch.edit",
+        json!({"id": sketch, "op": { "op": "rectangle", "a": [0, 0], "b": [10, 10] }}),
+    );
+    core.ok("sketch.close", json!({}));
+    core.ok(
+        "feature.add",
+        json!({"feature": {"type": "extrude", "sketch": sketch, "end1": {"type": "blind", "depth": 10}}}),
+    );
+    let topology = core.ok("doc.topology", json!({}));
+    let edge = topology["edges"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| {
+            let hi = |p: &Value, k: usize| p[k].as_f64().unwrap() > 9.9;
+            e["curve"] == "line"
+                && hi(&e["start"], 2)
+                && hi(&e["end"], 2)
+                && hi(&e["start"], 1)
+                && hi(&e["end"], 1)
+        })
+        .unwrap()["ref"]
+        .clone();
+    let r = core.ok(
+        "feature.add",
+        json!({"feature": {"type": "fillet", "edges": [edge], "radius": 3}}),
+    );
+    for f in r["features"].as_array().unwrap() {
+        assert!(f["error"].is_null(), "{}", f["error"]);
+    }
+}
+
+fn decode_f32(s: &str) -> Vec<f32> {
+    use base64::Engine;
+    base64::engine::general_purpose::STANDARD
+        .decode(s)
+        .unwrap()
+        .chunks_exact(4)
+        .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+        .collect()
+}
+
+#[test]
+fn analyses_answer_over_rpc_and_cache() {
+    let mut core = Core::start();
+    rounded_block(&mut core);
+    let curvature = core.ok(
+        "doc.analysis",
+        json!({"analysis": {"type": "curvature", "kind": "maximum"}}),
+    );
+    let field = &curvature["field"];
+    let values = decode_f32(field["values"].as_str().unwrap());
+    assert_eq!(
+        values.len() * 3,
+        decode_f32(field["positions"].as_str().unwrap()).len()
+    );
+    // The fillet's radius is 3 mm.
+    assert!(
+        (field["max"].as_f64().unwrap() - 1.0 / 3.0).abs() < 1e-6,
+        "{}",
+        field["max"]
+    );
+    // A second identical request comes from the cache, unchanged.
+    let again = core.ok(
+        "doc.analysis",
+        json!({"analysis": {"type": "curvature", "kind": "maximum"}}),
+    );
+    assert_eq!(again["field"], curvature["field"]);
+
+    let zebra = core.ok(
+        "doc.analysis",
+        json!({"analysis": {"type": "zebra", "precision": 0.8}}),
+    );
+    assert!(zebra["mesh"]["normals"].is_string());
+
+    let thickness = core.ok(
+        "doc.analysis",
+        json!({"analysis": {"type": "thickness", "target": 20, "method": "ray"}}),
+    );
+    assert!(!thickness["regions"].as_array().unwrap().is_empty());
+    assert!(thickness["field"]["max"].as_f64().unwrap() <= 10.0 * 3f64.sqrt() + 1e-3);
+
+    let deviation = core.ok(
+        "doc.analysis",
+        json!({"analysis": {"type": "edge_deviation"}}),
+    );
+    let edges = deviation["edges"].as_array().unwrap();
+    assert!(
+        edges.iter().any(|e| e["max"].as_f64().unwrap() < 1e-4),
+        "tangent fillet edges"
+    );
+    assert!((deviation["max"].as_f64().unwrap() - std::f64::consts::FRAC_PI_2).abs() < 1e-6);
+
+    let fillet_edge = edges
+        .iter()
+        .find(|e| e["max"].as_f64().unwrap() < 1e-4)
+        .unwrap()["ref"]
+        .clone();
+    let combs = core.ok(
+        "doc.analysis",
+        json!({"analysis": {"type": "curvature_combs", "edges": [fillet_edge]}}),
+    );
+    assert_eq!(combs["combs"].as_array().unwrap().len(), 1);
+
+    let sym = core.ok(
+        "doc.analysis",
+        json!({"analysis": {"type": "symmetry", "plane": {"type": "right_plane"}}}),
+    );
+    assert_eq!(sym["faces"].as_array().unwrap().len(), 7);
+
+    let draft = core.ok(
+        "doc.analysis",
+        json!({"analysis": {"type": "draft_field", "pull": {"type": "front_plane"}}}),
+    );
+    assert!((draft["field"]["max"].as_f64().unwrap() - std::f64::consts::FRAC_PI_2).abs() < 1e-4);
+
+    let err = core.send(
+        "doc.analysis",
+        json!({"analysis": {"type": "thickness", "target": -1}}),
+    );
+    assert!(
+        core.wait(err)["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("positive")
+    );
+}
+
+#[test]
+fn long_requests_report_progress_and_cancel() {
+    let mut core = Core::start();
+    rounded_block(&mut core);
+    // Fine sphere thickness takes a while: long enough to report progress.
+    let id = core.send(
+        "doc.analysis",
+        json!({"analysis": {"type": "thickness", "target": 5, "method": "sphere", "precision": 1.0}}),
+    );
+    core.cancel(id);
+    let msg = core.wait(id);
+    assert_eq!(msg["error"]["data"]["code"], "E_CANCELLED", "{msg}");
+    // Nothing changed and the core keeps answering.
+    let info = core.ok("doc.info", json!({}));
+    assert_eq!(info["features"].as_array().unwrap().len(), 3);
+    // Cancelling something already finished does nothing.
+    core.cancel(1);
+    let id = core.send(
+        "doc.analysis",
+        json!({"analysis": {"type": "thickness", "target": 5, "precision": 0.6}}),
+    );
+    let done = core.wait(id);
+    assert!(done.get("error").is_none(), "{done}");
+    assert!(
+        core.progress
+            .iter()
+            .any(|(r, _, m)| *r == id && m == "Tessellating"),
+        "{:?}",
+        core.progress
+    );
+}

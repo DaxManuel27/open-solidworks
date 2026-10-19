@@ -368,6 +368,7 @@ fn explode_bom_mass_interference_and_clearance() {
     pin_doc.material = Some(of_model::materials::Material {
         name: "Steel".into(),
         density: 7850.0,
+        ..Default::default()
     });
     save(&pin_doc, &dir.path("pin.ofp"));
     a.refresh();

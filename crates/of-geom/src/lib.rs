@@ -223,6 +223,8 @@ pub struct Mesh {
     pub edge_points: Vec<f32>,
     /// Edge i owns points `edge_start[i]..edge_start[i + 1]`.
     pub edge_start: Vec<u32>,
+    /// Surface texture coordinates in mm, two per position.
+    pub uvs: Vec<f32>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -489,7 +491,42 @@ impl Shape {
             face_tri_start: m.face_tri_start,
             edge_points: m.edge_points,
             edge_start: m.edge_start,
+            uvs: m.uvs,
         })
+    }
+
+    /// Principal curvatures `[kmin, kmax]` (1/mm, convex positive) at every
+    /// position of [`Shape::mesh`] with the same tolerances; NaN where
+    /// undefined.
+    pub fn vertex_curvatures(&self, linear: f64, angular: f64) -> Result<Vec<[f64; 2]>> {
+        let raw = ffi::vertex_curvatures(&self.0, linear, angular)?;
+        Ok(raw.chunks_exact(2).map(|c| [c[0], c[1]]).collect())
+    }
+
+    /// The angle between the two faces along an edge, at evenly spaced
+    /// points: `(point, radians)`.
+    pub fn edge_continuity(&self, edge: u32, samples: u32) -> Result<Vec<(DVec3, f64)>> {
+        let raw = ffi::edge_continuity(&self.0, edge, samples)?;
+        Ok(raw
+            .chunks_exact(4)
+            .map(|c| (DVec3::new(c[0], c[1], c[2]), c[3]))
+            .collect())
+    }
+
+    /// Curvature along an edge at evenly spaced points: point, curvature
+    /// (1/mm) and the unit normal toward the centre (zero when straight).
+    pub fn curve_curvature(&self, edge: u32, samples: u32) -> Result<Vec<(DVec3, f64, DVec3)>> {
+        let raw = ffi::curve_curvature(&self.0, edge, samples)?;
+        Ok(raw
+            .chunks_exact(7)
+            .map(|c| {
+                (
+                    DVec3::new(c[0], c[1], c[2]),
+                    c[3],
+                    DVec3::new(c[4], c[5], c[6]),
+                )
+            })
+            .collect())
     }
 
     /// Points along an edge.

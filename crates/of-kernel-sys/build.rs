@@ -77,6 +77,7 @@ fn main() {
         .file("cpp/shaping.cpp")
         .file("cpp/bodytools.cpp")
         .file("cpp/meshbrep.cpp")
+        .file("cpp/quality.cpp")
         .include(&include)
         .std("c++17")
         .flag_if_supported("-Wno-unused-parameter")
@@ -115,6 +116,7 @@ fn main() {
     println!("cargo:rerun-if-changed=cpp/shaping.cpp");
     println!("cargo:rerun-if-changed=cpp/bodytools.cpp");
     println!("cargo:rerun-if-changed=cpp/meshbrep.cpp");
+    println!("cargo:rerun-if-changed=cpp/quality.cpp");
     println!("cargo:rerun-if-changed=src/lib.rs");
     println!("cargo:rerun-if-changed=src/probes.rs");
     println!("cargo:rerun-if-changed=cpp/probes.h");

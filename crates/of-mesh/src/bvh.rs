@@ -132,6 +132,11 @@ impl<'a> Bvh<'a> {
 
     /// The point on the mesh nearest `p`.
     pub fn closest(&self, p: DVec3) -> Option<Closest> {
+        self.closest_where(p, |_| true)
+    }
+
+    /// The point nearest `p` on triangles `keep` accepts.
+    pub fn closest_where(&self, p: DVec3, keep: impl Fn(u32) -> bool) -> Option<Closest> {
         if self.nodes.is_empty() {
             return None;
         }
@@ -145,6 +150,9 @@ impl<'a> Bvh<'a> {
             }
             if node.leaf {
                 for &t in &self.order[node.left as usize..node.right as usize] {
+                    if !keep(t) {
+                        continue;
+                    }
                     let [a, b, c] = self.mesh.corners(t as usize);
                     let q = closest_on_triangle(p, a, b, c);
                     let d = (q - p).length();

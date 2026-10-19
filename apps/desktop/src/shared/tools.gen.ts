@@ -72,6 +72,54 @@ export type Analysis =
     a: string
     b: string
   }
+  | {
+    type: 'curvature'
+    kind?: CurvatureKind
+    /** 0 display quality to 1 about ten times finer. */
+    precision?: number
+  }
+  | {
+    type: 'zebra'
+    precision?: number
+  }
+  | {
+    type: 'thickness'
+    target: number
+    /** Sphere method: let sharp convex edges read zero. */
+    corners_zero?: boolean
+    method?: ThicknessMethod
+    mode?: ThicknessMode
+    precision?: number
+  }
+  | {
+    type: 'edge_deviation'
+    edges?: Ref[]
+    samples?: number
+  }
+  | {
+    type: 'curvature_combs'
+    density?: number
+    edges?: Ref[]
+    entities?: number[]
+    scale?: number
+    /**
+     * A sketch whose curves get combs, all of them when `entities` is
+     * empty.
+     */
+    sketch?: number | null
+  }
+  | {
+    type: 'symmetry'
+    plane: Ref
+    /** mm. */
+    tolerance?: number
+  }
+  | {
+    type: 'draft_field'
+    pull: Ref
+    precision?: number
+    reverse?: boolean
+  }
 
 /** Where an annotation is attached. */
 export type Anchor =
@@ -1295,6 +1343,9 @@ export type Created = {
   feature?: number | null
 }
 
+/** Which curvature to show. */
+export type CurvatureKind = 'minimum' | 'maximum' | 'gaussian' | 'mean'
+
 export type CurveSelection = {
   reference: Ref
   reverse?: boolean
@@ -1457,6 +1508,7 @@ export type ErrorCode =
   | 'E_EDIT_IN_PROGRESS'
   | 'E_DRAFT_MISSING'
   | 'E_NOT_ALLOWED'
+  | 'E_CANCELLED'
   | 'E_FAILED'
 
 export type ExplodeMotion =
@@ -3713,6 +3765,17 @@ export type Material = {
   name: string
   /** kg/m³. */
   density: number
+  additionalProperties?: unknown
+  /** Library appearance shown on faces with no appearance of their own. */
+  appearance?: string | null
+  /** Library category, such as `Steel` or `Plastics`. */
+  category?: string | null
+  /**
+   * Crosshatch pattern in drawing sections (`general`, `steel`, `bronze`,
+   * `aluminium`, `plastic`, `insulation`, `solid`).
+   */
+  hatch?: string | null
+  properties?: Properties
 }
 
 export type MaterialOverride =
@@ -4093,6 +4156,22 @@ export type ProfileSource =
 export type Projection = 'first' | 'third'
 
 export type ProjectionMode = 'onto_face' | 'sketch_on_sketch' | 'intersection' | 'silhouette'
+
+/**
+ * Physical and strength properties. Moduli and strengths in MPa, thermal
+ * expansion per kelvin, conductivity W/(m·K), specific heat J/(kg·K).
+ */
+export type Properties = {
+  compressive_strength?: number | null
+  elastic_modulus?: number | null
+  poisson_ratio?: number | null
+  shear_modulus?: number | null
+  specific_heat?: number | null
+  tensile_strength?: number | null
+  thermal_conductivity?: number | null
+  thermal_expansion?: number | null
+  yield_strength?: number | null
+}
 
 export type Property = {
   value: string
@@ -4562,6 +4641,12 @@ export type TargetKind = 'point' | 'line' | 'area'
 
 /** Which side of a surface a thickness or cut goes. */
 export type ThickenSide = 'side1' | 'side2' | 'both'
+
+/** How thickness is measured. */
+export type ThicknessMethod = 'ray' | 'sphere'
+
+/** Whether thin or thick regions are reported. */
+export type ThicknessMode = 'thin' | 'thick'
 
 /** Which side of the sketch the sheet's thickness goes. */
 export type ThicknessSide = 'reverse' | 'normal' | 'mid_plane'
@@ -5125,7 +5210,7 @@ export interface ToolArgs {
      */
     mesh?: MeshImport | null
   }
-  /** Draft or undercut analysis against a pull direction, deviation of a mesh body from the model, projected area of faces, or a comparison of two bodies. Returns per-face classes with refs; it never changes the part. */
+  /** Analyse the part without changing it: draft or undercut against a pull direction, mesh deviation, projected area, body comparison, curvature, wall thickness (thin or thick regions with areas), the angle between faces along edges, curvature combs, symmetry about a plane, or a draft angle field. Per-face results carry refs; field results are per-vertex values on a tessellation with min and max. */
   analysis: {
     analysis: Analysis
     /** `full` returns the untrimmed result; the default `summary` omits bulky snapshot fields. */
@@ -5764,7 +5849,7 @@ export const TOOL_EXAMPLES: { [K in ToolName]: ToolArgs[K][] } = {
   set_part_properties: [{"properties":{"PartNo":{"value":"BRK-1"},"Weight":{"value":"{mass}"}}}],
   set_dimension_display: [{"key":"f2.end1.depth","show":false}, {"key":"f2.end1.depth","name":"THICKNESS"}],
   import: [{"path":"part.step"}, {"mesh":{"mode":"solid"},"path":"scan.stl"}],
-  analysis: [{"analysis":{"angle":0.0175,"pull":{"type":"front_plane"},"type":"draft"}}, {"analysis":{"pull":{"type":"front_plane"},"type":"undercut"}}],
+  analysis: [{"analysis":{"angle":0.0175,"pull":{"type":"front_plane"},"type":"draft"}}, {"analysis":{"pull":{"type":"front_plane"},"type":"undercut"}}, {"analysis":{"method":"ray","target":2.0,"type":"thickness"}}, {"analysis":{"kind":"gaussian","type":"curvature"}}, {"analysis":{"type":"edge_deviation"}}, {"analysis":{"plane":{"type":"right_plane"},"type":"symmetry"}}],
   save_bodies: [{"assembly":"plate","bodies":["b2:17a163b7910805aa"],"folder":"bodies"}],
   mirror_part: [{"path":"left.ofp"}],
   undo: [{}],

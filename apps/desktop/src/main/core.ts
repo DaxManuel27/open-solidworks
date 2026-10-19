@@ -4,14 +4,27 @@ import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 
 interface Pending {
+  method: string
   resolve: (value: unknown) => void
   reject: (error: Error) => void
+  /** Whether the core has reported progress on it. */
+  reported: boolean
+}
+
+/** A long request's progress, or its end (`fraction` null) once it reported any. */
+export interface Progress {
+  id: number
+  method: string
+  fraction: number | null
+  message: string
 }
 
 export class CoreError extends Error {
   constructor(
     message: string,
     readonly code: number,
+    /** Stable error code such as `E_CANCELLED`, when the core gave one. */
+    readonly errorCode?: string,
   ) {
     super(message)
   }
@@ -39,6 +52,7 @@ export class CoreProcess {
   private pending = new Map<number, Pending>()
   private nextId = 1
   onExit: (code: number | null) => void = () => {}
+  onProgress: (progress: Progress) => void = () => {}
 
   constructor(private readonly path: string) {}
 
@@ -61,7 +75,7 @@ export class CoreProcess {
     const id = this.nextId++
     const msg = JSON.stringify({ jsonrpc: '2.0', id, method, params: params ?? {} })
     return new Promise((resolve, reject) => {
-      this.pending.set(id, { resolve, reject })
+      this.pending.set(id, { method, resolve, reject, reported: false })
       this.child?.stdin.write(msg + '\n')
     })
   }
@@ -70,19 +84,47 @@ export class CoreProcess {
     this.child?.kill()
   }
 
+  /** Cancel every request still waiting or running; each fails with E_CANCELLED. */
+  cancel(): void {
+    for (const id of this.pending.keys()) {
+      const msg = { jsonrpc: '2.0', method: '$/cancelRequest', params: { id } }
+      this.child?.stdin.write(JSON.stringify(msg) + '\n')
+    }
+  }
+
   private receive(line: string): void {
-    let msg: { id?: number; result?: unknown; error?: { code: number; message: string } }
+    let msg: {
+      id?: number
+      method?: string
+      params?: { id?: number; fraction?: number; message?: string }
+      result?: unknown
+      error?: { code: number; message: string; data?: { code?: string } }
+    }
     try {
       msg = JSON.parse(line)
     } catch {
       process.stderr.write(`[core] unparseable output: ${line}\n`)
       return
     }
+    if (msg.method === '$/progress') {
+      const id = msg.params?.id
+      const p = typeof id === 'number' ? this.pending.get(id) : undefined
+      if (!p || typeof id !== 'number') return
+      p.reported = true
+      this.onProgress({
+        id,
+        method: p.method,
+        fraction: msg.params?.fraction ?? 0,
+        message: msg.params?.message ?? '',
+      })
+      return
+    }
     if (typeof msg.id !== 'number') return
     const p = this.pending.get(msg.id)
     if (!p) return
     this.pending.delete(msg.id)
-    if (msg.error) p.reject(new CoreError(msg.error.message, msg.error.code))
+    if (p.reported) this.onProgress({ id: msg.id, method: p.method, fraction: null, message: '' })
+    if (msg.error) p.reject(new CoreError(msg.error.message, msg.error.code, msg.error.data?.code))
     else p.resolve(msg.result)
   }
 }

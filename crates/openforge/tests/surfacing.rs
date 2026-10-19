@@ -38,7 +38,11 @@ impl Core {
         writeln!(self.stdin, "{req}").unwrap();
         self.stdin.flush().unwrap();
         let mut line = String::new();
-        self.stdout.read_line(&mut line).unwrap();
+        // Skip progress notifications.
+        while line.is_empty() || line.contains("\"$/progress\"") {
+            line.clear();
+            self.stdout.read_line(&mut line).unwrap();
+        }
         let resp: Value =
             serde_json::from_str(&line).unwrap_or_else(|e| panic!("bad line {line:?}: {e}"));
         assert_eq!(resp["id"], json!(id));

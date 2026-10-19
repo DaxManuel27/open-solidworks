@@ -77,6 +77,8 @@ pub mod ffi {
         face_tri_start: Vec<u32>,
         edge_points: Vec<f32>,
         edge_start: Vec<u32>,
+        /// Surface texture coordinates in mm, two per position.
+        uvs: Vec<f32>,
     }
 
     // cxx 1.0.198 clones every field in non-Copy structs, including Copy fields.
@@ -430,6 +432,13 @@ pub mod ffi {
         fn vertex_faces(s: &Shape) -> Vec<u32>;
         fn tessellate(s: &Shape, linear: f64, angular: f64) -> Result<Mesh>;
         fn edge_samples(s: &Shape, edge: u32, linear: f64, angular: f64) -> Result<Vec<f64>>;
+        /// `[kmin, kmax]` per node of `tessellate`'s triangulation with the
+        /// same tolerances, convex positive; NaN where undefined.
+        fn vertex_curvatures(s: &Shape, linear: f64, angular: f64) -> Result<Vec<f64>>;
+        /// `[x y z angle]` at evenly spaced points along an edge shared by two faces.
+        fn edge_continuity(s: &Shape, edge: u32, samples: u32) -> Result<Vec<f64>>;
+        /// `[x y z k nx ny nz]` at evenly spaced points along an edge.
+        fn curve_curvature(s: &Shape, edge: u32, samples: u32) -> Result<Vec<f64>>;
         fn mass_props(s: &Shape) -> Result<MassProps>;
         fn bbox(s: &Shape) -> BBox;
         fn face_info(s: &Shape, face: u32) -> Result<FaceInfo>;

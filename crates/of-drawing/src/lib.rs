@@ -10,7 +10,7 @@ pub mod drawing;
 pub mod dxf;
 mod dxf2018;
 pub mod file;
-pub mod fits;
+pub use of_model::pmi::fits;
 pub mod flat;
 pub mod formats;
 pub mod graphics;

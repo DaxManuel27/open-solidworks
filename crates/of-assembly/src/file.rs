@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use crate::AssemblyDocument;
 
 pub const FORMAT: &str = "openforge-assembly";
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 pub const EXTENSION: &str = "ofa";
 
 #[derive(Serialize)]
@@ -46,6 +46,8 @@ pub fn from_str(text: &str) -> Result<AssemblyDocument, String> {
     if f.version == 0 {
         return Err("unsupported assembly file version 0".into());
     }
+    // V1 has no PMI, display settings or component overrides; their serde
+    // defaults are the migration, so V2 reads it unchanged.
     let doc: AssemblyDocument = serde_json::from_value(f.document)
         .map_err(|e| format!("not a valid version {} assembly: {e}", f.version))?;
     doc.validate()

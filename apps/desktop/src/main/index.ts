@@ -52,6 +52,7 @@ function startCore(doc: Doc): void {
     // Restart so the user can keep working (unsaved changes are lost).
     setTimeout(() => startCore(doc), 500)
   }
+  core.onProgress = (progress) => doc.win.webContents.send('core:progress', progress)
   core.start()
 }
 
@@ -235,9 +236,16 @@ ipcMain.handle('core:call', async (e, method: string, params: unknown) => {
   } catch (err) {
     // Errors cross the IPC boundary as values so the message survives intact.
     const error = err as CoreError
-    return { ok: false, error: error.message, code: error.code ?? -1 }
+    return {
+      ok: false,
+      error: error.message,
+      code: error.code ?? -1,
+      errorCode: error.errorCode,
+    }
   }
 })
+
+ipcMain.on('core:cancel', (e) => docOf(e.sender)?.core?.cancel())
 
 const assistantOf = (sender: WebContents) => {
   const doc = docOf(sender)

@@ -4,7 +4,15 @@ import type {
   AssistantSettings,
   ChatGPTState,
 } from '../shared/assistant'
-export type CallResult = { ok: true; value: unknown } | { ok: false; error: string; code: number }
+/** A long core request's progress; `fraction` is null when it has finished. */
+export interface CoreProgress {
+  id: number
+  method: string
+  fraction: number | null
+  message: string
+}
+export type CallResult =
+  { ok: true; value: unknown } | { ok: false; error: string; code: number; errorCode?: string }
 
 export interface OpenForgeApi {
   platform: string
@@ -75,6 +83,10 @@ export interface OpenForgeApi {
   }
   onMenu(handler: (command: string) => void): () => void
   onCoreCrashed(handler: () => void): () => void
+  /** Progress of long core requests (recognition, analyses, publishing, exports). */
+  onProgress(handler: (progress: CoreProgress) => void): () => void
+  /** Cancel the core requests in flight; they fail with E_CANCELLED and change nothing. */
+  cancelCore(): void
 }
 
 declare global {

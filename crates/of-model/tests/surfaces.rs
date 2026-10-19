@@ -656,7 +656,7 @@ fn surface_parts_round_trip_through_the_file() {
     }));
     let m = Model::new(doc);
     let text = file::to_string(&m.doc);
-    assert!(text.contains("\"version\": 7"), "{}", &text[..80]);
+    assert!(text.contains("\"version\": 8"), "{}", &text[..80]);
     let loaded = Model::new(file::from_str(&text).unwrap());
     ok(&loaded);
     assert_eq!(loaded.doc, m.doc);

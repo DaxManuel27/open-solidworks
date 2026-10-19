@@ -36,7 +36,13 @@ pub struct Session {
     assembly: Option<Box<crate::asm::AsmSession>>,
     /// The open drawing, when the document is a drawing.
     drawing: Option<Box<crate::drawing::DrawSession>>,
+    /// Recent analysis results by request and revision, so reopening an
+    /// analysis on an unchanged model is instant.
+    analyses: Vec<(String, u64, Value)>,
 }
+
+/// Analysis results kept per session.
+const ANALYSIS_CACHE: usize = 6;
 
 type R = Result<Value, RpcError>;
 
@@ -95,6 +101,7 @@ impl Session {
             editing: None,
             assembly: None,
             drawing: None,
+            analyses: Vec::new(),
         }
     }
 
@@ -828,6 +835,7 @@ impl Session {
                     (Some(n), Some(d)) => Some(materials::Material {
                         name: n,
                         density: d,
+                        ..Default::default()
                     }),
                     (Some(n), None) => Some(
                         materials::by_name(&n)
@@ -1280,9 +1288,24 @@ impl Session {
                 Ok(json!({ "path": p.path }))
             }
             "doc.analysis" => {
+                let key = params.to_string();
+                let revision = self.revision;
+                if let Some((_, _, v)) = self
+                    .analyses
+                    .iter()
+                    .find(|(k, r, _)| *k == key && *r == revision)
+                {
+                    return Ok(v.clone());
+                }
                 let p: crate::surfacing::AnalysisParams = args(params)?;
                 self.model.rebuild();
-                crate::surfacing::analysis(&self.model, &p).map_err(fail)
+                let v = crate::surfacing::analysis(&self.model, &p).map_err(fail)?;
+                self.analyses.retain(|(_, r, _)| *r == revision);
+                if self.analyses.len() >= ANALYSIS_CACHE {
+                    self.analyses.remove(0);
+                }
+                self.analyses.push((key, revision, v.clone()));
+                Ok(v)
             }
             "bodies.save" => {
                 let p: crate::surfacing::SaveBodies = args(params)?;

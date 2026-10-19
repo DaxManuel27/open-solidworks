@@ -551,7 +551,8 @@ export const useStore = create<State & Actions>((set, get) => ({
       window.openforge.setDocState(title, snap.dirty, snap.path)
       return snap
     } catch (e) {
-      get().toast(e instanceof CallFailed ? e.message : String(e))
+      if (e instanceof CallFailed && e.cancelled) get().toast('Cancelled', 'info')
+      else get().toast(e instanceof CallFailed ? e.message : String(e))
       return null
     } finally {
       set({ busy: false })

@@ -20,6 +20,7 @@ fn frame() -> (Document, FeatureId, FeatureId, FeatureId) {
     doc.material = Some(of_model::materials::Material {
         name: "Steel".into(),
         density: 7850.0,
+        ..Default::default()
     });
     doc.add(FeatureKind::Weldment(WeldmentDef::default()));
     let mut sk = Sketch::new();

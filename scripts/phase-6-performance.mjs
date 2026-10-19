@@ -32,6 +32,7 @@ class Core {
     this.child = spawn(binary, ['serve'], { stdio: ['pipe', 'pipe', 'inherit'] })
     createInterface({ input: this.child.stdout }).on('line', (line) => {
       const r = JSON.parse(line)
+      if (r.method) return // progress notifications
       const p = this.pending.get(r.id)
       this.pending.delete(r.id)
       if (r.error) p.reject(new Error(r.error.message))

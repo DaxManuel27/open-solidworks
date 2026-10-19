@@ -1217,7 +1217,31 @@ Mesh tessellate(const Shape &s, double linear, double angular) {
       if (!tri->HasNormals()) BRepLib_ToolTriangulatedShape::ComputeNormals(face, tri);
       const gp_Trsf &tr = loc.Transformation();
       const bool rev = face.Orientation() == TopAbs_REVERSED;
+      // Surface texture coordinates in mm: the face's parameters scaled by
+      // the surface's speed at its centre, so a texture keeps its size.
+      double su = 1, sv = 1;
+      if (tri->HasUVNodes()) {
+        BRepAdaptor_Surface surf(face, false);
+        const double um = 0.5 * (surf.FirstUParameter() + surf.LastUParameter());
+        const double vm = 0.5 * (surf.FirstVParameter() + surf.LastVParameter());
+        gp_Pnt c;
+        gp_Vec du, dv;
+        try {
+          surf.D1(um, vm, c, du, dv);
+          su = du.Magnitude() > 1e-12 ? du.Magnitude() : 1.0;
+          sv = dv.Magnitude() > 1e-12 ? dv.Magnitude() : 1.0;
+        } catch (const Standard_Failure &) {
+        }
+      }
       for (int n = 1; n <= tri->NbNodes(); ++n) {
+        if (tri->HasUVNodes()) {
+          const gp_Pnt2d uv = tri->UVNode(n);
+          mesh.uvs.push_back(static_cast<float>(uv.X() * su));
+          mesh.uvs.push_back(static_cast<float>(rev ? -uv.Y() * sv : uv.Y() * sv));
+        } else {
+          mesh.uvs.push_back(0.0f);
+          mesh.uvs.push_back(0.0f);
+        }
         gp_Pnt p = tri->Node(n).Transformed(tr);
         gp_Dir nr = tri->Normal(n);
         nr.Transform(tr);

@@ -2,6 +2,7 @@ import { useEffect } from 'react'
 import { Assistant } from './assistant/Assistant'
 import { AssemblyTree } from './AssemblyTree'
 import { CommandManager, SKETCH_KEYS, beginSketch } from './CommandManager'
+import { CoreProgress } from './CoreProgress'
 import { DrawingTree } from './drawing/DrawingTree'
 import { SheetCanvas } from './drawing/SheetCanvas'
 import { SheetTabs } from './drawing/SheetTabs'
@@ -200,6 +201,7 @@ export function App() {
       <footer className="statusbar">
         <span>{statusText}</span>
         <span className="spacer" />
+        <CoreProgress />
         {busy && <span className="busy">Rebuilding…</span>}
         {sketch && (
           <span className={`sketch-status ${sketch.status.split(' ')[0]!.toLowerCase()}`}>

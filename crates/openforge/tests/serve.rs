@@ -37,7 +37,11 @@ impl Core {
         writeln!(self.stdin, "{req}").unwrap();
         self.stdin.flush().unwrap();
         let mut line = String::new();
-        self.stdout.read_line(&mut line).unwrap();
+        // Skip progress notifications.
+        while line.is_empty() || line.contains("\"$/progress\"") {
+            line.clear();
+            self.stdout.read_line(&mut line).unwrap();
+        }
         let resp: Value =
             serde_json::from_str(&line).unwrap_or_else(|e| panic!("bad line {line:?}: {e}"));
         assert_eq!(resp["id"], json!(id));
@@ -127,7 +131,7 @@ fn capabilities_and_preview_revisions_follow_document_lifetime() {
     let mut core = Core::start();
     let info = core.ok("core.info", json!({}));
     assert_eq!(info["protocol_version"], 5);
-    assert_eq!(info["part_file_version"], 7);
+    assert_eq!(info["part_file_version"], 8);
     let start = core.ok("doc.info", json!({}));
     let feature = json!({ "type": "point", "mode": "coordinates", "x": 1, "y": 2, "z": 3 });
     let preview = core.ok(
