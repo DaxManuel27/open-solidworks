@@ -278,6 +278,18 @@ export const evaluateGroups: CommandGroup[] = [
     ],
   },
   {
+    label: 'Quality',
+    columns: [
+      [{ command: 'zebraStripes', variant: 'large' }],
+      [
+        { command: 'curvatureAnalysis' },
+        { command: 'curvatureCombs' },
+        { command: 'edgeContinuity' },
+      ],
+      [{ command: 'thicknessAnalysis' }, { command: 'symmetryCheck' }],
+    ],
+  },
+  {
     label: 'Document',
     columns: [
       [{ command: 'material', variant: 'large' }],

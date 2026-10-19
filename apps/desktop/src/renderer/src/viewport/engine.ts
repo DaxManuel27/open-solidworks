@@ -5,6 +5,7 @@ import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeome
 import type { DatumGeometry, Kind, MeshBodyView, PlaneData, Ref, Scene, Vec3 } from '../protocol'
 import { decodeF32, decodeU32 } from '../protocol'
 import type { AnalysisOverlay, FacetSelection, Pick, PickKind, ViewName } from '../store'
+import { type FieldOverlay, fieldMesh, lineMesh, recolor, updateZebra, zebraMesh } from './fields'
 
 export const COLORS = {
   body: 0xb9c3cd,
@@ -111,6 +112,10 @@ export class Engine {
   private handleGroup = new THREE.Group()
   private surfaceEdges = new Set<number>()
   private analysis: AnalysisOverlay | null = null
+  /** Field or zebra mesh drawn in place of the body while an analysis is open. */
+  private fieldGroup = new THREE.Group()
+  private fieldShown: { data: Float32Array; mesh: THREE.Mesh } | null = null
+  private analysisLines = new THREE.Group()
   /** Extra face materials by colour, for analysis overlays. */
   private analysisMaterials = new Map<number, number>()
   readonly overlayGroup = new THREE.Group()
@@ -162,6 +167,8 @@ export class Engine {
       this.highlightGroup,
       this.handleGroup,
       this.overlayGroup,
+      this.fieldGroup,
+      this.analysisLines,
     ]) {
       this.scene.add(g)
     }
@@ -284,8 +291,10 @@ export class Engine {
     this.surfaceEdges = new Set(
       scene.bodies.filter((b) => b.kind === 'surface' && !b.hidden).flatMap((b) => b.edges),
     )
-    if (scene.body)
+    if (scene.body) {
       this.body = this.uploadBody(scene.body, this.bodyGroup, false, hiddenTopology(scene))
+      this.body.mesh.visible = !this.fieldShown
+    }
     this.setMeshes(scene.meshes ?? [])
     for (const d of scene.datums) this.addDatum(d.id, d.geometry)
     for (const curve of [
@@ -451,9 +460,16 @@ export class Engine {
         side: THREE.DoubleSide,
       })
     const materials = [base, mat(COLORS.hover), mat(COLORS.selected), mat(COLORS.aux)]
-    for (let f = 0; f < p.face_count; f++) {
-      if (!hidden.face.has(f))
-        geom.addGroup(faceRanges[f]! * 3, (faceRanges[f + 1]! - faceRanges[f]!) * 3, 0)
+    // One draw call per run of visible faces.
+    let runStart = -1
+    for (let f = 0; f <= p.face_count; f++) {
+      const visible = f < p.face_count && !hidden.face.has(f)
+      if (visible && runStart < 0) runStart = faceRanges[f]! * 3
+      if (!visible && runStart >= 0) {
+        const end = faceRanges[f]! * 3
+        if (end > runStart) geom.addGroup(runStart, end - runStart, 0)
+        runStart = -1
+      }
     }
     const mesh = new THREE.Mesh(geom, materials)
     group.add(mesh)
@@ -652,12 +668,27 @@ export class Engine {
     if (this.highlights.hover) mark(this.highlights.hover as { kind: string; index?: number }, 1)
     const g = b.mesh.geometry
     g.clearGroups()
+    // Faces are contiguous in the index buffer, so runs of faces with the
+    // same material draw in one call instead of one call per face.
+    let runStart = -1
+    let runEnd = -1
+    let runStyle = -1
+    const flush = () => {
+      if (runEnd > runStart) g.addGroup(runStart, runEnd - runStart, runStyle)
+    }
     for (let f = 0; f < b.faceCount; f++) {
-      if (b.hidden.face.has(f)) continue
       const start = b.faceRanges[f]! * 3
       const end = b.faceRanges[f + 1]! * 3
-      if (end > start) g.addGroup(start, end - start, style[f]!)
+      if (b.hidden.face.has(f) || end <= start) continue
+      if (style[f] === runStyle && start === runEnd) runEnd = end
+      else {
+        flush()
+        runStart = start
+        runEnd = end
+        runStyle = style[f]!
+      }
     }
+    flush()
     // Edges and vertices: fat lines and dots.
     const edgeSets: [number, number[]][] = [
       [COLORS.aux, []],
@@ -863,9 +894,47 @@ export class Engine {
     return index
   }
 
+  /** Draw a field or zebra mesh in place of the body, reusing it when only
+   * colours or stripe settings changed. */
+  private showField(a: AnalysisOverlay | null): void {
+    const field: FieldOverlay | undefined = a?.field
+    const zebra = a?.zebra
+    const data = field?.positions ?? zebra?.positions ?? null
+    if (this.fieldShown && this.fieldShown.data !== data) {
+      this.fieldShown.mesh.geometry.dispose()
+      ;(this.fieldShown.mesh.material as THREE.Material).dispose()
+      this.fieldGroup.clear()
+      this.fieldShown = null
+    }
+    if (field) {
+      if (this.fieldShown) recolor(this.fieldShown.mesh, field)
+      else {
+        const mesh = fieldMesh(field)
+        this.fieldGroup.add(mesh)
+        this.fieldShown = { data: field.positions, mesh }
+      }
+    } else if (zebra) {
+      if (this.fieldShown) updateZebra(this.fieldShown.mesh, zebra)
+      else {
+        const mesh = zebraMesh(zebra, true)
+        this.fieldGroup.add(mesh)
+        this.fieldShown = { data: zebra.positions, mesh }
+      }
+    }
+    if (this.body) this.body.mesh.visible = !this.fieldShown
+    this.analysisLines.traverse((o) => {
+      ;(o as THREE.Line).geometry?.dispose()
+      const m = (o as THREE.Line).material as THREE.Material | undefined
+      m?.dispose()
+    })
+    this.analysisLines.clear()
+    if (a?.lines?.length) this.analysisLines.add(lineMesh(a.lines))
+  }
+
   /** Colour faces (and a mesh body's vertices) by an analysis, or clear it. */
   setAnalysis(a: AnalysisOverlay | null): void {
     this.analysis = a
+    this.showField(a)
     for (const m of this.meshBodies) {
       const geom = m.mesh.geometry
       const colors = a?.mesh?.body === m.id ? a.mesh.colors : null

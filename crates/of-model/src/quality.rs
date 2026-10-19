@@ -318,6 +318,9 @@ pub struct Region {
 pub struct Thickness {
     pub field: Field,
     pub regions: Vec<Region>,
+    /// How far a reading can be off: twice the tessellation's chord
+    /// deviation. Readings this close to the target count as on target.
+    pub accuracy: f64,
 }
 
 /// Run `f` over `0..n` on every core, in batches so progress is reported
@@ -463,19 +466,30 @@ pub fn thickness(
     })?;
     let mut values = values;
     fill_gaps(&mut values, &mesh.indices);
-    let regions = regions(&tri, &values, target, mode);
+    let accuracy = 2.0 * tolerances(shape, precision).0;
+    let regions = regions(&tri, &values, target, mode, accuracy);
     Ok(Thickness {
         field: Field::new(mesh, values),
         regions,
+        accuracy,
     })
 }
 
 /// Group triangles whose corners are all on the reported side of the
 /// target into connected regions.
-fn regions(tri: &TriMesh, values: &[f32], target: f64, mode: ThicknessMode) -> Vec<Region> {
+fn regions(
+    tri: &TriMesh,
+    values: &[f32],
+    target: f64,
+    mode: ThicknessMode,
+    accuracy: f64,
+) -> Vec<Region> {
+    // Readings within the measuring accuracy of the target are
+    // tessellation noise, not thin or thick walls.
+    let tol = accuracy.max(target * 1e-3);
     let flagged = |v: f32| match mode {
-        ThicknessMode::Thin => (v as f64) < target,
-        ThicknessMode::Thick => (v as f64) > target,
+        ThicknessMode::Thin => (v as f64) < target - tol,
+        ThicknessMode::Thick => (v as f64) > target + tol,
     };
     let n = tri.triangles.len();
     let inside: Vec<bool> = tri

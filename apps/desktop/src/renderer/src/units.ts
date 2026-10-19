@@ -13,6 +13,14 @@ export function formatAngle(rad: number, u: Units, withUnit = true): string {
   return withUnit ? `${v}°` : v
 }
 
+export function formatArea(mm2: number, u: Units): string {
+  return `${(mm2 / MM[u.length] ** 2).toFixed(u.decimals)} ${u.length}²`
+}
+
+export function formatVolume(mm3: number, u: Units): string {
+  return `${(mm3 / MM[u.length] ** 3).toFixed(u.decimals)} ${u.length}³`
+}
+
 /** Length in the document unit, as a plain number for an input box. */
 export function toDisplayLength(mm: number, u: Units): number {
   return mm / MM[u.length]

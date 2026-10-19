@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import type { FieldOverlay, LineOverlay, ZebraOverlay } from './viewport/fields'
 import { CallFailed, call } from './core'
 import type { DrawingSnapshot } from './drawing/types'
 import { syncSheet, useDrawing } from './drawing/state'
@@ -65,6 +66,12 @@ export type PanelType =
   /** A Phase 6 feature, edited through its schema; `variant` is its type. */
   | 'feature_form'
   | 'draft_analysis'
+  | 'curvature_analysis'
+  | 'zebra_stripes'
+  | 'thickness_analysis'
+  | 'edge_continuity'
+  | 'curvature_combs'
+  | 'symmetry_check'
   | 'undercut_analysis'
   | 'deviation_analysis'
   | 'compare_bodies'
@@ -301,6 +308,12 @@ export interface AnalysisOverlay {
   legend: { label: string; color: number; count: number }[]
   /** Per-vertex colours for a mesh body (deviation), 0xRRGGBB. */
   mesh?: { body: string; colors: number[] }
+  /** A per-vertex field drawn in place of the body (curvature, thickness). */
+  field?: FieldOverlay
+  /** Zebra stripes drawn in place of the body. */
+  zebra?: ZebraOverlay
+  /** Lines over the model: curvature combs, worst points. */
+  lines?: LineOverlay[]
 }
 
 export interface FacetSelection {

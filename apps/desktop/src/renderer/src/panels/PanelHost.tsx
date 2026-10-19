@@ -51,6 +51,14 @@ import {
   SaveBodiesPanel,
   UndercutPanel,
 } from './analysis'
+import {
+  CombsPanel,
+  CurvaturePanel,
+  EdgeContinuityPanel,
+  SymmetryPanel,
+  ThicknessPanel,
+  ZebraPanel,
+} from './quality'
 import { AdvancedDressupPanel, BoundaryPanel, CurvePanel, SweepLoftPanel } from './advanced'
 import { ConfigurationsPanel } from './configurations'
 import { EquationsPanel } from './equations'
@@ -285,6 +293,18 @@ export function PanelHost({ panel }: { panel: Panel }) {
       return <FeatureFormPanel key={key} panel={panel} />
     case 'draft_analysis':
       return <DraftAnalysisPanel key={key} />
+    case 'curvature_analysis':
+      return <CurvaturePanel key={key} />
+    case 'zebra_stripes':
+      return <ZebraPanel key={key} />
+    case 'thickness_analysis':
+      return <ThicknessPanel key={key} />
+    case 'edge_continuity':
+      return <EdgeContinuityPanel key={key} />
+    case 'curvature_combs':
+      return <CombsPanel key={key} />
+    case 'symmetry_check':
+      return <SymmetryPanel key={key} />
     case 'undercut_analysis':
       return <UndercutPanel key={key} />
     case 'deviation_analysis':

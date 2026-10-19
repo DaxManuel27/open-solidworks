@@ -253,7 +253,7 @@ pub fn analysis(model: &Model, p: &AnalysisParams) -> Result<Value, String> {
                     })
                 })
                 .collect();
-            Ok(json!({ "field": field_json(&t.field), "regions": regions }))
+            Ok(json!({ "field": field_json(&t.field), "regions": regions, "accuracy": t.accuracy }))
         }
         Analysis::EdgeDeviation { edges, samples } => {
             let shape = whole(state)?;

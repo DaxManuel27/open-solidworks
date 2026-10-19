@@ -9,6 +9,7 @@ import type { Ref } from '../protocol'
 import { type AnalysisOverlay, type PickKind, useStore } from '../store'
 import { formatLength } from '../units'
 import { AngleField, Check, Choice, LengthField, PanelShell, RefBox, Section } from './fields'
+import { useDraftField } from './quality'
 
 const PLANE_KINDS: PickKind[] = ['face', 'datum', 'std_plane', 'edge']
 const FACE_KINDS: PickKind[] = ['face']
@@ -87,8 +88,13 @@ export function DraftAnalysisPanel() {
   const [reverse, setReverse] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [steep, setSteep] = useState(0)
+  const [gradual, setGradual] = useState(false)
+  const field = useDraftField(pull[0], reverse, angle, gradual)
   useEffect(() => {
-    if (!pull[0]) return
+    if (gradual && field) setOverlay({ title: 'Draft analysis', faces: {}, legend: [], field })
+  }, [gradual, field, setOverlay])
+  useEffect(() => {
+    if (!pull[0] || gradual) return
     let live = true
     void call<{ faces: (FaceClass & { steep: boolean })[] }>('doc.analysis', {
       analysis: { type: 'draft', pull: pull[0], angle, reverse },
@@ -103,7 +109,7 @@ export function DraftAnalysisPanel() {
     return () => {
       live = false
     }
-  }, [pull, angle, reverse, scene, setOverlay])
+  }, [pull, angle, reverse, scene, setOverlay, gradual])
   return (
     <PanelShell title="Draft Analysis" onCancel={close} onOk={close} error={error}>
       <Section title="Analysis parameters">
@@ -118,9 +124,16 @@ export function DraftAnalysisPanel() {
         />
         <Check label="Reverse direction" value={reverse} onChange={setReverse} />
         <AngleField label="Draft angle" value={angle} onChange={setAngle} />
+        <Check label="Gradual transition" value={gradual} onChange={setGradual} />
       </Section>
-      <Legend overlay={overlay} />
-      {steep > 0 && (
+      {gradual ? (
+        <div className="field muted">
+          Blue faces draft away from the pull direction, red toward it; white needs draft.
+        </div>
+      ) : (
+        <Legend overlay={overlay} />
+      )}
+      {!gradual && steep > 0 && (
         <div className="field">{steep} faces are partly steeper than the draft angle.</div>
       )}
     </PanelShell>
