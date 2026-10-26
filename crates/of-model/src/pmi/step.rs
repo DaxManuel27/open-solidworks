@@ -11,7 +11,7 @@ use super::evaluate::{AnnotationState, PmiState, evaluate};
 use super::general;
 use super::{
     Annotation3d, AnnotationKind3d, Characteristic, DatumRef, GtolRow, Modifier, Pmi, PmiFeature,
-    PmiFeatureKind, Target, Tolerance,
+    PmiFeatureKind, Target, TargetKind, Tolerance,
 };
 use crate::{Ref, State, Units};
 
@@ -488,7 +488,25 @@ pub fn from_step(items: &[StepPmi], state: &State, pmi: &mut Pmi) -> Imported {
             skip(&mut out, "some of its faces aren't on the imported body");
             continue;
         }
-        let kind = match (it.kind, it.subtype) {
+        // A size some files state as a linear dimension on one feature's
+        // faces (two half cylinders, say), named by what it measures.
+        let subtype = if it.kind == DIMENSION
+            && it.subtype == LINEAR
+            && it.faces_b.is_empty()
+            && !it.faces_a.is_empty()
+        {
+            let name = it.name.to_ascii_lowercase();
+            if name.contains("diameter") {
+                DIAMETER
+            } else if name.contains("radius") {
+                RADIUS
+            } else {
+                SIZE
+            }
+        } else {
+            it.subtype
+        };
+        let kind = match (it.kind, subtype) {
             (NOTE, _) => {
                 let text = if it.text.trim().is_empty() {
                     "Imported annotation".to_string()
@@ -525,7 +543,7 @@ pub fn from_step(items: &[StepPmi], state: &State, pmi: &mut Pmi) -> Imported {
                     skip(&mut out, "it isn't tied to any face");
                     continue;
                 }
-                let kind = match it.subtype {
+                let kind = match subtype {
                     DIAMETER if it.fit_hole || hollow(state, it.faces_a[0]) => {
                         PmiFeatureKind::Hole {
                             form: Default::default(),
@@ -589,6 +607,43 @@ pub fn from_step(items: &[StepPmi], state: &State, pmi: &mut Pmi) -> Imported {
                     above: String::new(),
                 }
             }
+            (DATUM, _) if it.target > 0 => {
+                let (Some(letter), Some(reference)) =
+                    (it.datums.first(), it.faces_a.first().and_then(|f| face(*f)))
+                else {
+                    skip(&mut out, "the datum target isn't on any face");
+                    continue;
+                };
+                let point = if it.point.len() == 3 {
+                    [it.point[0], it.point[1], it.point[2]]
+                } else {
+                    state
+                        .face_shape(it.faces_a[0])
+                        .ok()
+                        .and_then(|f| f.bbox())
+                        .map(|b| ((b.min + b.max) * 0.5).to_array())
+                        .unwrap_or_default()
+                };
+                AnnotationKind3d::DatumTarget {
+                    label: if it.target_number > 0 {
+                        format!("{letter}{}", it.target_number)
+                    } else {
+                        letter.clone()
+                    },
+                    size: if it.target == 3 && it.target_size > 0.0 {
+                        format!("⌀{}", trim_number(it.target_size))
+                    } else {
+                        String::new()
+                    },
+                    kind: match it.target {
+                        1 => TargetKind::Point,
+                        2 => TargetKind::Line,
+                        _ => TargetKind::Area,
+                    },
+                    target: Target::Topology { reference },
+                    point,
+                }
+            }
             (DATUM, _) => {
                 let (Some(label), Some(target)) = (
                     it.datums.first(),
@@ -621,6 +676,12 @@ pub fn from_step(items: &[StepPmi], state: &State, pmi: &mut Pmi) -> Imported {
         out.annotation_of.insert(n as u32, id);
     }
     out
+}
+
+/// A size without trailing zeros: `5`, `2.5`.
+fn trim_number(v: f64) -> String {
+    let s = format!("{v:.3}");
+    s.trim_end_matches('0').trim_end_matches('.').to_string()
 }
 
 /// The feature made (or to make) for a set of faces.

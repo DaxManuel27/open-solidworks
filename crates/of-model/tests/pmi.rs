@@ -692,3 +692,179 @@ fn compare_matches_annotations_across_versions() {
     // A version against itself has no changes.
     assert!(compare(&a, m.state(), &a, m.state(), m.doc.units).is_empty());
 }
+
+#[test]
+fn annotation_views_and_3d_views_survive_save_and_reopen() {
+    use of_model::display::{Pose, View3d};
+    use of_model::pmi::AnnotationView;
+    let mut m = plate();
+    let found = recognize::recognize(m.state(), &Recognition::default()).unwrap();
+    let mut p = std::mem::take(&mut m.doc.pmi);
+    recognize::merge(&mut p, m.state(), &found);
+    let added = of_model::pmi::scheme::auto_scheme(&p, m.state(), &Default::default()).unwrap();
+    p.annotations.extend(added);
+    // A custom annotation view, an annotation moved into it, one hidden
+    // and one flipped.
+    let view = p.take_id();
+    p.views.push(AnnotationView {
+        id: view,
+        name: "Section A".into(),
+        normal: [1.0, 0.0, 0.0],
+        up: [0.0, 0.0, 1.0],
+        plane: None,
+    });
+    p.annotations[0].view = Some(view);
+    p.annotations[1].hidden = true;
+    p.annotations[2].flipped = true;
+    p.annotations[2].at = Some([10.0, 20.0, 30.0]);
+    p.validate().unwrap();
+    m.doc.pmi = p;
+    let pose = |position: [f64; 3]| Pose {
+        position,
+        target: [60.0, 40.0, 7.5],
+        up: [0.0, 1.0, 0.0],
+        fov: None,
+        height: Some(100.0),
+    };
+    m.doc.display.views3d = vec![
+        View3d {
+            id: 1,
+            name: "Section A view".into(),
+            pose: pose([300.0, 40.0, 7.5]),
+            style: Default::default(),
+            configuration: None,
+            hidden: vec![],
+            section: None,
+            annotations: vec![],
+            annotation_view: Some(view),
+            publish: true,
+            thumbnail: Some("iVBORw0KGgo=".into()),
+        },
+        View3d {
+            id: 2,
+            name: "Chosen".into(),
+            pose: pose([200.0, 200.0, 200.0]),
+            style: of_model::display::DisplayStyle::Shaded,
+            configuration: None,
+            hidden: vec![],
+            section: None,
+            annotations: vec![m.doc.pmi.annotations[3].id],
+            annotation_view: None,
+            publish: false,
+            thumbnail: None,
+        },
+    ];
+    m.doc.display.next_id = 3;
+    let dir = std::env::temp_dir().join(format!("of-pmi-views-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("plate.ofp");
+    file::save(&m.doc, &path).unwrap();
+    let back = file::load(&path).unwrap();
+    assert_eq!(back.pmi, m.doc.pmi);
+    assert_eq!(back.display, m.doc.display);
+    // The reopened views still show the same annotations.
+    let mut reopened = Model::new(back);
+    reopened.rebuild();
+    let s = evaluate(&reopened.doc.pmi, reopened.state(), reopened.doc.units);
+    let placed: Vec<(u32, Option<u32>)> = s.annotations.iter().map(|a| (a.id, a.view)).collect();
+    assert_eq!(
+        reopened.doc.display.views3d[0].shown(&placed),
+        vec![m.doc.pmi.annotations[0].id]
+    );
+    assert!(
+        s.views
+            .iter()
+            .any(|v| v.id == view && v.name == "Section A")
+    );
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// The three combined test cases: every semantic annotation imports. The
+/// FTC cases have known gaps (docs/phase-7-status.md); list them in
+/// `OPENFORGE_NIST_CASES` to check them.
+const CASES: [&str; 3] = [
+    "nist_ctc_01_asme1_ap242-e1.stp",
+    "nist_ctc_02_asme1_ap242-e2.stp",
+    "nist_ctc_03_asme1_ap242-e2.stp",
+];
+
+/// The NIST MBE PMI test cases (public domain), fetched by
+/// `scripts/nist/fetch.sh` into the folder `OPENFORGE_NIST_DIR` names. The
+/// test is skipped without it.
+#[test]
+fn nist_test_cases_import_every_semantic_annotation() {
+    use base64::Engine as _;
+    use of_model::pmi::step;
+    let Some(dir) = std::env::var_os("OPENFORGE_NIST_DIR") else {
+        eprintln!("OPENFORGE_NIST_DIR not set; skipping the NIST cases");
+        return;
+    };
+    let dir = std::path::PathBuf::from(dir);
+    let mut failures = Vec::new();
+    let names: Vec<String> = match std::env::var("OPENFORGE_NIST_CASES") {
+        Ok(list) => list.split(',').map(String::from).collect(),
+        Err(_) => CASES.iter().map(|s| s.to_string()).collect(),
+    };
+    for name in &names {
+        let name = name.as_str();
+        let path = dir.join(name);
+        let mut doc = Document::new();
+        doc.add(FeatureKind::Import(Import {
+            format: ImportFormat::Step,
+            source: name.into(),
+            data: base64::engine::general_purpose::STANDARD.encode(std::fs::read(&path).unwrap()),
+            mesh: None,
+        }));
+        let mut m = Model::new(doc);
+        m.rebuild();
+        ok(&m);
+        let target = &m.state().everything().unwrap().shape;
+        let file = of_model::geom::read_step_pmi(path.to_str().unwrap(), target).unwrap();
+        let semantic: Vec<usize> = file
+            .items
+            .iter()
+            .enumerate()
+            .filter(|(_, it)| it.semantic)
+            .map(|(i, _)| i)
+            .collect();
+        assert!(
+            semantic.len() > 10,
+            "{name}: {} semantic items",
+            semantic.len()
+        );
+        let mut pmi = std::mem::take(&mut m.doc.pmi);
+        let got = step::from_step(&file.items, m.state(), &mut pmi);
+        // Every semantic item became an annotation or is reported.
+        let lost: Vec<usize> = semantic
+            .iter()
+            .copied()
+            .filter(|i| {
+                !got.annotation_of.contains_key(&(*i as u32))
+                    && !got.skipped.iter().any(|s| s.id == *i as u32)
+            })
+            .collect();
+        assert!(lost.is_empty(), "{name}: items {lost:?} dropped silently");
+        let imported = semantic
+            .iter()
+            .filter(|i| got.annotation_of.contains_key(&(**i as u32)))
+            .count();
+        let after = evaluate(&pmi, m.state(), m.doc.units);
+        let dangling = after.annotations.iter().filter(|a| a.dangling).count();
+        eprintln!(
+            "{name}: {} items, {} semantic, {imported} imported, {} skipped, {dangling} dangling",
+            file.items.len(),
+            semantic.len(),
+            got.skipped.len()
+        );
+        for s in &got.skipped {
+            eprintln!("  skipped {} {}: {}", s.kind, s.id, s.reason);
+        }
+        if dangling > 0 || imported < semantic.len() {
+            failures.push(format!(
+                "{name}: {imported} of {} imported, {dangling} dangling",
+                semantic.len()
+            ));
+        }
+    }
+    assert!(failures.is_empty(), "{failures:#?}");
+}

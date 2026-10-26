@@ -104,6 +104,12 @@ pub mod ffi {
         semantic: bool,
         /// Read: a face it was tied to wasn't found on the target.
         missing_faces: bool,
+        /// Read: a datum target's form (0 none, 1 point, 2 line, 3 area),
+        /// its number, and a line's length or an area's size, mm. Its
+        /// position is `point`.
+        target: u32,
+        target_number: u32,
+        target_size: f64,
     }
 
     /// A saved view in a STEP AP242 file: an orthographic camera and the PMI

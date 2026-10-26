@@ -12,6 +12,8 @@
 #include <StepGeom_CartesianPoint.hxx>
 #include <StepGeom_Direction.hxx>
 #include <StepRepr_DescriptiveRepresentationItem.hxx>
+#include <StepDimTol_Datum.hxx>
+#include <StepRepr_ShapeAspectRelationship.hxx>
 #include <StepVisual_CameraModelD3.hxx>
 #include <StepVisual_PlanarBox.hxx>
 #include <StepVisual_ViewVolume.hxx>
@@ -46,6 +48,7 @@
 #include <TopoDS_Compound.hxx>
 #include <XCAFApp_Application.hxx>
 #include <XCAFDimTolObjects_DatumObject.hxx>
+#include <XCAFDimTolObjects_DatumTargetType.hxx>
 #include <XCAFDimTolObjects_DimensionObject.hxx>
 #include <XCAFDimTolObjects_GeomToleranceObject.hxx>
 #include <XCAFDoc_Datum.hxx>
@@ -579,6 +582,22 @@ struct FaceFinder {
     }
     return best_d < std::max(tol * 100, 1e-3) ? best : -1;
   }
+
+  // The face a point lies on (within `reach`), for datum targets.
+  int at(const gp_Pnt &p, double reach) const {
+    const TopoDS_Vertex v = BRepBuilderAPI_MakeVertex(p).Vertex();
+    int best = -1;
+    double best_d = reach;
+    for (size_t i = 0; i < faces.size(); i++) {
+      if (boxes[i].Distance(Bnd_Box(p, p)) > best_d) continue;
+      BRepExtrema_DistShapeShape d(v, faces[i]);
+      if (d.IsDone() && d.Value() < best_d) {
+        best_d = d.Value();
+        best = static_cast<int>(i);
+      }
+    }
+    return best;
+  }
 };
 
 // Millimetres per unit of length in the file.
@@ -657,6 +676,9 @@ StepPmi blank(uint32_t kind) {
   it.modifier = 0;
   it.semantic = true;
   it.missing_faces = false;
+  it.target = 0;
+  it.target_number = 0;
+  it.target_size = 0;
   return it;
 }
 
@@ -786,6 +808,41 @@ StepPmiFile step_read_pmi(rust::Str path, const Shape &target) {
     XCAFDoc_DimTolTool::GetRefShapeLabel(datums(i), first, second);
     bool missing = false;
     rust::Vec<uint32_t> faces = face_ids(tool, first, finder, missing);
+    if (o->IsDatumTarget()) {
+      // Each target is its own item: A1, A2, ... on the face it sits on.
+      StepPmi it = blank(DATUM);
+      it.datums.push_back(rust::String(letter));
+      it.target_number = static_cast<uint32_t>(std::max(0, o->GetDatumTargetNumber()));
+      it.text = letter + (it.target_number ? std::to_string(it.target_number) : std::string());
+      switch (o->GetDatumTargetType()) {
+      case XCAFDimTolObjects_DatumTargetType_Point: it.target = 1; break;
+      case XCAFDimTolObjects_DatumTargetType_Line: it.target = 2; break;
+      default: it.target = 3; break;
+      }
+      read_presentation(o, it);
+      if (o->HasDatumTargetParams()) {
+        const gp_Pnt p = o->GetDatumTargetAxis().Location();
+        it.point = vec3(p.XYZ());
+        it.target_size = o->GetDatumTargetLength();
+        if (o->GetDatumTargetType() == XCAFDimTolObjects_DatumTargetType_Circle) it.target_size *= 2;
+        if (faces.empty()) {
+          const int f = finder.at(p, std::max(finder.tol * 1000, 1e-2));
+          if (f >= 0) faces.push_back(static_cast<uint32_t>(f));
+        }
+      }
+      if (faces.empty()) {
+        const TopoDS_Shape t = o->GetDatumTarget();
+        for (TopExp_Explorer x(t, TopAbs_FACE); !t.IsNull() && x.More(); x.Next()) {
+          const int f = finder.find(TopoDS::Face(x.Current()));
+          if (f >= 0) faces.push_back(static_cast<uint32_t>(f));
+        }
+      }
+      it.faces_a = faces;
+      it.missing_faces = missing && faces.empty();
+      index_of[datums(i)] = static_cast<uint32_t>(out.size());
+      out.push_back(std::move(it));
+      continue;
+    }
     auto s = seen.find(letter);
     if (s != seen.end()) {
       // A letter repeated per position: keep the one with faces.
@@ -802,6 +859,95 @@ StepPmiFile step_read_pmi(rust::Str path, const Shape &target) {
     it.missing_faces = missing;
     seen[letter] = out.size();
     out.push_back(std::move(it));
+  }
+
+  // Datum features OCCT leaves without faces: features of size whose faces
+  // the file lists in an ITEM_IDENTIFIED_REPRESENTATION_USAGE through a
+  // SET_REPRESENTATION_ITEM, which OCCT doesn't decode (as in the NIST test
+  // cases). Follow DATUM <- SHAPE_ASPECT_RELATIONSHIP -> datum feature in
+  // the model, read the face list from the file text, then transfer each
+  // face alone and match it by geometry.
+  {
+    const Handle(StepData_StepModel) m = Handle(StepData_StepModel)::DownCast(r.Reader().WS()->Model());
+    std::map<std::string, size_t> bare;
+    for (const auto &[letter, i] : seen)
+      if (out[i].faces_a.empty()) bare[letter] = i;
+    // Datum feature entity number -> letter.
+    std::map<long, std::string> features;
+    for (int e = 1; !bare.empty() && !m.IsNull() && e <= m->NbEntities(); e++) {
+      Handle(StepRepr_ShapeAspectRelationship) rel = Handle(StepRepr_ShapeAspectRelationship)::DownCast(m->Value(e));
+      if (rel.IsNull()) continue;
+      Handle(StepDimTol_Datum) d = Handle(StepDimTol_Datum)::DownCast(rel->RelatedShapeAspect());
+      if (d.IsNull() || d->Identification().IsNull() || rel->RelatingShapeAspect().IsNull()) continue;
+      const std::string letter = d->Identification()->ToCString();
+      if (!bare.count(letter)) continue;
+      features[m->IdentLabel(rel->RelatingShapeAspect())] = letter;
+      features[m->IdentLabel(d)] = letter;
+    }
+    std::map<std::string, std::vector<long>> face_numbers;
+    if (!features.empty()) {
+      std::ifstream file{std::string(path)};
+      std::string text((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+      // Start of the `n`th top-level parameter (0-based) of a statement.
+      auto param = [](const std::string &stmt, size_t open, size_t n) -> size_t {
+        size_t p = open, commas = 0;
+        int depth = 0;
+        bool quoted = false;
+        for (; p < stmt.size() && commas < n; p++) {
+          const char c = stmt[p];
+          if (c == '\'') quoted = !quoted;
+          else if (!quoted && c == '(') depth++;
+          else if (!quoted && c == ')') depth--;
+          else if (!quoted && depth == 0 && c == ',') commas++;
+        }
+        return p;
+      };
+      // Usage entity, its definition parameter and its item parameter.
+      const std::pair<std::string, std::pair<size_t, size_t>> usages[] = {
+          {"ITEM_IDENTIFIED_REPRESENTATION_USAGE(", {2, 4}},
+          {"GEOMETRIC_ITEM_SPECIFIC_USAGE(", {2, 4}},
+      };
+      for (const auto &[usage, slots] : usages) {
+        size_t at = 0;
+        while ((at = text.find(usage, at)) != std::string::npos) {
+          const size_t stop = text.find(';', at);
+          std::string stmt = text.substr(at, stop - at);
+          at = stop;
+          stmt.erase(std::remove_if(stmt.begin(), stmt.end(), [](char c) { return c == '\n' || c == '\r' || c == ' '; }),
+                     stmt.end());
+          const size_t p = param(stmt, usage.size(), slots.first);
+          if (p >= stmt.size() || stmt[p] != '#') continue;
+          const auto f = features.find(std::strtol(stmt.c_str() + p + 1, nullptr, 10));
+          if (f == features.end()) continue;
+          // The item: one face, or a set of them.
+          for (size_t q = stmt.find('#', param(stmt, usage.size(), slots.second)); q != std::string::npos;
+               q = stmt.find('#', q + 1))
+            face_numbers[f->second].push_back(std::strtol(stmt.c_str() + q + 1, nullptr, 10));
+        }
+      }
+    }
+    if (!face_numbers.empty()) {
+      std::map<long, Handle(Standard_Transient)> by_number;
+      for (int e = 1; e <= m->NbEntities(); e++) by_number[m->IdentLabel(m->Value(e))] = m->Value(e);
+      for (const auto &[letter, numbers] : face_numbers) {
+        rust::Vec<uint32_t> faces;
+        for (long n : numbers) {
+          const auto ent = by_number.find(n);
+          if (ent == by_number.end() || !r.ChangeReader().TransferEntity(ent->second)) continue;
+          const TopoDS_Shape shape = r.ChangeReader().Shape(r.ChangeReader().NbShapes());
+          for (TopExp_Explorer x(shape, TopAbs_FACE); x.More(); x.Next()) {
+            const int f = finder.find(TopoDS::Face(x.Current()));
+            if (f >= 0 && std::find(faces.begin(), faces.end(), static_cast<uint32_t>(f)) == faces.end())
+              faces.push_back(static_cast<uint32_t>(f));
+          }
+        }
+        if (!faces.empty()) {
+          auto &it = out[bare[letter]];
+          it.faces_a = faces;
+          it.missing_faces = false;
+        }
+      }
+    }
   }
 
   // Cameras as the file states them: OCCT's view objects take the
