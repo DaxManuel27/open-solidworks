@@ -413,3 +413,59 @@ fn step_export_and_import_carry_pmi_and_views() {
     );
     std::fs::remove_dir_all(&dir).ok();
 }
+
+#[test]
+fn publishes_a_3d_pdf_with_views_pmi_and_step() {
+    let dir = std::env::temp_dir().join(format!("of-publish-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut core = Core::start();
+    rounded_block(&mut core);
+    core.ok("doc.save", json!({"path": dir.join("block.ofp")}));
+    core.ok("pmi.auto_scheme", json!({}));
+    let pose = |p: [f64; 3], up: [f64; 3]| json!({"position": p, "target": [0, 0, 0], "up": up, "height": 90});
+    for (name, p, up, view) in [
+        (
+            "Isometric",
+            [150.0, 150.0, 150.0],
+            [0.0, 1.0, 0.0],
+            Value::Null,
+        ),
+        ("Front", [0.0, 0.0, 300.0], [0.0, 1.0, 0.0], json!(1)),
+        ("Top", [0.0, 300.0, 0.0], [0.0, 0.0, -1.0], json!(2)),
+    ] {
+        core.ok(
+            "display.view3d.add",
+            json!({"name": name, "pose": pose(p, up), "annotation_view": view}),
+        );
+    }
+    let before = core.ok("doc.info", json!({}))["revision"].clone();
+    let path = dir.join("block.pdf");
+    let r = core.ok(
+        "publish.pdf",
+        json!({"path": path, "template": "Model, views and notes", "notes": ["DEBURR"], "attach_step": true}),
+    );
+    assert_eq!(r["views"], json!(["Isometric", "Front", "Top"]), "{r}");
+    assert!(r["annotations"].as_u64().unwrap() > 3, "{r}");
+    assert_eq!(r["attachments"], json!(["block.step"]));
+    let bytes = std::fs::read(&path).unwrap();
+    let text = String::from_utf8_lossy(&bytes);
+    assert!(text.contains("/Subtype /U3D"));
+    assert_eq!(text.matches("/S /GoTo3DView").count(), 3);
+    assert!(text.contains("ISO-10303-21") || text.contains("/EmbeddedFiles"));
+    // Publishing changes nothing.
+    assert_eq!(core.ok("doc.info", json!({}))["revision"], before);
+    // A template file next to the part works by relative name.
+    let t = core.ok("publish.templates", json!({}))["templates"][0]["template"].clone();
+    core.ok(
+        "publish.template.save",
+        json!({"path": dir.join("mine.oft3d"), "template": t}),
+    );
+    let r = core.ok(
+        "publish.pdf",
+        json!({"path": path, "template": "mine.oft3d", "views": [2]}),
+    );
+    assert_eq!(r["views"], json!(["Front"]));
+    let bad = core.send("publish.pdf", json!({"path": dir.join("block.txt")}));
+    assert!(core.wait(bad).get("error").is_some());
+    std::fs::remove_dir_all(&dir).ok();
+}

@@ -469,4 +469,18 @@ fn pmi_fits_and_stackups_over_rpc() {
     core.ok("asm.stackup.delete", json!({"id": id}));
     let info = core.ok("doc.info", json!({}));
     assert!(info["stackups"].as_array().unwrap().is_empty());
+
+    // A 3D PDF of the assembly: both parts, the assembly dimension, a BOM
+    // row per part and the assembly as STEP.
+    let pdf = dir.path("pinned.pdf");
+    let r = core.ok(
+        "publish.pdf",
+        json!({"path": pdf, "attach_step": true, "notes": ["ASSEMBLE DRY"]}),
+    );
+    assert_eq!(r["views"], json!(["Isometric", "Front", "Top"]), "{r}");
+    assert_eq!(r["annotations"], 1, "{r}");
+    assert_eq!(r["attachments"], json!(["pinned.step"]));
+    let text = String::from_utf8_lossy(&std::fs::read(&pdf).unwrap()).into_owned();
+    assert!(text.contains("/Subtype /U3D"));
+    assert!(text.contains("/EmbeddedFiles"));
 }

@@ -131,6 +131,11 @@ impl Session {
         &mut self.model
     }
 
+    /// The part's file, once saved or opened.
+    pub(crate) fn path(&self) -> Option<&Path> {
+        self.path.as_deref()
+    }
+
     pub(crate) fn revision(&self) -> u64 {
         self.revision
     }
@@ -254,6 +259,7 @@ impl Session {
     fn for_assembly(method: &str) -> bool {
         method.starts_with("asm.")
             || method.starts_with("display.")
+            || method == "publish.pdf"
             || matches!(
                 method,
                 "doc.info"
@@ -278,6 +284,9 @@ impl Session {
                 | "hole.sizes"
                 | "hole.dims"
                 | "assistant.tools"
+                | "publish.templates"
+                | "publish.template.read"
+                | "publish.template.save"
         )
     }
 
@@ -446,6 +455,9 @@ impl Session {
         }
         if method.starts_with("pmi.") {
             return self.pmi_request(method, params);
+        }
+        if method.starts_with("publish.") {
+            return self.publish_request(method, params);
         }
         if method.starts_with("display.") {
             let (display, created) =

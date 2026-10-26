@@ -414,6 +414,10 @@ run `cargo run -p openforge -- generate` instead. -->
 | `update_3d_view` | `display.view3d.update` | edit (draft) | `id`, `annotation_view?`, `annotations?`, `configuration?`, `detail?`, `hidden?`, `name?`, `pose?`, `publish?`, `section?`, `style?`, `thumbnail?` |
 | `delete_3d_views` | `display.view3d.delete` | edit (draft) | `ids`, `detail?` |
 | `reorder_3d_views` | `display.view3d.reorder` | edit (draft) | `ids`, `detail?` |
+| `publish_3d_pdf` | `publish.pdf` | file/session (not in drafts) | `path`, `attach_step?`, `detail?`, `notes?`, `poster?`, `template?`, `template_data?`, `views?` |
+| `pdf_templates` | `publish.templates` | read | `detail?` |
+| `read_pdf_template` | `publish.template.read` | read | `path`, `detail?` |
+| `save_pdf_template` | `publish.template.save` | file/session (not in drafts) | `path`, `template`, `detail?` |
 | `auto_tolerance` | `pmi.auto_scheme` | edit (draft) | `detail?`, `features?`, `part_type?`, `primary?`, `replace?`, `secondary?`, `tertiary?`, `tolerance_type?` |
 | `tolerance_status` | `pmi.status` | read | `detail?` |
 | `pmi_settings` | `pmi.settings` | edit (draft) | `settings`, `detail?` |

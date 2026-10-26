@@ -8,6 +8,7 @@ mod drawing;
 mod evaluate;
 mod mcp;
 mod pmi;
+mod publish;
 mod session;
 mod sheet;
 mod surfacing;
@@ -50,6 +51,21 @@ enum Command {
         #[arg(long)]
         configuration: Option<u32>,
     },
+    /// Publish a part or assembly as a 3D PDF: its 3D views, PMI, BOM and
+    /// notes laid out by a template.
+    Publish {
+        part: PathBuf,
+        output: PathBuf,
+        /// A built-in template's name or a .oft3d file.
+        #[arg(long)]
+        template: Option<String>,
+        /// A note; repeat for more.
+        #[arg(long = "note")]
+        notes: Vec<String>,
+        /// Attach the model as STEP AP242.
+        #[arg(long)]
+        attach_step: bool,
+    },
     /// Regenerate the TypeScript tool types and protocol tables from the catalog.
     Generate {
         /// Repository root.
@@ -85,6 +101,38 @@ fn main() -> anyhow::Result<()> {
                 (true, false) => bail!("stale generated files: {}", stale.join(", ")),
                 (false, false) => println!("wrote {}", stale.join(", ")),
                 _ => println!("generated files are current"),
+            }
+            Ok(())
+        }
+        Command::Publish {
+            part,
+            output,
+            template,
+            notes,
+            attach_step,
+        } => {
+            let mut s = Session::new();
+            s.handle("doc.open", serde_json::json!({ "path": part }))
+                .map_err(|e| anyhow::anyhow!(e.message))?;
+            let r = s
+                .handle(
+                    "publish.pdf",
+                    serde_json::json!({
+                        "path": output,
+                        "template": template,
+                        "notes": notes,
+                        "attach_step": attach_step,
+                    }),
+                )
+                .map_err(|e| anyhow::anyhow!(e.message))?;
+            println!(
+                "wrote {} ({} views, {} annotations)",
+                output.display(),
+                r["views"].as_array().map_or(0, Vec::len),
+                r["annotations"]
+            );
+            for s in r["skipped"].as_array().into_iter().flatten() {
+                println!("left out: {}", s.as_str().unwrap_or_default());
             }
             Ok(())
         }

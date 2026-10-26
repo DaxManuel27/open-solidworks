@@ -750,6 +750,7 @@ dependencies = [
 name = "of-drawing"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "miniz_oxide",
  "of-assembly",
  "of-model",

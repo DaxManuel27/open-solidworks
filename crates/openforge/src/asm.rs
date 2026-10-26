@@ -1046,6 +1046,7 @@ impl AsmSession {
             "asm.mass_properties" | "mass_properties" => Ok(json!(
                 analysis::mass_properties(&mut self.asm).map_err(fail)?
             )),
+            "publish.pdf" => self.publish(params),
             "export" => {
                 #[derive(serde::Deserialize)]
                 struct P {

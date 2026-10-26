@@ -3594,6 +3594,9 @@ export type GussetShape =
 /** Where a gusset's thickness lies from its location. */
 export type GussetSide = 'both' | 'inner' | 'outer'
 
+/** Horizontal text alignment relative to the anchor point. */
+export type HAlign = 'left' | 'center' | 'right'
+
 /** Kinds of standard hardware. */
 export type HardwareKind =
   | 'socket_head_cap_screw'
@@ -4558,6 +4561,59 @@ export type Ref =
     entities: number[]
   }
 
+/** A rectangle of the page and what it shows. */
+export type Region =
+  | {
+    type: 'model'
+    /** Sheet mm from the bottom-left corner: `x0, y0, x1, y1`. */
+    rect: [number, number, number, number]
+    border?: boolean
+    view?: string | null
+  }
+  | {
+    type: 'views'
+    /** Sheet mm from the bottom-left corner: `x0, y0, x1, y1`. */
+    rect: [number, number, number, number]
+  }
+  | {
+    type: 'bom'
+    /** Sheet mm from the bottom-left corner: `x0, y0, x1, y1`. */
+    rect: [number, number, number, number]
+    columns?: Column[]
+  }
+  | {
+    type: 'notes'
+    /** Sheet mm from the bottom-left corner: `x0, y0, x1, y1`. */
+    rect: [number, number, number, number]
+  }
+  | {
+    type: 'properties'
+    /** Sheet mm from the bottom-left corner: `x0, y0, x1, y1`. */
+    rect: [number, number, number, number]
+    names?: string[]
+  }
+  | {
+    type: 'image'
+    /** Sheet mm from the bottom-left corner: `x0, y0, x1, y1`. */
+    rect: [number, number, number, number]
+    data: string
+  }
+  | {
+    type: 'text'
+    /** Sheet mm from the bottom-left corner: `x0, y0, x1, y1`. */
+    rect: [number, number, number, number]
+    text: string
+    align?: HAlign
+    border?: boolean
+    /** Capital height, mm. */
+    height?: number
+  }
+  | {
+    type: 'frame'
+    /** Sheet mm from the bottom-left corner: `x0, y0, x1, y1`. */
+    rect: [number, number, number, number]
+  }
+
 export type Relief = {
   /** How far the relief goes past the bend, mm; defaults to the width. */
   depth?: number | null
@@ -5034,6 +5090,14 @@ export type Tags = 'alphabetic' | 'numeric'
 export type TangentEdges = 'visible' | 'removed' | 'font'
 
 export type TargetKind = 'point' | 'line' | 'area'
+
+/** A 3D PDF page layout. */
+export type Template3d = {
+  name: string
+  size: SheetSize
+  portrait?: boolean
+  regions?: Region[]
+}
 
 /** Which side of a surface a thickness or cut goes. */
 export type ThickenSide = 'side1' | 'side2' | 'both'
@@ -5532,6 +5596,54 @@ export interface ToolArgs {
   reorder_3d_views: {
     /** Every 3D view's ID, in the new order. */
     ids: number[]
+    /** `full` returns the untrimmed result; the default `summary` omits bulky snapshot fields. */
+    detail?: 'summary' | 'full'
+  }
+  /** Publish the open part or assembly as a 3D PDF: the model with its appearances, its PMI as 3D markup and one named view per 3D view (those marked for publishing, or front, top and isometric when there are none), laid out by a template with view buttons, the BOM, notes, properties and title fields. Optionally attaches the model as STEP AP242. Readers without 3D show a picture of the opening view. `skipped` lists what the PDF can't carry. */
+  publish_3d_pdf: {
+    /** The `.pdf` file to write. */
+    path: string
+    /** Attach the model as a STEP AP242 file with its PMI. */
+    attach_step?: boolean
+    /** `full` returns the untrimmed result; the default `summary` omits bulky snapshot fields. */
+    detail?: 'summary' | 'full'
+    /** Notes, one paragraph each. */
+    notes?: string[]
+    /**
+     * A picture of the opening view (PNG or JPEG, base64) for readers that
+     * don't show 3D; a drawn one is made when omitted.
+     */
+    poster?: string | null
+    /**
+     * A built-in template's name ("Model and BOM", "Model, views and
+     * notes") or a `.oft3d` file; the first built-in when omitted.
+     */
+    template?: string | null
+    /** A template given in full, as the template editor holds it, instead. */
+    template_data?: Template3d | null
+    /**
+     * 3D view IDs in page order; the views marked for publishing when
+     * omitted, or front, top and isometric when there are none.
+     */
+    views?: number[] | null
+  }
+  /** The built-in 3D PDF templates with their regions (model, view buttons, BOM, notes, properties, images, text with $PRP:"Name", $TITLE, $FILENAME, $DATE, $MATERIAL and $MASS fields). */
+  pdf_templates: {
+    /** `full` returns the untrimmed result; the default `summary` omits bulky snapshot fields. */
+    detail?: 'summary' | 'full'
+  }
+  /** Read a 3D PDF template (.oft3d). */
+  read_pdf_template: {
+    /** A `.oft3d` file. */
+    path: string
+    /** `full` returns the untrimmed result; the default `summary` omits bulky snapshot fields. */
+    detail?: 'summary' | 'full'
+  }
+  /** Write a 3D PDF template (.oft3d). Region rectangles are sheet mm from the bottom-left corner; a template has exactly one model region. */
+  save_pdf_template: {
+    /** Where to write the `.oft3d` file. */
+    path: string
+    template: Template3d
     /** `full` returns the untrimmed result; the default `summary` omits bulky snapshot fields. */
     detail?: 'summary' | 'full'
   }
@@ -6494,6 +6606,10 @@ export const TOOL_METHODS = {
   update_3d_view: 'display.view3d.update',
   delete_3d_views: 'display.view3d.delete',
   reorder_3d_views: 'display.view3d.reorder',
+  publish_3d_pdf: 'publish.pdf',
+  pdf_templates: 'publish.templates',
+  read_pdf_template: 'publish.template.read',
+  save_pdf_template: 'publish.template.save',
   auto_tolerance: 'pmi.auto_scheme',
   tolerance_status: 'pmi.status',
   pmi_settings: 'pmi.settings',
@@ -6616,6 +6732,10 @@ export const TOOL_EXAMPLES: { [K in ToolName]: ToolArgs[K][] } = {
   update_3d_view: [{"id":1,"name":"Datums"}, {"annotation_view":null,"annotations":[5],"id":1}],
   delete_3d_views: [{"ids":[1]}],
   reorder_3d_views: [{"ids":[1]}],
+  publish_3d_pdf: [{"notes":["BREAK ALL SHARP EDGES"],"path":"part.pdf"}, {"attach_step":true,"path":"part.pdf","template":"Model, views and notes"}],
+  pdf_templates: [{}],
+  read_pdf_template: [{"path":"template.oft3d"}],
+  save_pdf_template: [{"path":"template.oft3d","template":{"name":"Plain","regions":[{"rect":[10,10,287,200],"type":"model"}],"size":{"type":"a4"}}}],
   auto_tolerance: [{}, {"replace":true,"tolerance_type":"plus_minus"}],
   tolerance_status: [{}],
   pmi_settings: [{"settings":{"general":{"class":"fine","type":"iso2768"},"standard":"iso"}}],

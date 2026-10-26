@@ -150,6 +150,18 @@ pub const TOOLS: &[Tool] = &[
     tool!("reorder_3d_views", "display.view3d.reorder", crate::display::ReorderViews3d, read_only: false, draft: true,
         "Put 3D views in a new order, listing every view's ID once. The order is the 3D Views tab's and a 3D PDF's.",
         [{"ids": [1]}]),
+    tool!("publish_3d_pdf", "publish.pdf", crate::publish::PublishPdf, read_only: false, draft: false,
+        "Publish the open part or assembly as a 3D PDF: the model with its appearances, its PMI as 3D markup and one named view per 3D view (those marked for publishing, or front, top and isometric when there are none), laid out by a template with view buttons, the BOM, notes, properties and title fields. Optionally attaches the model as STEP AP242. Readers without 3D show a picture of the opening view. `skipped` lists what the PDF can't carry.",
+        [{"path": "part.pdf", "notes": ["BREAK ALL SHARP EDGES"]}, {"path": "part.pdf", "template": "Model, views and notes", "attach_step": true}]),
+    tool!("pdf_templates", "publish.templates", Empty, read_only: true, draft: true,
+        "The built-in 3D PDF templates with their regions (model, view buttons, BOM, notes, properties, images, text with $PRP:\"Name\", $TITLE, $FILENAME, $DATE, $MATERIAL and $MASS fields).",
+        [{}]),
+    tool!("read_pdf_template", "publish.template.read", crate::publish::TemplatePath, read_only: true, draft: false,
+        "Read a 3D PDF template (.oft3d).",
+        [{"path": "template.oft3d"}]),
+    tool!("save_pdf_template", "publish.template.save", crate::publish::SaveTemplate, read_only: false, draft: false,
+        "Write a 3D PDF template (.oft3d). Region rectangles are sheet mm from the bottom-left corner; a template has exactly one model region.",
+        [{"path": "template.oft3d", "template": {"name": "Plain", "size": {"type": "a4"}, "regions": [{"rect": [10, 10, 287, 200], "type": "model"}]}}]),
     tool!("auto_tolerance", "pmi.auto_scheme", crate::pmi::AutoScheme, read_only: false, draft: true,
         "Tolerance the whole part in one go: pick datums (the largest square planes, or a turned part's axis and end face), then size, locate and form every recognised feature, with geometric tolerances or plus/minus dimensions from the general tolerance. Recognises features first if none are. `replace` removes what an earlier run added.",
         [{}, {"tolerance_type": "plus_minus", "replace": true}]),
@@ -985,6 +997,13 @@ mod tests {
 
     /// The fixture a catalog example runs on.
     pub(crate) fn example_for(method: &str, dir: &std::path::Path) -> Session {
+        if method == "publish.template.read" {
+            // The template examples read.
+            let t = of_drawing::publish::builtin(of_drawing::publish::BUILTIN[0]).unwrap();
+            let text = of_drawing::publish::write_template(&t).unwrap();
+            std::fs::write(dir.join("template.oft3d"), text).unwrap();
+            return example_part();
+        }
         if matches!(method, "asm.pmi.update_annotation" | "asm.pmi.delete") {
             let mut s = example_assembly(dir);
             s.handle(
