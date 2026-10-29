@@ -483,4 +483,16 @@ fn pmi_fits_and_stackups_over_rpc() {
     let text = String::from_utf8_lossy(&std::fs::read(&pdf).unwrap()).into_owned();
     assert!(text.contains("/Subtype /U3D"));
     assert!(text.contains("/EmbeddedFiles"));
+    // The template editor's preview lays out the same page, BOM included,
+    // without tessellating.
+    let r = core.ok("publish.preview", json!({"notes": ["ASSEMBLE DRY"]}));
+    assert_eq!(r["views"], json!(["Isometric", "Front", "Top"]), "{r}");
+    let texts: Vec<&str> = r["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|i| i["prim"]["text"].as_str())
+        .collect();
+    assert!(texts.contains(&"ASSEMBLE DRY"), "{texts:?}");
+    assert!(texts.contains(&"QTY."), "{texts:?}");
 }

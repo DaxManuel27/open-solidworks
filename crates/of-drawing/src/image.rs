@@ -37,6 +37,12 @@ pub fn decode_base64(text: &str) -> Result<Image, String> {
     decode(&bytes)
 }
 
+/// Standard base64 of a file's bytes, as [`decode_base64`] reads it.
+pub fn encode_base64(data: &[u8]) -> String {
+    use base64::Engine as _;
+    base64::engine::general_purpose::STANDARD.encode(data)
+}
+
 /// Decode a PNG or JPEG file.
 pub fn decode(data: &[u8]) -> Result<Image, String> {
     if data.starts_with(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]) {

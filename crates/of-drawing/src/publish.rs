@@ -719,6 +719,34 @@ pub fn part_model(doc: &Document, state: &State, views: Option<&[u32]>) -> Resul
     ))
 }
 
+/// The views a publication would have, without tessellating anything: for
+/// previewing a template's page while it is edited.
+pub fn outline_model(all: &[View3d], ids: Option<&[u32]>) -> Result<Model3d, String> {
+    let chosen = chosen_views(all, ids)?;
+    let cams: Vec<(String, Pose)> = if chosen.is_empty() {
+        standard_views(None)
+            .into_iter()
+            .map(|(name, pose, _)| (name, pose))
+            .collect()
+    } else {
+        chosen.into_iter().map(|v| (v.name, v.pose)).collect()
+    };
+    Ok(Model3d {
+        views: cams
+            .into_iter()
+            .map(|(name, pose)| View3dPdf {
+                height: pose_height(&pose, None),
+                name,
+                position: pose.position,
+                target: pose.target,
+                up: pose.up,
+                nodes: Vec::new(),
+            })
+            .collect(),
+        ..Default::default()
+    })
+}
+
 fn chosen_views(all: &[View3d], ids: Option<&[u32]>) -> Result<Vec<View3d>, String> {
     match ids {
         None => Ok(all.iter().filter(|v| v.publish).cloned().collect()),

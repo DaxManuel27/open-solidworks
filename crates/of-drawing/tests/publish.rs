@@ -227,6 +227,38 @@ fn without_3d_views_front_top_and_isometric_are_made() {
 }
 
 #[test]
+fn an_outline_previews_the_page_without_tessellating() {
+    let m = toleranced_plate();
+    // Without 3D views the standard ones are named, as when publishing.
+    let outline = publish::outline_model(&m.doc.display.views3d, None).unwrap();
+    let names: Vec<&str> = outline.views.iter().map(|v| v.name.as_str()).collect();
+    assert_eq!(names, ["Isometric", "Front", "Top"]);
+    assert!(outline.scene.meshes.is_empty());
+    let views = vec![
+        view(1, "Datums", [60.0, 40.0, 300.0], [0.0, 1.0, 0.0], Some(1)),
+        view(2, "Holes", [60.0, 300.0, 7.5], [0.0, 0.0, -1.0], Some(2)),
+    ];
+    let outline = publish::outline_model(&views, Some(&[2])).unwrap();
+    assert_eq!(outline.views.len(), 1);
+    assert_eq!(outline.views[0].name, "Holes");
+    assert!(publish::outline_model(&views, Some(&[7])).is_err());
+    // The page lays out the view buttons, notes and title as it will print.
+    let t = publish::builtin(publish::BUILTIN[1]).unwrap();
+    let p = Publication {
+        title: "Plate".into(),
+        model: publish::outline_model(&views, None).unwrap(),
+        notes: vec!["DEBURR".into()],
+        ..Default::default()
+    };
+    let page = publish::compose(&t, &p, &Standard::iso()).unwrap();
+    let text = texts(&page.graphics);
+    for want in ["Datums", "Holes", "DEBURR", "Plate", "NOTES"] {
+        assert!(text.iter().any(|t| t == want), "{want} in {text:?}");
+    }
+    assert_eq!(page.view_links.len(), 2);
+}
+
+#[test]
 fn templates_round_trip_and_publishing_can_be_cancelled() {
     for name in publish::BUILTIN {
         let t = publish::builtin(name).unwrap();

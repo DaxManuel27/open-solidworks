@@ -47,10 +47,10 @@ pub struct SaveTemplate {
     pub template: Template3d,
 }
 
-#[derive(Deserialize, JsonSchema)]
-pub struct PublishPdf {
-    /// The `.pdf` file to write.
-    pub path: PathBuf,
+/// What a 3D PDF page shows: the template, the 3D views, notes and title.
+/// Publishing and previewing share it.
+#[derive(Deserialize, JsonSchema, Default)]
+pub struct PageParams {
     /// A built-in template's name ("Model and BOM", "Model, views and
     /// notes") or a `.oft3d` file; the first built-in when omitted.
     #[serde(default)]
@@ -68,6 +68,14 @@ pub struct PublishPdf {
     /// Document title; the file name when omitted.
     #[serde(default)]
     pub title: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct PublishPdf {
+    /// The `.pdf` file to write.
+    pub path: PathBuf,
+    #[serde(flatten)]
+    pub page: PageParams,
     /// Attach the model as a STEP AP242 file with its PMI.
     #[serde(default)]
     pub attach_step: bool,
@@ -76,6 +84,9 @@ pub struct PublishPdf {
     #[serde(default)]
     pub poster: Option<String>,
 }
+
+/// Largest image a template region takes.
+const MAX_IMAGE: u64 = 8 << 20;
 
 /// Templates every document can use.
 pub fn templates() -> Value {
@@ -98,6 +109,25 @@ pub fn template_request(method: &str, params: Value) -> R {
             let t = publish::read_template(&text).map_err(fail)?;
             Ok(json!({ "template": t, "path": p.path }))
         }
+        "publish.image.read" => {
+            let p: TemplatePath = args(params)?;
+            let size = std::fs::metadata(&p.path)
+                .map_err(|e| fail(format!("could not open {}: {e}", p.path.display())))?
+                .len();
+            if size > MAX_IMAGE {
+                return Err(RpcError::params(
+                    "the image is larger than 8 MB; use a smaller PNG or JPEG",
+                ));
+            }
+            let bytes = std::fs::read(&p.path)
+                .map_err(|e| fail(format!("could not open {}: {e}", p.path.display())))?;
+            let img = image::decode(&bytes).map_err(RpcError::params)?;
+            Ok(json!({
+                "data": image::encode_base64(&bytes),
+                "width": img.width,
+                "height": img.height,
+            }))
+        }
         "publish.template.save" => {
             let p: SaveTemplate = args(params)?;
             let text = publish::write_template(&p.template).map_err(RpcError::params)?;
@@ -113,7 +143,7 @@ pub fn template_request(method: &str, params: Value) -> R {
 }
 
 /// The template a request names, resolved relative to `base`.
-fn template_of(p: &PublishPdf, base: Option<&Path>) -> Result<Template3d, RpcError> {
+fn template_of(p: &PageParams, base: Option<&Path>) -> Result<Template3d, RpcError> {
     if let Some(t) = &p.template_data {
         t.validate().map_err(RpcError::params)?;
         return Ok(t.clone());
@@ -188,6 +218,22 @@ fn finish(p: &PublishPdf, t: &Template3d, publication: &Publication) -> R {
     }))
 }
 
+/// The page as it will print, for the template editor and the publish
+/// panel: its display list (as `drawing.render` gives a sheet's), where the
+/// 3D model and each image region go, and the view button names. Nothing is
+/// tessellated, so it is quick enough to follow every edit.
+fn preview(t: &Template3d, publication: &Publication) -> R {
+    let page = publish::compose(t, publication, &Standard::iso()).map_err(RpcError::params)?;
+    Ok(json!({
+        "width": page.graphics.width,
+        "height": page.graphics.height,
+        "items": page.graphics.items,
+        "model": page.model.as_ref().map(|m| m.rect),
+        "images": page.images.iter().map(|(r, _)| r).collect::<Vec<_>>(),
+        "views": publication.model.views.iter().map(|v| &v.name).collect::<Vec<_>>(),
+    }))
+}
+
 fn stem(path: Option<&Path>, fallback: &str) -> String {
     path.and_then(|p| p.file_stem())
         .and_then(|s| s.to_str())
@@ -195,9 +241,8 @@ fn stem(path: Option<&Path>, fallback: &str) -> String {
         .to_string()
 }
 
-fn check_path(p: &PublishPdf) -> Result<(), RpcError> {
-    if !p
-        .path
+fn check_path(path: &Path) -> Result<(), RpcError> {
+    if !path
         .extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("pdf"))
     {
@@ -207,15 +252,32 @@ fn check_path(p: &PublishPdf) -> Result<(), RpcError> {
 }
 
 impl Session {
-    /// `publish.pdf` for the open part.
+    /// `publish.pdf` and `publish.preview` for the open part.
     pub(crate) fn publish_request(&mut self, method: &str, params: Value) -> R {
-        if method != "publish.pdf" {
-            return template_request(method, params);
+        match method {
+            "publish.pdf" => self.publish_pdf(params),
+            "publish.preview" => {
+                let p: PageParams = args(params)?;
+                let template = template_of(&p, self.base_dir().as_deref())?;
+                self.model_mut().rebuild();
+                let m =
+                    publish::outline_model(&self.model().doc.display.views3d, p.views.as_deref())
+                        .map_err(RpcError::params)?;
+                let publication = self.part_publication(&p, m);
+                preview(&template, &publication)
+            }
+            _ => template_request(method, params),
         }
+    }
+
+    fn base_dir(&self) -> Option<PathBuf> {
+        self.path().and_then(|f| f.parent()).map(Path::to_path_buf)
+    }
+
+    fn publish_pdf(&mut self, params: Value) -> R {
         let p: PublishPdf = args(params)?;
-        check_path(&p)?;
-        let base = self.path().and_then(|f| f.parent()).map(Path::to_path_buf);
-        let template = template_of(&p, base.as_deref())?;
+        check_path(&p.path)?;
+        let template = template_of(&p.page, self.base_dir().as_deref())?;
         let poster = poster_of(&p)?;
         progress::report(0.0, "Rebuilding");
         self.model_mut().rebuild();
@@ -228,11 +290,27 @@ impl Session {
             return Err(fail("resolve feature errors before publishing"));
         }
         progress::report(0.1, "Tessellating");
-        let doc = &model.doc;
-        let state = model.state();
-        let m: Model3d =
-            publish::part_model(doc, state, p.views.as_deref()).map_err(RpcError::params)?;
+        let m: Model3d = publish::part_model(&model.doc, model.state(), p.page.views.as_deref())
+            .map_err(RpcError::params)?;
         progress::report(0.6, "Laying out the page");
+        let mut publication = self.part_publication(&p.page, m);
+        publication.poster = poster;
+        if p.attach_step {
+            progress::report(0.7, "Writing STEP");
+            let name = stem(self.path(), "Part");
+            publication.attachments.push(step_bytes(&name, |path| {
+                self.handle("export", json!({ "path": path, "pmi": true }))
+                    .map(drop)
+            })?);
+        }
+        finish(&p, &template, &publication)
+    }
+
+    /// What the page shows besides the model, for the rebuilt part: its BOM
+    /// row, properties and title block fields.
+    fn part_publication(&self, page: &PageParams, model: Model3d) -> Publication {
+        let doc = &self.model().doc;
+        let state = self.model().state();
         let name = stem(self.path(), "Part");
         let properties: std::collections::BTreeMap<String, String> =
             of_model::properties::effective(doc)
@@ -268,14 +346,14 @@ impl Session {
             properties: properties.clone(),
             components: vec![],
         }];
-        let publication = Publication {
-            title: p.title.clone().unwrap_or_else(|| name.clone()),
-            model: m,
+        Publication {
+            title: page.title.clone().unwrap_or_else(|| name.clone()),
+            model,
             bom,
-            notes: p.notes.clone(),
+            notes: page.notes.clone(),
             fields: Fields {
                 model: properties.clone(),
-                file_name: name.clone(),
+                file_name: name,
                 material,
                 mass: mass
                     .as_ref()
@@ -287,63 +365,73 @@ impl Session {
                 ..Default::default()
             },
             properties,
-            poster,
+            poster: None,
             attachments: Vec::new(),
-        };
-        let mut publication = publication;
-        if p.attach_step {
-            progress::report(0.7, "Writing STEP");
-            publication.attachments.push(step_bytes(&name, |path| {
-                self.handle("export", json!({ "path": path, "pmi": true }))
-                    .map(drop)
-            })?);
         }
-        finish(&p, &template, &publication)
     }
 }
 
 impl crate::asm::AsmSession {
+    fn base_dir(&self) -> Option<PathBuf> {
+        self.asm
+            .path()
+            .and_then(|f| f.parent())
+            .map(Path::to_path_buf)
+    }
+
     /// `publish.pdf` for the open assembly.
     pub(crate) fn publish(&mut self, params: Value) -> R {
         let p: PublishPdf = args(params)?;
-        check_path(&p)?;
-        let base = self
-            .asm
-            .path()
-            .and_then(|f| f.parent())
-            .map(Path::to_path_buf);
-        let template = template_of(&p, base.as_deref())?;
+        check_path(&p.path)?;
+        let template = template_of(&p.page, self.base_dir().as_deref())?;
         let poster = poster_of(&p)?;
-        let m = publish::assembly_model(&mut self.asm, p.views.as_deref()).map_err(fail)?;
+        let m = publish::assembly_model(&mut self.asm, p.page.views.as_deref()).map_err(fail)?;
         progress::report(0.6, "Laying out the page");
-        let name = stem(self.asm.path(), "Assembly");
-        let bom = of_assembly::bom::bom(&mut self.asm, of_assembly::bom::BomType::TopLevel);
-        let properties = self.asm.doc.properties.clone();
-        let mut publication = Publication {
-            title: p.title.clone().unwrap_or_else(|| name.clone()),
-            model: m,
-            bom,
-            notes: p.notes.clone(),
-            fields: Fields {
-                model: properties.clone(),
-                file_name: name.clone(),
-                sheet: 1,
-                sheets: 1,
-                scale: "1:1".into(),
-                ..Default::default()
-            },
-            properties,
-            poster,
-            attachments: Vec::new(),
-        };
+        let mut publication = self.asm_publication(&p.page, m);
+        publication.poster = poster;
         if p.attach_step {
             progress::report(0.7, "Writing STEP");
+            let name = stem(self.asm.path(), "Assembly");
             let asm = &mut self.asm;
             publication.attachments.push(step_bytes(&name, |path| {
                 of_assembly::exchange::export_step(asm, path).map_err(fail)
             })?);
         }
         finish(&p, &template, &publication)
+    }
+
+    /// `publish.preview` for the open assembly.
+    pub(crate) fn publish_preview(&mut self, params: Value) -> R {
+        let p: PageParams = args(params)?;
+        let template = template_of(&p, self.base_dir().as_deref())?;
+        let m = publish::outline_model(&self.asm.doc.display.views3d, p.views.as_deref())
+            .map_err(RpcError::params)?;
+        let publication = self.asm_publication(&p, m);
+        preview(&template, &publication)
+    }
+
+    /// The top-level BOM, properties and title fields around `model`.
+    fn asm_publication(&mut self, page: &PageParams, model: Model3d) -> Publication {
+        let name = stem(self.asm.path(), "Assembly");
+        let bom = of_assembly::bom::bom(&mut self.asm, of_assembly::bom::BomType::TopLevel);
+        let properties = self.asm.doc.properties.clone();
+        Publication {
+            title: page.title.clone().unwrap_or_else(|| name.clone()),
+            model,
+            bom,
+            notes: page.notes.clone(),
+            fields: Fields {
+                model: properties.clone(),
+                file_name: name,
+                sheet: 1,
+                sheets: 1,
+                scale: "1:1".into(),
+                ..Default::default()
+            },
+            properties,
+            poster: None,
+            attachments: Vec::new(),
+        }
     }
 }
 
@@ -378,6 +466,19 @@ mod tests {
         )
         .unwrap_err();
         assert!(e.message.contains("model region"), "{}", e.message);
+        // Images for template regions come back as base64 that decodes.
+        let png = dir.join("logo.png");
+        std::fs::write(
+            &png,
+            image::encode_png(2, 1, &[255, 0, 0, 255, 0, 0, 255, 128]),
+        )
+        .unwrap();
+        let r = template_request("publish.image.read", json!({ "path": png })).unwrap();
+        assert_eq!(
+            (r["width"].as_u64(), r["height"].as_u64()),
+            (Some(2), Some(1))
+        );
+        image::decode_base64(r["data"].as_str().unwrap()).unwrap();
         std::fs::write(&path, "{}").unwrap();
         assert!(template_request("publish.template.read", json!({ "path": path })).is_err());
         std::fs::remove_dir_all(&dir).ok();

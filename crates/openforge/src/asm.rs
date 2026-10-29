@@ -1047,6 +1047,7 @@ impl AsmSession {
                 analysis::mass_properties(&mut self.asm).map_err(fail)?
             )),
             "publish.pdf" => self.publish(params),
+            "publish.preview" => self.publish_preview(params),
             "export" => {
                 #[derive(serde::Deserialize)]
                 struct P {
