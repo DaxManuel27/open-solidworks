@@ -324,6 +324,73 @@ fn pmi_round_trips_over_rpc() {
 }
 
 #[test]
+fn annotations_move_between_views_and_flip() {
+    let mut core = Core::start();
+    rounded_block(&mut core);
+    let note = core.ok(
+        "pmi.add_annotation",
+        json!({"annotation": {"type": "note", "text": "DEBURR"}, "view": 1}),
+    )["created"]
+        .as_u64()
+        .unwrap();
+    // A custom view on the top plane; the note moves into it, flipped.
+    let view = core.ok(
+        "pmi.add_view",
+        json!({"name": "Top A", "normal": [0, 1, 0], "up": [0, 0, -1], "plane": {"type": "top_plane"}}),
+    )["created"]
+        .as_u64()
+        .unwrap();
+    core.ok(
+        "pmi.update_annotation",
+        json!({"id": note, "view": view, "flipped": true}),
+    );
+    let s = core.ok("pmi.state", json!({}));
+    let a = &s["annotations"][0];
+    assert_eq!(
+        (a["view"].as_u64(), a["normal"].clone()),
+        (Some(view), json!([0.0, 1.0, 0.0]))
+    );
+    assert_eq!(a["annotation"]["flipped"], true);
+    // Rename and turn the view; standard views and half a frame are refused.
+    core.ok("pmi.update_view", json!({"id": view, "name": "Top B"}));
+    let s = core.ok("pmi.state", json!({}));
+    assert!(
+        s["views"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|v| v["name"] == "Top B")
+    );
+    for bad in [
+        json!({"id": 1, "name": "Mine"}),
+        json!({"id": view, "normal": [1, 0, 0]}),
+        json!({"id": view, "name": " "}),
+        json!({"id": 99, "name": "Nope"}),
+    ] {
+        let r = core.send("pmi.update_view", bad.clone());
+        assert!(core.wait(r).get("error").is_some(), "{bad}");
+    }
+    core.ok(
+        "pmi.update_view",
+        json!({"id": view, "normal": [1, 0, 0], "up": [0, 1, 1], "plane": null}),
+    );
+    let s = core.ok("pmi.state", json!({}));
+    let v = s["views"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|v| v["id"] == view)
+        .unwrap()
+        .clone();
+    assert_eq!(v["normal"], json!([1.0, 0.0, 0.0]));
+    assert!(v.get("plane").is_none_or(Value::is_null));
+    // Deleting the view leaves its annotations unassigned.
+    core.ok("pmi.delete", json!({"ids": [view]}));
+    let s = core.ok("pmi.state", json!({}));
+    assert!(s["annotations"][0]["view"].is_null());
+}
+
+#[test]
 fn auto_tolerance_fully_constrains_and_undoes() {
     let mut core = Core::start();
     rounded_block(&mut core);

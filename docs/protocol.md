@@ -422,6 +422,7 @@ run `cargo run -p openforge -- generate` instead. -->
 | `tolerance_status` | `pmi.status` | read | `detail?` |
 | `pmi_settings` | `pmi.settings` | edit (draft) | `settings`, `detail?` |
 | `add_annotation_view` | `pmi.add_view` | edit (draft) | `name`, `normal`, `up`, `detail?`, `plane?` |
+| `update_annotation_view` | `pmi.update_view` | edit (draft) | `id`, `detail?`, `name?`, `normal?`, `plane?`, `up?` |
 | `compare_parts` | `doc.compare` | read | `path`, `detail?` |
 | `new_sketch` | `sketch.new` | edit (draft) | `plane`, `detail?` |
 | `edit_sketch` | `sketch.edit` | edit (draft) | `id`, `op`, `detail?` |

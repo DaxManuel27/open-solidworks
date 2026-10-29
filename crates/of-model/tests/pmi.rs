@@ -779,6 +779,92 @@ fn annotation_views_and_3d_views_survive_save_and_reopen() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
+#[test]
+fn a_custom_annotation_view_follows_its_plane() {
+    use of_model::pmi::AnnotationView;
+    let mut m = plate();
+    // A reference plane through a line along X, at 30° to the top plane.
+    let line = {
+        let mut sk = Sketch::new();
+        let (l, _, _) = sk.add_line_at(DVec2::ZERO, DVec2::new(50.0, 0.0));
+        let id = m.doc.add(FeatureKind::Sketch(SketchFeature {
+            plane: Ref::FrontPlane,
+            sketch: sk,
+        }));
+        Ref::SketchEntity {
+            sketch: id,
+            entity: l,
+        }
+    };
+    let plane = m.doc.add(FeatureKind::Plane(PlaneDef::Angle {
+        reference: Ref::TopPlane,
+        axis: line,
+        angle: 30f64.to_radians(),
+    }));
+    m.rebuild();
+    ok(&m);
+    let normal_of = |m: &Model| {
+        resolve(m.state(), &Ref::Feature { id: plane })
+            .and_then(|r| r.plane())
+            .unwrap()
+            .normal
+            .normalize()
+    };
+    let n0 = normal_of(&m);
+    let mut p = std::mem::take(&mut m.doc.pmi);
+    let id = p.take_id();
+    p.views.push(AnnotationView {
+        id,
+        name: "Inclined".into(),
+        normal: n0.to_array(),
+        up: [1.0, 0.0, 0.0],
+        plane: Some(Ref::Feature { id: plane }),
+    });
+    let note = p.take_id();
+    p.annotations.push(Annotation3d {
+        id: note,
+        view: Some(id),
+        at: None,
+        hidden: false,
+        flipped: false,
+        kind: AnnotationKind3d::Note {
+            text: "SEE DETAIL".into(),
+            leader: None,
+        },
+    });
+    m.doc.pmi = p;
+    // Tilt the plane to 60°: the view and its note turn with it, and up
+    // stays along X, which lies in both planes.
+    if let FeatureKind::Plane(PlaneDef::Angle { angle, .. }) =
+        &mut m.doc.feature_mut(plane).unwrap().kind
+    {
+        *angle = 60f64.to_radians();
+    }
+    m.rebuild();
+    ok(&m);
+    let n1 = normal_of(&m);
+    assert!(n0.angle_between(n1) > 0.5, "the plane turned");
+    let s = evaluate(&m.doc.pmi, m.state(), m.doc.units);
+    let v = s.views.iter().find(|v| v.id == id).unwrap();
+    let vn = DVec3::from_array(v.normal);
+    assert!(
+        (vn - n1).length() < 1e-9 || (vn + n1).length() < 1e-9,
+        "{vn} vs {n1}"
+    );
+    assert!((DVec3::from_array(v.up) - DVec3::X).length() < 1e-9);
+    let note = s.annotations.iter().find(|a| a.view == Some(id)).unwrap();
+    assert_eq!(note.normal, v.normal);
+    // The stored view keeps what it was made with; only display follows.
+    assert_eq!(m.doc.pmi.views[0].normal, n0.to_array());
+    // A view whose plane is gone keeps its last direction.
+    m.doc.pmi.views[0].plane = Some(Ref::Feature { id: 999 });
+    let s = evaluate(&m.doc.pmi, m.state(), m.doc.units);
+    assert_eq!(
+        s.views.iter().find(|v| v.id == id).unwrap().normal,
+        n0.to_array()
+    );
+}
+
 /// The three combined test cases: every semantic annotation imports. The
 /// FTC cases have known gaps (docs/phase-7-status.md); list them in
 /// `OPENFORGE_NIST_CASES` to check them.

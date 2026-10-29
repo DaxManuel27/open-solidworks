@@ -103,6 +103,43 @@ pub struct AddView {
     pub plane: Option<Ref>,
 }
 
+#[derive(Deserialize, JsonSchema)]
+pub struct UpdateView {
+    /// A custom annotation view's ID; the standard ones can't change.
+    pub id: u32,
+    #[serde(default)]
+    pub name: Option<String>,
+    /// New normal toward the viewer and up on screen, given together.
+    #[serde(default)]
+    pub normal: Option<[f64; 3]>,
+    #[serde(default)]
+    pub up: Option<[f64; 3]>,
+    /// The plane or face it follows; `null` stops following one.
+    #[serde(default, deserialize_with = "some")]
+    pub plane: Option<Option<Ref>>,
+}
+
+/// Present (even as null) versus absent.
+fn some<'de, T: Deserialize<'de>, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<Option<T>>, D::Error> {
+    Option::<T>::deserialize(d).map(Some)
+}
+
+/// A view's unit normal and an up at right angles to it.
+fn view_frame(normal: [f64; 3], up: [f64; 3]) -> Result<([f64; 3], [f64; 3]), RpcError> {
+    let n = of_model::geom::DVec3::from_array(normal);
+    let u = of_model::geom::DVec3::from_array(up);
+    if n.length() < 1e-9
+        || u.length() < 1e-9
+        || n.cross(u).length() < 1e-6 * n.length() * u.length()
+    {
+        return Err(RpcError::params("the normal and up directions must differ"));
+    }
+    let n = n.normalize();
+    Ok((n.to_array(), (u - n * u.dot(n)).normalize().to_array()))
+}
+
 impl Session {
     /// PMI laid out for display, with each feature's sizes.
     pub(crate) fn pmi_state(&mut self) -> Value {
@@ -344,25 +381,48 @@ impl Session {
             }
             "pmi.add_view" => {
                 let p: AddView = args(params)?;
-                let n = of_model::geom::DVec3::from_array(p.normal);
-                let u = of_model::geom::DVec3::from_array(p.up);
-                if n.length() < 1e-9 || u.length() < 1e-9 || n.cross(u).length() < 1e-6 {
-                    return Err(RpcError::params("the normal and up directions must differ"));
-                }
+                let (normal, up) = view_frame(p.normal, p.up)?;
                 let mut pmi = self.model().doc.pmi.clone();
                 let id = pmi.take_id();
                 pmi.views.push(AnnotationView {
                     id,
                     name: p.name,
-                    normal: n.normalize().to_array(),
-                    up: (u - n.normalize() * u.dot(n.normalize()))
-                        .normalize()
-                        .to_array(),
+                    normal,
+                    up,
                     plane: p.plane,
                 });
                 let mut v = self.pmi_changed(pmi)?;
                 v["created"] = json!(id);
                 Ok(v)
+            }
+            "pmi.update_view" => {
+                let p: UpdateView = args(params)?;
+                let mut pmi = self.model().doc.pmi.clone();
+                if p.id <= of_model::pmi::STANDARD_VIEWS {
+                    return Err(RpcError::params(
+                        "the standard annotation views can't change",
+                    ));
+                }
+                let v = pmi
+                    .views
+                    .iter_mut()
+                    .find(|v| v.id == p.id)
+                    .ok_or_else(|| RpcError::params(format!("no annotation view {}", p.id)))?;
+                if let Some(name) = p.name {
+                    if name.trim().is_empty() {
+                        return Err(RpcError::params("a view needs a name"));
+                    }
+                    v.name = name.trim().to_string();
+                }
+                match (p.normal, p.up) {
+                    (Some(n), Some(u)) => (v.normal, v.up) = view_frame(n, u)?,
+                    (None, None) => {}
+                    _ => return Err(RpcError::params("give the normal and up together")),
+                }
+                if let Some(plane) = p.plane {
+                    v.plane = plane;
+                }
+                self.pmi_changed(pmi)
             }
             _ => Err(RpcError::new(
                 RpcError::METHOD_NOT_FOUND,

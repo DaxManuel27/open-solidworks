@@ -669,7 +669,7 @@ pub fn evaluate(pmi: &Pmi, state: &State, units: Units) -> PmiState {
             },
         );
     }
-    let views = pmi.all_views();
+    let views = current_views(pmi, state);
     let mut stack: BTreeMap<Option<u32>, Vec<[f64; 4]>> = BTreeMap::new();
     let annotations = pmi
         .annotations
@@ -682,6 +682,36 @@ pub fn evaluate(pmi: &Pmi, state: &State, units: Units) -> PmiState {
         views,
         text_height,
     }
+}
+
+/// Every annotation view, with a custom view made on a plane or planar face
+/// turned to follow it as the model changes. Its up direction stays as
+/// close as it can to the one it was made with. A view whose plane is gone
+/// keeps its last direction.
+pub fn current_views(pmi: &Pmi, state: &State) -> Vec<AnnotationView> {
+    let mut views = pmi.all_views();
+    for v in &mut views {
+        let Some(r) = &v.plane else { continue };
+        let Ok(plane) = resolve(state, r).and_then(|x| x.plane()) else {
+            continue;
+        };
+        let mut n = plane.normal.normalize_or_zero();
+        if n == DVec3::ZERO {
+            continue;
+        }
+        let was = DVec3::from_array(v.normal);
+        if n.dot(was) < 0.0 {
+            n = -n;
+        }
+        let up = DVec3::from_array(v.up);
+        let mut u = up - n * up.dot(n);
+        if u.length() < 1e-6 {
+            u = n.cross(plane.x_dir);
+        }
+        v.normal = arr(n);
+        v.up = arr(u.normalize_or(DVec3::Y));
+    }
+    views
 }
 
 fn annotation(
