@@ -1155,7 +1155,6 @@ export type Configuration = {
   /** Existing configuration ID from `configurations.items`. */
   id: number
   name: string
-  additionalProperties?: unknown
   /** Parameter key to formula; null stops inheriting the base equation. */
   equations?: Record<string, string | null>
   material?: MaterialOverride
@@ -3693,7 +3692,6 @@ export type HoleStandard = 'iso' | 'ansi'
 
 /** What an inserted part brings in. */
 export type InsertTransfer = {
-  additionalProperties?: unknown
   material?: boolean
   /** Custom properties (the part's own win where both define one). */
   properties?: boolean
@@ -3933,7 +3931,6 @@ export type Material = {
   name: string
   /** kg/m³. */
   density: number
-  additionalProperties?: unknown
   /** Library appearance shown on faces with no appearance of their own. */
   appearance?: string | null
   /** Library category, such as `Steel` or `Plastics`. */
@@ -4585,6 +4582,7 @@ export type Region =
     type: 'notes'
     /** Sheet mm from the bottom-left corner: `x0, y0, x1, y1`. */
     rect: [number, number, number, number]
+    title?: string
   }
   | {
     type: 'properties'
@@ -5621,6 +5619,8 @@ export interface ToolArgs {
     template?: string | null
     /** A template given in full, as the template editor holds it, instead. */
     template_data?: Template3d | null
+    /** Document title; the file name when omitted. */
+    title?: string | null
     /**
      * 3D view IDs in page order; the views marked for publishing when
      * omitted, or front, top and isometric when there are none.
@@ -5959,7 +5959,6 @@ export interface ToolArgs {
      * `{param:f2.end1.depth}`. Null removes one.
      */
     properties: Record<string, Property | null>
-    additionalProperties?: unknown
     /** `full` returns the untrimmed result; the default `summary` omits bulky snapshot fields. */
     detail?: 'summary' | 'full'
   }
@@ -6569,7 +6568,6 @@ export interface ToolArgs {
      * ...); null removes one.
      */
     properties: Record<string, string | null>
-    additionalProperties?: unknown
     /** `full` returns the untrimmed result; the default `summary` omits bulky snapshot fields. */
     detail?: 'summary' | 'full'
   }

@@ -414,7 +414,7 @@ run `cargo run -p openforge -- generate` instead. -->
 | `update_3d_view` | `display.view3d.update` | edit (draft) | `id`, `annotation_view?`, `annotations?`, `configuration?`, `detail?`, `hidden?`, `name?`, `pose?`, `publish?`, `section?`, `style?`, `thumbnail?` |
 | `delete_3d_views` | `display.view3d.delete` | edit (draft) | `ids`, `detail?` |
 | `reorder_3d_views` | `display.view3d.reorder` | edit (draft) | `ids`, `detail?` |
-| `publish_3d_pdf` | `publish.pdf` | file/session (not in drafts) | `path`, `attach_step?`, `detail?`, `notes?`, `poster?`, `template?`, `template_data?`, `views?` |
+| `publish_3d_pdf` | `publish.pdf` | file/session (not in drafts) | `path`, `attach_step?`, `detail?`, `notes?`, `poster?`, `template?`, `template_data?`, `title?`, `views?` |
 | `pdf_templates` | `publish.templates` | read | `detail?` |
 | `read_pdf_template` | `publish.template.read` | read | `path`, `detail?` |
 | `save_pdf_template` | `publish.template.save` | file/session (not in drafts) | `path`, `template`, `detail?` |
@@ -450,7 +450,7 @@ run `cargo run -p openforge -- generate` instead. -->
 | `weldment_profiles` | `weldment.profiles` | read | `detail?`, `family?`, `size?` |
 | `sheet_metal_gauges` | `sheet_metal.gauges` | read | `detail?`, `table?` |
 | `sheet_metal_info` | `doc.sheet_metal` | read | `detail?`, `outline?` |
-| `set_part_properties` | `doc.properties.set` | edit (draft) | `properties`, `additionalProperties?`, `detail?` |
+| `set_part_properties` | `doc.properties.set` | edit (draft) | `properties`, `detail?` |
 | `set_dimension_display` | `doc.dimension_display.set` | edit (draft) | `key`, `detail?`, `name?`, `show?` |
 | `import` | `import` | file/session (not in drafts) | `path`, `detail?`, `mesh?`, `pmi?` |
 | `analysis` | `doc.analysis` | read | `analysis`, `detail?` |
@@ -508,7 +508,7 @@ run `cargo run -p openforge -- generate` instead. -->
 | `set_drafting_standard` | `drawing.standard.set` | file/session (not in drafts) | `detail?`, `load?`, `save?`, `standard?` |
 | `export_drawing` | `drawing.export` | file/session (not in drafts) | `path`, `detail?`, `dxf_version?`, `monochrome?`, `per_sheet?`, `sheets?` |
 | `delete_annotations` | `drawing.annotation.delete` | file/session (not in drafts) | `ids`, `detail?` |
-| `set_drawing_properties` | `drawing.properties.set` | file/session (not in drafts) | `properties`, `additionalProperties?`, `detail?` |
+| `set_drawing_properties` | `drawing.properties.set` | file/session (not in drafts) | `properties`, `detail?` |
 
 #### Sketch operations (`edit_sketch` `op`)
 

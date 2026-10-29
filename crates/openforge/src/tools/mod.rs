@@ -546,8 +546,15 @@ fn normalize(value: &mut Value, defs: &Map<String, Value>) {
             if o.contains_key("properties") && !o.contains_key("additionalProperties") {
                 o.insert("additionalProperties".into(), false.into());
             }
-            for v in o.values_mut() {
-                normalize(v, defs);
+            for (k, v) in o.iter_mut() {
+                match (k.as_str(), v) {
+                    // Maps from names to schemas: the names are parameters
+                    // (`title`, `format`, `properties`), not keywords.
+                    ("properties" | "patternProperties" | "$defs", Value::Object(m)) => {
+                        m.values_mut().for_each(|s| normalize(s, defs));
+                    }
+                    (_, v) => normalize(v, defs),
+                }
             }
         }
         Value::Array(a) => a.iter_mut().for_each(|v| normalize(v, defs)),
@@ -1216,8 +1223,15 @@ mod tests {
             Value::Object(o) => {
                 out.push((path.clone(), value));
                 for (k, v) in o {
-                    if k != "examples" && k != "default" {
-                        walk(v, format!("{path}/{k}"), out);
+                    match (k.as_str(), v) {
+                        ("examples" | "default", _) => {}
+                        // Names to schemas: walk the schemas, not the map.
+                        ("properties" | "patternProperties" | "$defs", Value::Object(m)) => {
+                            for (name, s) in m {
+                                walk(s, format!("{path}/{k}/{name}"), out);
+                            }
+                        }
+                        _ => walk(v, format!("{path}/{k}"), out),
                     }
                 }
             }
