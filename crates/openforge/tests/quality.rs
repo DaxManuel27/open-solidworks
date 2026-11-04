@@ -324,6 +324,73 @@ fn pmi_round_trips_over_rpc() {
 }
 
 #[test]
+fn annotations_move_between_views_and_flip() {
+    let mut core = Core::start();
+    rounded_block(&mut core);
+    let note = core.ok(
+        "pmi.add_annotation",
+        json!({"annotation": {"type": "note", "text": "DEBURR"}, "view": 1}),
+    )["created"]
+        .as_u64()
+        .unwrap();
+    // A custom view on the top plane; the note moves into it, flipped.
+    let view = core.ok(
+        "pmi.add_view",
+        json!({"name": "Top A", "normal": [0, 1, 0], "up": [0, 0, -1], "plane": {"type": "top_plane"}}),
+    )["created"]
+        .as_u64()
+        .unwrap();
+    core.ok(
+        "pmi.update_annotation",
+        json!({"id": note, "view": view, "flipped": true}),
+    );
+    let s = core.ok("pmi.state", json!({}));
+    let a = &s["annotations"][0];
+    assert_eq!(
+        (a["view"].as_u64(), a["normal"].clone()),
+        (Some(view), json!([0.0, 1.0, 0.0]))
+    );
+    assert_eq!(a["annotation"]["flipped"], true);
+    // Rename and turn the view; standard views and half a frame are refused.
+    core.ok("pmi.update_view", json!({"id": view, "name": "Top B"}));
+    let s = core.ok("pmi.state", json!({}));
+    assert!(
+        s["views"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|v| v["name"] == "Top B")
+    );
+    for bad in [
+        json!({"id": 1, "name": "Mine"}),
+        json!({"id": view, "normal": [1, 0, 0]}),
+        json!({"id": view, "name": " "}),
+        json!({"id": 99, "name": "Nope"}),
+    ] {
+        let r = core.send("pmi.update_view", bad.clone());
+        assert!(core.wait(r).get("error").is_some(), "{bad}");
+    }
+    core.ok(
+        "pmi.update_view",
+        json!({"id": view, "normal": [1, 0, 0], "up": [0, 1, 1], "plane": null}),
+    );
+    let s = core.ok("pmi.state", json!({}));
+    let v = s["views"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|v| v["id"] == view)
+        .unwrap()
+        .clone();
+    assert_eq!(v["normal"], json!([1.0, 0.0, 0.0]));
+    assert!(v.get("plane").is_none_or(Value::is_null));
+    // Deleting the view leaves its annotations unassigned.
+    core.ok("pmi.delete", json!({"ids": [view]}));
+    let s = core.ok("pmi.state", json!({}));
+    assert!(s["annotations"][0]["view"].is_null());
+}
+
+#[test]
 fn auto_tolerance_fully_constrains_and_undoes() {
     let mut core = Core::start();
     rounded_block(&mut core);
@@ -439,6 +506,53 @@ fn publishes_a_3d_pdf_with_views_pmi_and_step() {
         );
     }
     let before = core.ok("doc.info", json!({}))["revision"].clone();
+    // The preview shows the page as it will print: view buttons, notes and
+    // title, with the model and image areas for the editor to draw.
+    let t = core.ok("publish.templates", json!({}))["templates"][1]["template"].clone();
+    let r = core.ok(
+        "publish.preview",
+        json!({"template": "Model, views and notes", "notes": ["DEBURR"], "title": "Block"}),
+    );
+    assert_eq!(r["views"], json!(["Isometric", "Front", "Top"]), "{r}");
+    let model_rect = t["regions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["type"] == "model")
+        .unwrap()["rect"]
+        .clone();
+    assert_eq!(r["model"], model_rect);
+    assert_eq!(
+        (r["width"].as_f64(), r["height"].as_f64()),
+        (Some(420.0), Some(297.0))
+    );
+    let texts: Vec<&str> = r["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|i| i["prim"]["text"].as_str())
+        .collect();
+    for want in ["DEBURR", "Block", "Front", "Top", "Isometric"] {
+        assert!(texts.contains(&want), "{want} in {texts:?}");
+    }
+    // An edited template is previewed as given, and a bad one is refused.
+    let mut edited = t.clone();
+    edited["regions"].as_array_mut().unwrap().push(json!({
+        "type": "text", "rect": [10, 290, 100, 296], "text": "$PRP:\"Maker\"",
+    }));
+    core.ok("publish.preview", json!({"template_data": edited}));
+    let mut bad = t.clone();
+    bad["regions"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"type": "frame", "rect": [400, 10, 500, 20]}));
+    let e = core.send("publish.preview", json!({"template_data": bad}));
+    assert!(
+        core.wait(e)["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("off the page")
+    );
     let path = dir.join("block.pdf");
     let r = core.ok(
         "publish.pdf",

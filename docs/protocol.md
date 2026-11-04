@@ -66,6 +66,8 @@ clear edit state and rebuild from the base document with that variant's override
 | `measure`, `mass_properties` | `{refs}` or `{}`; active configuration geometry/material |
 | `import`, `export` | `{path}`; export also accepts `format` and optional `configuration` ID |
 | `hole.sizes`, `hole.dims`, `materials.list`, `units.parse` | Existing size/material/unit utilities |
+| `publish.preview` | `{template?, template_data?, views?, notes?, title?}` as `publish.pdf`; the 3D PDF page laid out without tessellating, for the template editor: `{width, height, items, model, images, views}` with `items` as `drawing.render` gives them, the model and fitted image rectangles in sheet mm, and the view button names. Parts and assemblies; reads only |
+| `publish.image.read` | `{path}`; a PNG or JPEG (8 MB at most) as `{data, width, height}`, `data` base64, for a template's image region. Needs no document |
 
 Invalid parameters use JSON-RPC error `-32602`, unknown methods `-32601` and
 operation failures code `1`; errors may carry `data: {code, path?, allowed?}` with a
@@ -422,6 +424,7 @@ run `cargo run -p openforge -- generate` instead. -->
 | `tolerance_status` | `pmi.status` | read | `detail?` |
 | `pmi_settings` | `pmi.settings` | edit (draft) | `settings`, `detail?` |
 | `add_annotation_view` | `pmi.add_view` | edit (draft) | `name`, `normal`, `up`, `detail?`, `plane?` |
+| `update_annotation_view` | `pmi.update_view` | edit (draft) | `id`, `detail?`, `name?`, `normal?`, `plane?`, `up?` |
 | `compare_parts` | `doc.compare` | read | `path`, `detail?` |
 | `new_sketch` | `sketch.new` | edit (draft) | `plane`, `detail?` |
 | `edit_sketch` | `sketch.edit` | edit (draft) | `id`, `op`, `detail?` |

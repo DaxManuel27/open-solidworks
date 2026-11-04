@@ -583,6 +583,15 @@ pub fn from_step(items: &[StepPmi], state: &State, pmi: &mut Pmi) -> Imported {
                     skip(&mut out, "it isn't tied to any face");
                     continue;
                 };
+                // A frame on a pattern reads "3X" above it, as the scheme writes it.
+                let above = match &target {
+                    Target::Feature { id } => pmi
+                        .feature(*id)
+                        .filter(|f| f.pattern.is_some() && f.members.len() > 1)
+                        .map(|f| format!("{}X", f.members.len()))
+                        .unwrap_or_default(),
+                    _ => String::new(),
+                };
                 let modifiers = match it.modifier {
                     1 => vec![Modifier::Mmc],
                     2 => vec![Modifier::Lmc],
@@ -604,7 +613,7 @@ pub fn from_step(items: &[StepPmi], state: &State, pmi: &mut Pmi) -> Imported {
                             })
                             .collect(),
                     }],
-                    above: String::new(),
+                    above,
                 }
             }
             (DATUM, _) if it.target > 0 => {
@@ -715,7 +724,9 @@ fn feature_for(
     Some(id)
 }
 
-/// A tolerance or datum target: the face itself, or a feature for several.
+/// A tolerance or datum target: the feature with exactly these faces (a
+/// recognised hole, say, so it anchors on its axis as it did before export),
+/// else the face itself, or a new feature for several.
 fn multi(
     pmi: &mut Pmi,
     made: &mut BTreeMap<Vec<u32>, u32>,
@@ -723,6 +734,11 @@ fn multi(
     face: &dyn Fn(u32) -> Option<Ref>,
     faces: &[u32],
 ) -> Option<Target> {
+    let mut key = faces.to_vec();
+    key.sort_unstable();
+    if let Some(id) = made.get(&key) {
+        return Some(Target::Feature { id: *id });
+    }
     match faces {
         [] => None,
         [one] => face(*one).map(|reference| Target::Topology { reference }),

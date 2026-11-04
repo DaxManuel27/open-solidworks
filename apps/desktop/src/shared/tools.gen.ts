@@ -5685,6 +5685,19 @@ export interface ToolArgs {
     /** The plane or face it follows. */
     plane?: Ref | null
   }
+  /** Rename a custom annotation view, turn it (normal and up together) or change the plane it follows (null to stop following one). A view on a plane or planar face turns with it when the model changes. Delete views with delete_pmi. */
+  update_annotation_view: {
+    /** A custom annotation view's ID; the standard ones can't change. */
+    id: number
+    /** `full` returns the untrimmed result; the default `summary` omits bulky snapshot fields. */
+    detail?: 'summary' | 'full'
+    name?: string | null
+    /** New normal toward the viewer and up on screen, given together. */
+    normal?: [number, number, number] | null
+    /** The plane or face it follows; `null` stops following one. */
+    plane?: Ref | null
+    up?: [number, number, number] | null
+  }
   /** Compare the open part with another .ofp: changed custom properties, material and units; added, deleted and modified features; volume, area and face counts with the volume only in each; and `pmi`: annotations added, removed or changed from the other part to this one, with the values that changed (matched by the faces they control). */
   compare_parts: {
     /** The other `.ofp` file. */
@@ -6612,6 +6625,7 @@ export const TOOL_METHODS = {
   tolerance_status: 'pmi.status',
   pmi_settings: 'pmi.settings',
   add_annotation_view: 'pmi.add_view',
+  update_annotation_view: 'pmi.update_view',
   compare_parts: 'doc.compare',
   new_sketch: 'sketch.new',
   edit_sketch: 'sketch.edit',
@@ -6738,6 +6752,7 @@ export const TOOL_EXAMPLES: { [K in ToolName]: ToolArgs[K][] } = {
   tolerance_status: [{}],
   pmi_settings: [{"settings":{"general":{"class":"fine","type":"iso2768"},"standard":"iso"}}],
   add_annotation_view: [{"name":"Section A","normal":[0,0,1],"up":[0,1,0]}],
+  update_annotation_view: [{"id":5,"name":"Section B"}, {"id":5,"normal":[1,0,0],"plane":null,"up":[0,0,1]}],
   compare_parts: [{"path":"other.ofp"}],
   new_sketch: [{"plane":{"type":"front_plane"}}, {"plane":{"name":"2.end","type":"face"}}],
   edit_sketch: [{"id":3,"op":{"a":[5,5],"b":[20,15],"op":"rectangle"}}, {"id":3,"op":{"center":{"at":[45,20]},"op":"add_circle","radius":4}}, {"id":3,"op":{"a":{"id":3},"b":{"at":[10,30]},"op":"add_line"}}, {"id":3,"op":{"at":[50,30],"op":"add_point"}}, {"id":3,"op":{"a":[10,30],"b":[25,30],"op":"slot","width":4}}, {"id":3,"op":{"center":[45,30],"op":"polygon","sides":6,"vertex":[48,30]}}, {"id":3,"op":{"constraint":{"a":1,"b":3,"type":"horizontal_points"},"op":"constraint"}}, {"id":3,"op":{"constraint":{"a":0,"b":1,"type":"horizontal_distance","value":0},"op":"dimension","value":30}}, {"id":3,"op":{"id":4,"op":"set_value","value":12}}, {"id":3,"op":{"ids":[3],"op":"delete"}}],

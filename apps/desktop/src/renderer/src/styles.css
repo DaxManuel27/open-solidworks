@@ -1167,3 +1167,299 @@ table.results.tensor td {
 .view-card.capture span {
   font-size: 22px;
 }
+
+/* ---- Publish to 3D PDF ---- */
+
+.field-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.field-stack > span {
+  color: var(--muted);
+}
+
+.publish-preview {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+
+.publish-preview .page-canvas {
+  box-shadow: 0 1px 4px rgb(0 0 0 / 25%);
+}
+
+.publish-view {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.publish-view img,
+.publish-view-empty {
+  width: 48px;
+  height: 30px;
+  object-fit: cover;
+  border-radius: 2px;
+  border: 1px solid var(--line);
+  background: linear-gradient(var(--viewport-top), var(--viewport-bottom));
+}
+
+.publish-progress {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 10px;
+}
+
+.publish-progress > span:first-child {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.page-canvas {
+  position: relative;
+  flex: 0 0 auto;
+  background: #fff;
+}
+
+.page-canvas > canvas,
+.page-canvas > svg {
+  position: absolute;
+  inset: 0;
+}
+
+.page-poster {
+  position: absolute;
+  object-fit: contain;
+  opacity: 0.95;
+  pointer-events: none;
+}
+
+/* ---- 3D PDF template editor ---- */
+
+.tpl-editor {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  color: var(--fg);
+}
+
+.tpl-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
+}
+
+.tpl-name {
+  width: 200px;
+}
+
+.tpl-spacer {
+  flex: 1;
+}
+
+.tpl-bar button.primary {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #fff;
+}
+
+.tpl-body {
+  flex: 1;
+  display: flex;
+  min-height: 0;
+}
+
+.tpl-side {
+  width: 220px;
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  overflow-y: auto;
+  border-right: 1px solid var(--line);
+  background: var(--panel);
+}
+
+.tpl-side.right {
+  width: 260px;
+  overflow-x: hidden;
+  border-right: none;
+  border-left: 1px solid var(--line);
+}
+
+.tpl-section {
+  margin-top: 6px;
+  font-weight: 600;
+}
+
+.tpl-add {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  text-align: left;
+}
+
+.tpl-add.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.tpl-swatch {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  flex: 0 0 auto;
+}
+
+.tpl-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.tpl-list-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 4px;
+  border-radius: 3px;
+  cursor: pointer;
+}
+
+.tpl-list-item .name {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tpl-list-item.selected {
+  background: var(--accent-soft);
+}
+
+.tpl-area {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  overflow: auto;
+}
+
+.tpl-area .page-canvas {
+  box-shadow: 0 2px 10px rgb(0 0 0 / 30%);
+}
+
+.tpl-area.adding svg {
+  cursor: crosshair;
+}
+
+.tpl-region rect {
+  cursor: move;
+}
+
+.tpl-region-label {
+  font-size: 11px;
+  pointer-events: none;
+}
+
+.tpl-handle {
+  fill: #fff;
+  stroke: var(--accent);
+  stroke-width: 1.5;
+}
+
+.tpl-handle-n,
+.tpl-handle-s {
+  cursor: ns-resize;
+}
+
+.tpl-handle-e,
+.tpl-handle-w {
+  cursor: ew-resize;
+}
+
+.tpl-handle-ne,
+.tpl-handle-sw {
+  cursor: nesw-resize;
+}
+
+.tpl-handle-nw,
+.tpl-handle-se {
+  cursor: nwse-resize;
+}
+
+.tpl-props {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.tpl-props-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+}
+
+.tpl-props-head button {
+  margin-left: auto;
+}
+
+.tpl-label {
+  color: var(--muted);
+}
+
+.tpl-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.tpl-mm {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.tpl-mm > span {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.tpl-status {
+  padding: 4px 10px;
+  border-top: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.tpl-status.error {
+  color: var(--danger);
+}
+
+.tpl-side .field {
+  grid-template-columns: 1fr 1.4fr;
+}
+
+.tpl-mm input,
+.tpl-mm select,
+.tpl-props textarea,
+.tpl-props .row input {
+  width: 100%;
+  box-sizing: border-box;
+}

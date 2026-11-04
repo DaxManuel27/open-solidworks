@@ -1358,6 +1358,35 @@ export class Engine {
     return out.toDataURL('image/png').slice('data:image/png;base64,'.length)
   }
 
+  /** A PNG of the model seen from `p`, base64, for a 3D PDF's poster. The
+   * camera is put back afterwards, so the view the user sees never moves. */
+  posterAt(p: CameraPose, width: number, height: number): string {
+    const saved = {
+      q: this.camera.quaternion.clone(),
+      target: this.target.clone(),
+      halfHeight: this.halfHeight,
+      zoom: this.camera.zoom,
+    }
+    const target = v3(p.target)
+    const z = v3(p.position).sub(target).normalize()
+    const x = new THREE.Vector3().crossVectors(v3(p.up), z).normalize()
+    if (x.lengthSq() < 1e-9) x.set(1, 0, 0)
+    const y = new THREE.Vector3().crossVectors(z, x)
+    this.target.copy(target)
+    if (p.height) this.halfHeight = p.height / 2
+    this.camera.zoom = 1
+    this.placeCamera(
+      new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, z)),
+    )
+    const image = this.thumbnail(width, height)
+    this.target.copy(saved.target)
+    this.halfHeight = saved.halfHeight
+    this.camera.zoom = saved.zoom
+    this.placeCamera(saved.q)
+    this.requestRender()
+    return image
+  }
+
   view(name: ViewName, plane?: PlaneData): void {
     const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z)
     switch (name) {

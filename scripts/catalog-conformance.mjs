@@ -3691,6 +3691,158 @@ check('12 Scale (shrinkage factor)', 'shrinkage scales by the material allowance
   else expect((await volume()) > 8000, 'scaled up')
 })
 
+// 16 Tolerancing and MBD: views and MBD output (P7.5)
+/** A 120 × 80 × 15 plate with three Ø6 holes, toleranced by the auto scheme. */
+async function mbdPlate() {
+  await fresh()
+  const base = await sketch(front, [rect([0, 0], [120, 80])])
+  await call('feature.add', {
+    feature: { type: 'extrude', sketch: base.id, end1: { type: 'blind', depth: 15 } },
+  })
+  const holes = await sketch(
+    front,
+    [20, 40, 60].map((x) => circle([x, 60], 3)),
+  )
+  await call('feature.add', {
+    feature: { type: 'extrude', sketch: holes.id, cut: true, end1: { type: 'through_all' } },
+  })
+  await call('pmi.recognize')
+  await call('pmi.auto_scheme')
+  return call('pmi.state')
+}
+const PLATE_POSES = {
+  Isometric: { position: [260, 240, 220], target: [60, 40, 7.5], up: [0, 0, 1], height: 140 },
+  Front: { position: [60, 40, 300], target: [60, 40, 7.5], up: [0, 1, 0], height: 100 },
+  Top: { position: [60, 300, 7.5], target: [60, 40, 7.5], up: [0, 0, -1], height: 140 },
+}
+/** An annotation's content, as `pmi.update_annotation` takes it. */
+const kindOf = (a) => {
+  const kind = { ...a.annotation }
+  for (const k of ['id', 'view', 'at', 'hidden', 'flipped']) delete kind[k]
+  return kind
+}
+
+check(
+  '16 Annotation views',
+  'annotations move between views, hide and flip; the standard views stay',
+  async () => {
+    const s = await mbdPlate()
+    const names = s.views.map((v) => v.name)
+    for (const want of ['Front', 'Top', 'Right', 'Isometric'])
+      expect(names.includes(want), `${want} in ${names}`)
+    const a = s.annotations.find((x) => x.kind === 'size')
+    await call('pmi.update_annotation', { id: a.id, view: 2, hidden: true, flipped: true })
+    const b = (await call('pmi.state')).annotations.find((x) => x.id === a.id)
+    expect(b.view === 2 && b.hidden === true, `view ${b.view}, hidden ${b.hidden}`)
+    expect(b.annotation.flipped === true, 'flipped')
+  },
+)
+
+check('16 3D views (MBD)', '3D views and annotation views survive save and reopen', async () => {
+  await mbdPlate()
+  for (const [name, pose] of Object.entries(PLATE_POSES))
+    await call('display.view3d.add', { name, pose, annotation_view: name === 'Front' ? 1 : null })
+  const path = join(tmp, 'c16-views.ofp')
+  await call('doc.save', { path })
+  await fresh()
+  await call('doc.open', { path })
+  const views = (await call('doc.info')).display.views3d
+  expect(views.map((v) => v.name).join() === 'Isometric,Front,Top', 'three views')
+  near(views[1].pose.position[2], 300, 1e-9, 'front camera')
+  expect(views[1].annotation_view === 1, 'front shows its annotation view')
+})
+
+check(
+  '16 Publish to STEP 242 with PMI',
+  'AP242 export re-imports with the same dimensions and frames, none dangling',
+  async () => {
+    const before = await mbdPlate()
+    await call('display.view3d.add', { name: 'Front', pose: PLATE_POSES.Front, annotation_view: 1 })
+    const path = join(tmp, 'c16-plate.step')
+    const out = await call('export', { path })
+    const written = out.pmi.written
+    expect(written > 0, 'PMI written')
+    expect(out.pmi.views === 1, `${out.pmi.views} saved views`)
+    await fresh()
+    const r = await call('import', { path })
+    expect(r.pmi_import.skipped.length === 0, JSON.stringify(r.pmi_import.skipped))
+    const after = await call('pmi.state')
+    expect(after.annotations.length === written, `${after.annotations.length} != ${written}`)
+    expect(
+      after.annotations.every((a) => !a.dangling),
+      'none dangling',
+    )
+    const texts = (s) =>
+      s.annotations
+        .filter((a) => a.kind === 'size' || a.kind === 'gtol')
+        .map((a) => `${a.kind} ${a.text} ${JSON.stringify(a.rows)}`)
+        .sort()
+        .join('\n')
+    expect(texts(after) === texts(before), `before\n${texts(before)}\nafter\n${texts(after)}`)
+  },
+)
+
+check('16 Import PMI', 'STEP AP242 PMI and saved views import onto the body', async () => {
+  const path = join(tmp, 'c16-plate.step')
+  if (!existsSync(path)) throw new Failure('needs the STEP 242 check first')
+  await fresh()
+  const r = await call('import', { path })
+  expect(r.display.views3d.length === 1, 'the saved view')
+  expect(r.display.views3d[0].annotations.length > 0, 'with its annotations')
+  const s = await call('pmi.state')
+  expect(s.features.length > 0, 'features recognised on the import')
+})
+
+check('16 3D PMI compare', 'two plate versions differ by one changed tolerance', async () => {
+  const s = await mbdPlate()
+  const older = join(tmp, 'c16-older.ofp')
+  await call('doc.save', { path: older })
+  const size = s.annotations.find((a) => a.kind === 'size')
+  const kind = kindOf(size)
+  await call('pmi.update_annotation', {
+    id: size.id,
+    annotation: { ...kind, tolerance: { type: 'symmetric', value: 0.3 } },
+  })
+  const r = await call('doc.compare', { path: older })
+  const changed = r.pmi.filter((c) => c.change === 'changed')
+  expect(r.pmi.length === 1 && changed.length === 1, JSON.stringify(r.pmi))
+  expect(
+    changed[0].fields.some((f) => f.field === 'tolerance'),
+    JSON.stringify(changed[0].fields),
+  )
+})
+
+check(
+  '16 Publish to 3D PDF with templates',
+  'the default template publishes three 3D views, the BOM and notes',
+  async () => {
+    await mbdPlate()
+    for (const [name, pose] of Object.entries(PLATE_POSES))
+      await call('display.view3d.add', { name, pose })
+    const { templates } = await call('publish.templates')
+    const preview = await call('publish.preview', {
+      template: templates[0].name,
+      notes: ['BREAK SHARP EDGES'],
+    })
+    const texts = preview.items.filter((i) => i.prim.type === 'text').map((i) => i.prim.text)
+    expect(texts.includes('BREAK SHARP EDGES'), 'notes on the page')
+    expect(
+      texts.some((t) => /ITEM/i.test(t)),
+      'a BOM on the page',
+    )
+    const path = join(tmp, 'c16-plate.pdf')
+    const r = await call('publish.pdf', {
+      path,
+      template: templates[0].name,
+      notes: ['BREAK SHARP EDGES'],
+      attach_step: true,
+    })
+    expect(r.views.join() === 'Isometric,Front,Top', `views ${r.views}`)
+    expect(r.attachments.length === 1, 'STEP attached')
+    expect(statSync(path).size > 1000, 'written')
+  },
+)
+
 // ---- run ----
 const results = []
 for (const c of checks) {

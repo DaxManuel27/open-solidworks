@@ -391,6 +391,28 @@ added, removed and changed annotations with the changed values.
 **Drawings.** `ModelItems` gains a PMI source: dimensions and frames are placed in views
 whose direction matches their annotation view.
 
+**Delivered (P7.5).**
+
+- 3D PDF writes the model as U3D (ECMA-363), the fallback named in the decisions, rather than
+  PRC: the U3D writer (`of-drawing/src/u3d.rs`) is checked against the reference decoder in
+  tests, and every Acrobat-family reader shows it. The rest of the decision stands: named
+  views, PMI as markup linked to views, pages from the drawing layout engine and a poster.
+- A 3D view stores its section (`View3d.section`). Showing it in the viewport waits for the
+  section view of P7.8, which registers with `apps/desktop/src/renderer/src/viewport/view-section.ts`
+  (`registerViewSection`): the 3D Views tab then captures and applies sections with no other
+  change. 3D PDF reports a view's section as not included.
+- Acceptance tests: `of-model/tests/pmi.rs` (views survive save and reopen; AP242 round trip
+  with the same datums, frames and dimensions on the same faces; NIST CTC 01–03 with
+  `OPENFORGE_NIST_DIR`; PMI compare reports one changed tolerance),
+  `of-drawing/tests/publish.rs` (the default template shows three 3D views, the BOM and
+  notes), `of-drawing/tests/annotations.rs` (Model Items imports the plate's PMI),
+  `openforge/tests/quality.rs` (publish, STEP and views over RPC), the area 16 conformance
+  checks for these rows (`pnpm conformance "16 "`) and the desktop smoke area
+  `OPENFORGE_SMOKE_ONLY=publish`.
+- Manual check, not yet done: open a published 3D PDF in Adobe Acrobat Reader and confirm the
+  model, the view buttons and each view's annotations. Record the reader version and platform
+  in the status document.
+
 ## P7.6 — Appearances, decals and materials link
 
 **Appearance resolution.** For each face: its face assignment, else its feature's, else its
@@ -514,7 +536,8 @@ catalog row.
 
 **Smoke.** Two desktop scenarios:
 
-- `scripts/mbd-smoke.mjs`: recognise, auto scheme, status, 3D view, publish 3D PDF.
+- `scripts/mbd-smoke.mjs`: recognise, auto scheme, status, 3D view; `scripts/publish-smoke.mjs`:
+  publish 3D PDF and the template editor.
 - `scripts/visuals-smoke.mjs`: appearance, decal, scene, realistic display, a small render,
   and section view.
 

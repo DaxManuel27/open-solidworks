@@ -259,7 +259,7 @@ impl Session {
     fn for_assembly(method: &str) -> bool {
         method.starts_with("asm.")
             || method.starts_with("display.")
-            || method == "publish.pdf"
+            || matches!(method, "publish.pdf" | "publish.preview")
             || matches!(
                 method,
                 "doc.info"
@@ -286,6 +286,7 @@ impl Session {
                 | "assistant.tools"
                 | "publish.templates"
                 | "publish.template.read"
+                | "publish.image.read"
                 | "publish.template.save"
         )
     }

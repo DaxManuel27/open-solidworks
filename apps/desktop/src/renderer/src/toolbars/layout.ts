@@ -345,6 +345,10 @@ export const pmiGroups: CommandGroup[] = [
     label: 'Views',
     columns: [[{ command: 'annotationView' }, { command: 'pmiSettings' }]],
   },
+  {
+    label: 'Publish',
+    columns: [[{ command: 'publish3dPdf', variant: 'large' }], [{ command: 'pdfTemplate' }]],
+  },
 ]
 export const assemblyGroups: CommandGroup[] = [
   {
@@ -433,6 +437,7 @@ export const assemblyEvaluateGroups: CommandGroup[] = [
     columns: [
       [{ command: 'export', variant: 'large' }],
       [{ command: 'makeDrawing', variant: 'large' }],
+      [{ command: 'publish3dPdf', variant: 'large' }],
     ],
   },
 ]

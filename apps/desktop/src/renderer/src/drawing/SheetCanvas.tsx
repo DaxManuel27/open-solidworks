@@ -6,7 +6,7 @@ import type { Item, P2, Prim, Sheet, SheetRender } from './types'
 import { paperSize } from './types'
 
 /** Dash patterns in mm of paper, as the core writes them (ISO 128-20). */
-const DASHES: Record<string, number[]> = {
+export const DASHES: Record<string, number[]> = {
   continuous: [],
   hidden: [3, 1.5],
   center: [8, 1.5, 0.5, 1.5],
@@ -148,7 +148,12 @@ function shift(prim: Prim, d: P2): Prim {
   }
 }
 
-function drawPrim(ctx: CanvasRenderingContext2D, prim: Prim, toPx: (p: P2) => P2, zoom: number) {
+export function drawPrim(
+  ctx: CanvasRenderingContext2D,
+  prim: Prim,
+  toPx: (p: P2) => P2,
+  zoom: number,
+) {
   switch (prim.type) {
     case 'line': {
       const a = toPx(prim.a)

@@ -2,7 +2,7 @@
 
 Detailed specs for [catalog section 19](../solidworks-feature-catalog.md#19-import-and-export). See the [README](README.md) for sources and conventions.
 
-**OpenForge today:** STEP import and export, IGES import and export, STL export. Imported bodies are stored inside the document.
+**OpenForge today:** STEP import and export (with AP242 semantic PMI and saved views from Phase 7), IGES import and export, STL export, drawing PDF and 3D PDF. Imported bodies are stored inside the document.
 
 ## Shared import options
 

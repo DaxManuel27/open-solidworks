@@ -8,6 +8,7 @@ import { useState } from 'react'
 import type { View3dData } from './protocol'
 import { useStore } from './store'
 import { activeEngine } from './viewport/active'
+import { applySection, currentSection } from './viewport/view-section'
 
 const EMPTY: View3dData[] = []
 
@@ -26,22 +27,33 @@ export function ViewsStrip() {
   const capture = async () => {
     const e = activeEngine()
     if (!e) return
-    const r = await run('display.view3d.add', { pose: e.pose(), thumbnail: e.thumbnail() })
+    const r = await run('display.view3d.add', {
+      pose: e.pose(),
+      thumbnail: e.thumbnail(),
+      section: currentSection(),
+    })
     const added = r?.display?.views3d?.at(-1)
     if (added) useStore.setState({ activeView3d: added.id })
   }
   const show = (v: View3dData) => {
     if (active === v.id) {
       useStore.setState({ activeView3d: null })
+      applySection(null)
       return
     }
     activeEngine()?.goToPose(v.pose)
+    applySection(v.section)
     useStore.setState({ activeView3d: v.id })
   }
   const recapture = (v: View3dData) => {
     const e = activeEngine()
     if (!e) return
-    void run('display.view3d.update', { id: v.id, pose: e.pose(), thumbnail: e.thumbnail() })
+    void run('display.view3d.update', {
+      id: v.id,
+      pose: e.pose(),
+      thumbnail: e.thumbnail(),
+      section: currentSection(),
+    })
   }
 
   if (!open)

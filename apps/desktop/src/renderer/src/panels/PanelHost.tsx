@@ -69,6 +69,7 @@ import {
 } from './evaluate'
 import { AutoTolerancePanel, PairTolerancesPanel, StackupPanel, ToleranceStatusPanel } from './mbd'
 import { AnnotationPanel, type AnnotationType, AnnotationViewPanel, PmiSettingsPanel } from './pmi'
+import { PdfTemplatePanel, Publish3dPdfPanel } from './publish'
 import { AdvancedDressupPanel, BoundaryPanel, CurvePanel, SweepLoftPanel } from './advanced'
 import { ConfigurationsPanel } from './configurations'
 import { EquationsPanel } from './equations'
@@ -347,6 +348,10 @@ export function PanelHost({ panel }: { panel: Panel }) {
       return <ToleranceStatusPanel key={key} />
     case 'annotation_view':
       return <AnnotationViewPanel key={key} />
+    case 'publish_3d_pdf':
+      return <Publish3dPdfPanel key={key} />
+    case 'pdf_template':
+      return <PdfTemplatePanel key={key} />
     case 'undercut_analysis':
       return <UndercutPanel key={key} />
     case 'deviation_analysis':

@@ -685,6 +685,24 @@ export const commands = {
   ),
   annotationView: analysisPanel('annotation_view', 'Annotation View', 'annotationView', 'nothing'),
   pmiSettings: analysisPanel('pmi_settings', 'PMI Settings', 'options', 'nothing'),
+  publish3dPdf: {
+    label: 'Publish to 3D PDF',
+    icon: 'publish3d',
+    run: (s) => s.openPanel({ type: 'publish_3d_pdf' }),
+    unavailable: (s) =>
+      idlePanel(s) ??
+      (s.assembly
+        ? !s.assembly.components.length
+          ? 'Insert components first'
+          : undefined
+        : ((s.sketch ? 'Exit the sketch first' : undefined) ?? needsReason(s, 'body'))),
+  },
+  pdfTemplate: {
+    label: '3D PDF Template',
+    icon: 'pdfTemplate',
+    run: (s) => s.openPanel({ type: 'pdf_template' }),
+    unavailable: (s) => idlePanel(s) ?? (s.sketch ? 'Exit the sketch first' : undefined),
+  },
   undercutAnalysis: analysisPanel('undercut_analysis', 'Undercut Analysis', 'undercut', 'solid'),
   deviationAnalysis: analysisPanel('deviation_analysis', 'Deviation Analysis', 'deviation', 'mesh'),
   compareBodies: analysisPanel('compare_bodies', 'Body Compare', 'compareBodies', 'body'),

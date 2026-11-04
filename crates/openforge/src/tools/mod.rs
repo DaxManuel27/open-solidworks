@@ -174,6 +174,9 @@ pub const TOOLS: &[Tool] = &[
     tool!("add_annotation_view", "pmi.add_view", crate::pmi::AddView, read_only: false, draft: true,
         "Add a custom annotation view: a plane annotations lie in, by its normal toward the viewer and its up direction.",
         [{"name": "Section A", "normal": [0, 0, 1], "up": [0, 1, 0]}]),
+    tool!("update_annotation_view", "pmi.update_view", crate::pmi::UpdateView, read_only: false, draft: true,
+        "Rename a custom annotation view, turn it (normal and up together) or change the plane it follows (null to stop following one). A view on a plane or planar face turns with it when the model changes. Delete views with delete_pmi.",
+        [{"id": 5, "name": "Section B"}, {"id": 5, "normal": [1, 0, 0], "up": [0, 0, 1], "plane": null}]),
     tool!("compare_parts", "doc.compare", crate::evaluate::CompareParams, read_only: true, draft: true,
         "Compare the open part with another .ofp: changed custom properties, material and units; added, deleted and modified features; volume, area and face counts with the volume only in each; and `pmi`: annotations added, removed or changed from the other part to this one, with the values that changed (matched by the faces they control).",
         [{"path": "other.ofp"}]),
@@ -1046,6 +1049,14 @@ mod tests {
         ) {
             let mut s = example_part();
             s.handle("display.view3d.add", json!({ "pose": {"position": [150, -150, 150], "target": [0, 0, 0], "up": [0, 0, 1], "height": 120} })).unwrap();
+            s
+        } else if method == "pmi.update_view" {
+            let mut s = example_part();
+            s.handle(
+                "pmi.add_view",
+                json!({ "name": "Section A", "normal": [0, 0, 1], "up": [0, 1, 0] }),
+            )
+            .unwrap();
             s
         } else if method == "pmi.update_annotation" || method == "pmi.delete" {
             let mut s = example_part();
