@@ -549,12 +549,12 @@ A complete inventory of SOLIDWORKS functionality, grouped by area, to scope Open
 | Show tolerance status | Shows under- and fully-toleranced features | |
 | DimXpert in assemblies and auto pair tolerance | Assembly tolerancing | |
 | TolAnalyst | Tolerance stack-up analysis | |
-| 3D views (MBD) | Saved annotated views | |
-| Annotation views | Orientations for 3D annotations | |
-| Publish to 3D PDF with templates | Drawing-free documentation | |
-| Publish to STEP 242 with PMI | Model-based definition export | |
-| 3D PMI compare | Compares annotations between versions | |
-| Import PMI | Reads PMI from other CAD files | |
+| 3D views (MBD) | Saved annotated views | ◐ Phase 7: capture, update, delete and show from the 3D Views tab; sections stored, drawn once the section view lands |
+| Annotation views | Orientations for 3D annotations | ✓ Phase 7: standard and custom views that follow their plane; move, hide and flip annotations per view |
+| Publish to 3D PDF with templates | Drawing-free documentation | ◐ Phase 7: U3D model, named views, PMI markup, BOM, notes, properties, images, STEP attachment, template editor; no security settings |
+| Publish to STEP 242 with PMI | Model-based definition export | ✓ Phase 7: semantic PMI on faces, presentation and saved views; unsupported annotations reported |
+| 3D PMI compare | Compares annotations between versions | ✓ Phase 7: added, removed and changed, with the changed values |
+| Import PMI | Reads PMI from other CAD files | ◐ Phase 7: STEP AP242 semantic PMI, datum targets and saved views; native CAD formats deferred |
 
 ## 17. Evaluate and analysis tools
 
@@ -617,7 +617,7 @@ A complete inventory of SOLIDWORKS functionality, grouped by area, to scope Open
 | glTF / GLB | Import and export | |
 | DXF / DWG (2D and 3D) | Import and export | |
 | DXF/DWG import wizard and 2D-to-3D conversion | Turns 2D drawings into sketches and parts | |
-| PDF and 3D PDF | Export | |
+| PDF and 3D PDF | Export | ✓ Drawing PDF (Phase 4); 3D PDF from templates (Phase 7) |
 | eDrawings | Export | |
 | 3D XML, HCG, HOOPS, SMG | Export | |
 | IFC | Import and export | |

@@ -4,7 +4,7 @@ Detailed specs for [catalog section 16](../solidworks-feature-catalog.md#16-tole
 
 Model-based definition (MBD) puts tolerances and annotations on the 3D model instead of a drawing. DimXpert creates the dimensions and tolerances; 3D views and publishing tools share them.
 
-**OpenForge today:** none of these.
+**OpenForge today:** Phase 7 delivers feature recognition, size, location and angle dimensions, datums, datum targets and geometric tolerances on the model, the auto scheme, tolerance status, auto pair tolerance, stack-ups, annotation views, 3D views, STEP AP242 export and import with semantic PMI and saved views, 3D PMI compare, drawings that import PMI as model items, and Publish to 3D PDF with a template editor. 3D PDF security settings and PMI import from native CAD formats are deferred. Section views in 3D views are stored and shown once the viewport section view (P7.8) registers with `viewport/view-section.ts`.
 
 ## DimXpert for parts
 
@@ -54,6 +54,32 @@ Named planes (front, top, right, isometric, unassigned, custom) that annotations
 ## Publish to 3D PDF
 
 Publishes the model with 3D views, tables, images and text to a PDF using templates. Template editor places 3D view areas, tables (BOM, notes), images and properties. Options: include 3D views selected, STEP attachment, security settings.
+
+**OpenForge.** Publish to 3D PDF (Annotations tab; Evaluate in assemblies) and 3D PDF Template.
+
+- The 3D model is U3D (ECMA-363), which every Acrobat-family reader shows, rather than PRC: the
+  plan's fallback, taken because U3D could be checked against the reference decoder in tests.
+  Each 3D view becomes a named PDF view that shows its own annotations, as unlit 3D markup;
+  without 3D views the PDF gets Isometric, Front and Top. A poster drawn from the viewport
+  shows in readers without 3D.
+- A template (`.oft3d`, JSON) is a page with regions: one 3D model (with its opening view and
+  border), view buttons, BOM (columns chosen, custom property columns), notes, properties,
+  images (PNG or JPEG), text with property fields (`$TITLE`, `$FILENAME`, `$DATE`,
+  `$MATERIAL`, `$MASS`, `$PRP:"name"`) and frames. Two built-ins ship: Model and BOM (the
+  default: model, view buttons, BOM, notes and a title block) and Model, views and notes
+  (A3, a large model area).
+- The panel previews the page as it will print with the document's own BOM, properties and
+  view names, and publishes as a job with progress and Cancel. The STEP AP242 attachment
+  carries the same PMI.
+- The template editor covers the window: add regions by dragging or clicking, move and resize
+  them with snapping (Shift 5 mm, Alt 0.1 mm) and arrow-key nudges, edit each region's
+  properties, change paper size and orientation (the layout scales), undo and redo, open and
+  save templates, or hand the edited template straight to the publish panel.
+- Not done: security settings (the PDF writer has no encryption) and section views in the
+  PDF (reported as not included).
+- Manual check for the owner: open a published PDF in Adobe Acrobat Reader and confirm the
+  model, the view buttons and each view's annotations. Automated tests check the PDF and U3D
+  structure only.
 
 ## Publish to STEP 242 with PMI
 
