@@ -620,6 +620,36 @@ fn pmi_round_trips_through_step_ap242() {
         missing.is_empty(),
         "lost or changed: {missing:#?}\nafter {b:#?}"
     );
+    // On the same faces: each annotation anchors where it did, and each
+    // feature it controls covers the same faces (by where they are, as the
+    // imported body names its faces afresh).
+    let placed = |s: &of_model::pmi::evaluate::PmiState| {
+        let mut v: Vec<String> = s
+            .annotations
+            .iter()
+            .filter(|a| a.kind != "note")
+            .map(|a| {
+                let [x, y, z] = a.anchor;
+                format!("{} {x:.2} {y:.2} {z:.2}", a.kind)
+            })
+            .collect();
+        v.sort();
+        v
+    };
+    assert_eq!(placed(&before), placed(&after));
+    let features = |s: &of_model::pmi::evaluate::PmiState| {
+        let mut v: Vec<String> = s
+            .features
+            .iter()
+            .map(|f| {
+                let [x, y, z] = f.anchor;
+                format!("{} {} faces {x:.2} {y:.2} {z:.2}", f.form, f.faces.len())
+            })
+            .collect();
+        v.sort();
+        v
+    };
+    assert_eq!(features(&before), features(&after));
     std::fs::remove_dir_all(&dir).ok();
 }
 
