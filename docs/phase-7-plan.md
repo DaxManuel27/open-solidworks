@@ -406,7 +406,8 @@ whose direction matches their annotation view.
   `OPENFORGE_NIST_DIR`; PMI compare reports one changed tolerance),
   `of-drawing/tests/publish.rs` (the default template shows three 3D views, the BOM and
   notes), `of-drawing/tests/annotations.rs` (Model Items imports the plate's PMI),
-  `openforge/tests/quality.rs` (publish, STEP and views over RPC) and the desktop smoke area
+  `openforge/tests/quality.rs` (publish, STEP and views over RPC), the area 16 conformance
+  checks for these rows (`pnpm conformance "16 "`) and the desktop smoke area
   `OPENFORGE_SMOKE_ONLY=publish`.
 - Manual check, not yet done: open a published 3D PDF in Adobe Acrobat Reader and confirm the
   model, the view buttons and each view's annotations. Record the reader version and platform
