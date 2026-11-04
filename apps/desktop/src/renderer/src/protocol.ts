@@ -825,6 +825,21 @@ export interface View3dData {
   hidden?: string[]
   annotations?: number[]
   annotation_view?: number
+  /** The section shown (see viewport/view-section.ts; drawn once P7.8 lands). */
+  section?: import('../../shared/tools.gen').SectionView | null
   publish: boolean
   thumbnail?: string
+}
+
+/** A 3D PDF page laid out for the template editor, from `publish.preview`. */
+export interface PagePreview {
+  width: number
+  height: number
+  items: import('./drawing/types').Item[]
+  /** Where the 3D model goes, sheet mm `x0, y0, x1, y1`. */
+  model: [number, number, number, number] | null
+  /** Each image region's picture, fitted, in region order. */
+  images: [number, number, number, number][]
+  /** The view buttons' names, opening view first. */
+  views: string[]
 }

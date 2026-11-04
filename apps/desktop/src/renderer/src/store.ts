@@ -83,6 +83,8 @@ export type PanelType =
   | 'auto_tolerance'
   | 'tolerance_status'
   | 'annotation_view'
+  | 'publish_3d_pdf'
+  | 'pdf_template'
   | 'undercut_analysis'
   | 'deviation_analysis'
   | 'compare_bodies'

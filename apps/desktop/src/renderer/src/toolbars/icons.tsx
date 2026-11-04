@@ -177,6 +177,8 @@ const paths = {
   angleDimension: 'M3 20h18 M3 20 15 5 M10 20a7 7 0 0 0-2-5',
   datumTarget: 'M12 3a9 9 0 1 1 0 18 9 9 0 0 1 0-18 M3 12h18 M9 8h6',
   annotationView: 'M3 6h18v12H3z M7 10h6 M7 14h10',
+  publish3d: 'M5 2h10l4 4v16H5z M15 2v4h4 M8 13l4-2 4 2v4l-4 2-4-2z M8 13l4 2 4-2 M12 15v4',
+  pdfTemplate: 'M4 3h16v18H4z M7 6h10v6H7z M4 15h16 M12 15v6',
   undercut: 'M3 20h18V4H3z M3 10h9v6H3 M17 2v6 M15 6l2 2 2-2',
   partingLine: 'm3 9 9-5 9 5v10l-9 3-9-3z M3 14l9 4 9-4',
   shutOff: 'M3 6h18v12H3z M12 12m-3 0a3 3 0 1 0 6 0 3 3 0 1 0-6 0 M9 12h6',
