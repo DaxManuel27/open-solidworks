@@ -1277,9 +1277,111 @@ fn every_dimension_scheme_and_symbol_draws() {
 
 #[test]
 fn model_items_bring_in_pmi_with_its_tolerances() {
-    use of_model::pmi::{AnnotationKind3d, evaluate::evaluate, recognize, scheme};
     let dir = Scratch::new("pmi-items");
-    let path = bracket(&dir);
+    pmi_items_on(&bracket(&dir));
+    pmi_items_on(&mbd_plate(&dir));
+}
+
+/// The MBD plate of the PMI tests: 120 × 80 × 15 with three Ø6 holes in a
+/// row, four Ø5 holes on a grid, a counterbored hole, a blind Ø8 hole, a
+/// slot, a pocket and a boss underneath.
+fn mbd_plate(dir: &Scratch) -> std::path::PathBuf {
+    let mut doc = Document::new();
+    let sketch = |doc: &mut Document, build: &dyn Fn(&mut Sketch)| {
+        let mut sk = Sketch::new();
+        build(&mut sk);
+        doc.add(FeatureKind::Sketch(SketchFeature {
+            plane: Ref::FrontPlane,
+            sketch: sk,
+        }))
+    };
+    let extrude = |doc: &mut Document, sketch, end1, cut, reverse| {
+        doc.add(FeatureKind::Extrude(Extrude {
+            sketch,
+            cut,
+            start_offset: 0.0,
+            end1,
+            reverse,
+            end2: None,
+            thin: None,
+            flip_side_to_cut: false,
+            merge: true,
+        }));
+    };
+    let base = sketch(&mut doc, &|s| {
+        tools::corner_rectangle(s, DVec2::ZERO, DVec2::new(120.0, 80.0));
+    });
+    extrude(
+        &mut doc,
+        base,
+        EndCondition::Blind { depth: 15.0 },
+        false,
+        false,
+    );
+    let through = sketch(&mut doc, &|s| {
+        for x in [20.0, 40.0, 60.0] {
+            s.add_circle_at(DVec2::new(x, 60.0), 3.0);
+        }
+        for (x, y) in [(90.0, 50.0), (110.0, 50.0), (90.0, 70.0), (110.0, 70.0)] {
+            s.add_circle_at(DVec2::new(x, y), 2.5);
+        }
+        s.add_circle_at(DVec2::new(20.0, 20.0), 3.3);
+    });
+    extrude(&mut doc, through, EndCondition::ThroughAll, true, false);
+    let cbore = sketch(&mut doc, &|s| {
+        s.add_circle_at(DVec2::new(20.0, 20.0), 5.5);
+    });
+    extrude(
+        &mut doc,
+        cbore,
+        EndCondition::Blind { depth: 6.0 },
+        true,
+        false,
+    );
+    let blind = sketch(&mut doc, &|s| {
+        s.add_circle_at(DVec2::new(40.0, 20.0), 4.0);
+    });
+    extrude(
+        &mut doc,
+        blind,
+        EndCondition::Blind { depth: 10.0 },
+        true,
+        false,
+    );
+    let slot = sketch(&mut doc, &|s| {
+        tools::straight_slot(s, DVec2::new(60.0, 15.0), DVec2::new(80.0, 15.0), 8.0).unwrap();
+    });
+    extrude(&mut doc, slot, EndCondition::ThroughAll, true, false);
+    let pocket = sketch(&mut doc, &|s| {
+        tools::corner_rectangle(s, DVec2::new(60.0, 30.0), DVec2::new(80.0, 45.0));
+    });
+    extrude(
+        &mut doc,
+        pocket,
+        EndCondition::Blind { depth: 5.0 },
+        true,
+        false,
+    );
+    let boss = sketch(&mut doc, &|s| {
+        s.add_circle_at(DVec2::new(100.0, 20.0), 10.0);
+    });
+    extrude(
+        &mut doc,
+        boss,
+        EndCondition::Blind { depth: 10.0 },
+        false,
+        true,
+    );
+    let mut m = Model::new(doc);
+    m.rebuild();
+    assert!(m.statuses().iter().all(|s| s.error.is_none()));
+    save(&m.doc, &dir.path("plate.ofp"))
+}
+
+/// Tolerance the part at `path` in 3D, then import its PMI into a drawing.
+fn pmi_items_on(path: &std::path::Path) {
+    use of_model::pmi::{AnnotationKind3d, evaluate::evaluate, recognize, scheme};
+    let path = path.to_path_buf();
     // Tolerance the part in 3D and save it.
     let mut m = Model::new(of_model::file::load(&path).unwrap());
     m.rebuild();

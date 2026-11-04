@@ -605,8 +605,6 @@ fn pmi_round_trips_through_step_ap242() {
                         )))
                         .collect::<Vec<_>>()
                         .join(" ")
-                        .replace("3X ", "")
-                        .replace("4X ", "")
                 )
             })
             .collect();

@@ -583,6 +583,15 @@ pub fn from_step(items: &[StepPmi], state: &State, pmi: &mut Pmi) -> Imported {
                     skip(&mut out, "it isn't tied to any face");
                     continue;
                 };
+                // A frame on a pattern reads "3X" above it, as the scheme writes it.
+                let above = match &target {
+                    Target::Feature { id } => pmi
+                        .feature(*id)
+                        .filter(|f| f.pattern.is_some() && f.members.len() > 1)
+                        .map(|f| format!("{}X", f.members.len()))
+                        .unwrap_or_default(),
+                    _ => String::new(),
+                };
                 let modifiers = match it.modifier {
                     1 => vec![Modifier::Mmc],
                     2 => vec![Modifier::Lmc],
@@ -604,7 +613,7 @@ pub fn from_step(items: &[StepPmi], state: &State, pmi: &mut Pmi) -> Imported {
                             })
                             .collect(),
                     }],
-                    above: String::new(),
+                    above,
                 }
             }
             (DATUM, _) if it.target > 0 => {
