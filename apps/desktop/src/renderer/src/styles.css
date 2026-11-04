@@ -1233,6 +1233,13 @@ table.results.tensor td {
   inset: 0;
 }
 
+.page-poster {
+  position: absolute;
+  object-fit: contain;
+  opacity: 0.95;
+  pointer-events: none;
+}
+
 /* ---- 3D PDF template editor ---- */
 
 .tpl-editor {
@@ -1288,6 +1295,7 @@ table.results.tensor td {
 
 .tpl-side.right {
   width: 260px;
+  overflow-x: hidden;
   border-right: none;
   border-left: 1px solid var(--line);
 }
@@ -1442,4 +1450,16 @@ table.results.tensor td {
 
 .tpl-status.error {
   color: var(--danger);
+}
+
+.tpl-side .field {
+  grid-template-columns: 1fr 1.4fr;
+}
+
+.tpl-mm input,
+.tpl-mm select,
+.tpl-props textarea,
+.tpl-props .row input {
+  width: 100%;
+  box-sizing: border-box;
 }

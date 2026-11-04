@@ -175,8 +175,8 @@ export function PageCanvas(props: {
     el.height = Math.round(h * dpr)
     const ctx = el.getContext('2d')!
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
-    ctx.fillStyle = '#ffffff'
-    ctx.fillRect(0, 0, w, h)
+    // Transparent: the page's white and the poster show through.
+    ctx.clearRect(0, 0, w, h)
     // A layout for another paper size would be drawn misplaced.
     if (!preview || Math.abs(preview.width - pw) > 1e-6 || Math.abs(preview.height - ph) > 1e-6)
       return
@@ -202,10 +202,29 @@ export function PageCanvas(props: {
     width: Math.max(0, (r[2] - r[0]) * zoom),
     height: Math.max(0, (r[3] - r[1]) * zoom),
   })
+  const place = (b: ReturnType<typeof box>) => ({
+    left: b.x,
+    top: b.y,
+    width: b.width,
+    height: b.height,
+  })
   const images = regions.filter((r) => r.type === 'image')
   const model = regions.find((r) => r.type === 'model')
   return (
-    <div className={`page-canvas ${className ?? ''}`} style={{ width: w, height: h }}>
+    <div
+      className={`page-canvas ${className ?? ''}`}
+      style={{ width: w, height: h }}
+      data-laid-out={preview ? 'true' : 'false'}
+    >
+      {model && poster && (
+        // Under the layout, so view buttons and text over the model stay readable.
+        <img
+          className="page-poster"
+          src={`data:image/png;base64,${poster}`}
+          alt=""
+          style={place(box(model.rect))}
+        />
+      )}
       <canvas ref={canvas} style={{ width: w, height: h }} />
       <svg
         ref={svgRef}
@@ -215,14 +234,6 @@ export function PageCanvas(props: {
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
       >
-        {model && poster && (
-          <image
-            href={`data:image/png;base64,${poster}`}
-            {...box(model.rect)}
-            preserveAspectRatio="xMidYMid meet"
-            opacity={0.95}
-          />
-        )}
         {images.map((r, i) => (
           <image
             key={i}
@@ -1070,7 +1081,14 @@ export function TemplateEditor(props: {
                     strokeDasharray={i === selected ? undefined : '4 3'}
                   />
                   {b.height > 14 && b.width > 30 && (
-                    <text x={b.x + 4} y={b.y + 12} fill={color} className="tpl-region-label">
+                    // Bottom right, where the BOM, notes and text leave room.
+                    <text
+                      x={b.x + b.width - 4}
+                      y={b.y + b.height - 4}
+                      fill={color}
+                      textAnchor="end"
+                      className="tpl-region-label"
+                    >
                       {REGION_LABELS[r.type]}
                     </text>
                   )}
