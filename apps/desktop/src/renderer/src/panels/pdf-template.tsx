@@ -106,8 +106,11 @@ export function usePagePreview(
 ): { preview: PagePreview | null; error: string | null } {
   const [preview, setPreview] = useState<PagePreview | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const key = JSON.stringify([template, content])
-  const problem = template ? templateProblem(template) : null
+  // A template can carry images of several MB as base64, so it is
+  // serialised only when it changes, not on every render (a drag re-renders
+  // per pointer move).
+  const key = useMemo(() => JSON.stringify([template, content]), [template, content])
+  const problem = useMemo(() => (template ? templateProblem(template) : null), [template])
   useEffect(() => {
     if (!template || problem) return
     let live = true
@@ -631,7 +634,10 @@ export function TemplateEditor(props: {
   const [pw, ph] = paperOf(t)
   const regions = useMemo(() => t.regions ?? [], [t])
   const { preview, error } = usePagePreview(history.present, props.content)
-  const dirty = saved === null || JSON.stringify(saved) !== JSON.stringify(history.present)
+  const dirty = useMemo(
+    () => saved === null || JSON.stringify(saved) !== JSON.stringify(history.present),
+    [saved, history.present],
+  )
 
   const commit = useCallback((next: Template3d) => {
     setDraft(null)
