@@ -379,8 +379,8 @@ with units and bounds in field descriptions. Every object is closed
 validated before a tool runs: a misspelled, missing or out-of-range field fails with
 JSON-RPC `-32602` and the JSON path, for example
 `invalid add_feature arguments: /feature: Additional properties are not allowed
-('radios' was unexpected)`. Each schema carries `examples`, which CI validates and
-replays on the core. Desktop JSON-RPC calls are not schema-checked.
+('radios' was unexpected)`. Each schema carries `examples`, which the tests validate and
+replay on the core. Desktop JSON-RPC calls are not schema-checked.
 `apps/desktop/src/shared/tools.gen.ts` holds the matching TypeScript types.
 
 <!-- generated:tools -->

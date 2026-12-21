@@ -168,7 +168,7 @@ Deferred to later phases or extensions, and recorded in the status document (pen
 | P7.6 | Appearances, decals and materials link | P7.0, P7.2 (material properties) | Brushed aluminium on the part, red paint on one feature, a wood texture with box mapping on one face, and a component override, resolved in the documented priority; a decal with an alpha mask on a cylindrical face; imported STEP colours kept; glTF export passes the Khronos glTF validator with no errors |
 | P7.7 | Scenes, lights, realistic display and rendering | P7.6 | An HDRI scene with a shadowed floor and three lights; realistic display holds 30 fps on the bracket assembly at 1080p on the reference machine; a 1920×1080 PNG at 256 samples; cartoon display; a 10 s WebM recording |
 | P7.8 | Display styles and view tools | P7.0 | Hidden-line display matches the drawing HLR edge set on three corpus parts; all 26 cube orientations; section view with three planes and caps; a section by geometry gives a pickable cut face whose area matches section properties; four linked viewports; named views, cameras and snapshots survive save and reopen |
-| P7.9 | Corpus, conformance, performance and release gate | All above | Hosted three-platform checks pass on the exact release candidate |
+| P7.9 | Corpus, conformance, performance and release gate | All above | The local checks pass on the exact release candidate |
 
 Once P7.0 passes, P7.1, P7.2, P7.3, P7.6 and P7.8 are independent of each other, so MBD,
 analysis and visuals can run alongside each other. No calendar commitment: estimate after P7.0
@@ -541,8 +541,7 @@ catalog row.
 - `scripts/visuals-smoke.mjs`: appearance, decal, scene, realistic display, a small render,
   and section view.
 
-Hosted runners have no GPU. The smoke runs on SwiftShader, and its render check is 64×64 at
-4 samples.
+The smoke must run without a GPU (on SwiftShader), so its render check is 64×64 at 4 samples.
 
 **Performance.** `scripts/phase-7-performance.mjs` with `docs/phase-7-budgets.json` and
 `pnpm perf:phase7:check`. Proposed budgets, confirmed in P7.0:
@@ -553,13 +552,15 @@ Hosted runners have no GPU. The smoke runs on SwiftShader, and its render check 
 - AP242 export with 200 annotations under 5 s;
 - 3D PDF of a 500k-triangle assembly under 10 s.
 
-Realistic display frame rate is recorded on the reference machine but not gated in CI.
+Realistic display frame rate is recorded on the reference machine but not gated.
 
 **Docs.** `docs/phase-7-status.md`; feature docs 16, 17, 18 and 19; catalog marks;
 `handoff.md`.
 
-**Release.** Hosted checks on macOS, Windows and Linux on the release candidate, recorded in
-the status doc. Then rebase onto `main` and merge, with the owner's go-ahead.
+**Release.** The [local checks](../AGENTS.md#checks), including `pnpm perf:phase7:check`, pass on
+the release candidate and are recorded in the status doc with the platform they ran on. There is no
+CI, so Windows and macOS are not checked automatically. Then rebase onto `main` and merge, with the
+owner's go-ahead.
 
 ## Open questions
 

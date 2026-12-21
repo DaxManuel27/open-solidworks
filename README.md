@@ -2,10 +2,12 @@
 
 Free, open-source parametric CAD for designing real parts.
 
-> **Status: source alpha.** Part modeling (Phases 1 and 2) and assemblies (Phase 3) are
-> implemented. See the [Phase 1](docs/phase-1-status.md), [Phase 2](docs/phase-2-status.md) and
-> [Phase 3](docs/phase-3-status.md) status pages for coverage and validation.
-> OpenForge is a working name.
+> **Status: source alpha.** On `main`: part modeling (Phases 1 and 2), assemblies (Phase 3) and
+> drawings (Phase 4). On the `phase-7` branch: sheet metal and weldments (Phase 5) and surfaces, mold
+> tools and direct editing (Phase 6) are complete, and quality, MBD and visuals (Phase 7) is in
+> progress. Status pages with coverage and validation: [1](docs/phase-1-status.md),
+> [2](docs/phase-2-status.md), [3](docs/phase-3-status.md), [4](docs/phase-4-status.md),
+> [5](docs/phase-5-status.md), [6](docs/phase-6-status.md). OpenForge is a working name.
 
 OpenForge is a desktop app with a Rust CAD core on top of [OpenCASCADE](https://dev.opencascade.org/),
 and an Electron + React user interface. See [docs/plan.md](docs/plan.md) for the vision, roadmap and
@@ -30,6 +32,10 @@ See the [phases](docs/plan.md#scope-and-phases).
 | `crates/of-geom`       | Safe geometry wrappers: shapes, booleans, fillets, tessellation |
 | `crates/of-io`         | STEP, IGES and STL import and export                            |
 | `crates/of-kernel-sys` | The only C++ bridge: OpenCASCADE                                |
+| `crates/of-assembly`   | Assembly documents: components, mates, patterns, explode, BOM   |
+| `crates/of-mate`       | Assembly mate solver                                            |
+| `crates/of-mesh`       | Triangle meshes: import, spatial queries, fitting, flattening   |
+| `crates/of-drawing`    | Drawing documents: views, annotations, tables, PDF and DXF      |
 
 ## Building from source
 
@@ -44,7 +50,7 @@ On macOS, install the geometry kernel with Homebrew:
 brew install opencascade
 ```
 
-Alternatively, on any supported platform, use the same Conda environment as CI:
+Alternatively, on any supported platform, use the Conda environment in `environment.yml`:
 
 ```sh
 conda env create -f environment.yml
@@ -87,11 +93,12 @@ against each other; **Alt-drag** a component, or use its triad, to move it withi
 Assemblies save as `.ofa` and export to STEP with their product structure; **File → Import
 STEP as Assembly** turns a multi-part STEP file into an assembly. The CLI is also available with `cargo run -- --help`.
 
-Validation:
+Validation: there is no CI, so checks run locally, and a phase lands after they pass. Windows and
+macOS are not checked automatically. The quick set is:
 
 ```sh
 cargo fmt --check
-cargo clippy --all-targets -- -D warnings
+cargo clippy --all-targets --all-features -- -D warnings
 cargo test
 cargo build
 pnpm lint
@@ -101,10 +108,14 @@ pnpm build
 pnpm --filter @openforge/desktop smoke
 ```
 
+The [full list](AGENTS.md#checks) adds kernel regressions, the generated-file check, catalog
+conformance, performance budgets and the benchmark replay.
+
 The desktop smoke test launches the actual app with an isolated temporary profile,
 draws and extrudes a sketch, checks undo/redo and save/reopen, exports all three
 formats, and builds a revolve with independent directions. Set
-`OPENFORGE_SMOKE_SCREENSHOT` to save a screenshot. Headless Linux CI uses Xvfb.
+`OPENFORGE_SMOKE_SCREENSHOT` to save a screenshot. On headless Linux, run it as
+`xvfb-run -a pnpm --filter @openforge/desktop smoke --no-sandbox`.
 
 ## Contributing
 
