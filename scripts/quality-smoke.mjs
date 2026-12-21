@@ -75,6 +75,12 @@ export async function qualitySmoke({ js, call, wait, win }) {
     assert.deepEqual(errors, [], `${what}: renderer errors`)
   }
 
+  // Earlier scenarios can leave the PMI manager tab open; this one reads the
+  // feature tree.
+  await js(
+    `[...document.querySelectorAll('.manager-tabs button')].find(b => b.textContent === 'Features').click()`,
+  )
+
   // A 40 × 30 × 20 block with a rounded top edge and a 2 mm shell.
   await run('doc.new')
   const sketch = (await call('sketch.new', { plane: { type: 'front_plane' } })).id
