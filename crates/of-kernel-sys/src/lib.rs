@@ -72,6 +72,8 @@ pub mod ffi {
     /// tolerance `subtype`: the `of_model::pmi::Characteristic` index.
     /// Points and directions are 3 values or empty; `lines` holds segments,
     /// 6 values each.
+    // cxx 1.0.198 clones every field in non-Copy structs, including Copy fields.
+    #[allow(clippy::clone_on_copy)]
     #[derive(Debug, Clone, Default)]
     struct StepPmi {
         kind: u32,
@@ -114,6 +116,8 @@ pub mod ffi {
 
     /// A saved view in a STEP AP242 file: an orthographic camera and the PMI
     /// it shows (indices into the file's PMI items).
+    // cxx 1.0.198 clones every field in non-Copy structs, including Copy fields.
+    #[allow(clippy::clone_on_copy)]
     #[derive(Debug, Clone, Default)]
     struct StepView {
         name: String,

@@ -807,7 +807,6 @@ dependencies = [
  "glam 0.34.1",
  "miniz_oxide",
  "nalgebra",
- "serde",
  "thiserror",
 ]
 

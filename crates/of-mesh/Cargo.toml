@@ -11,7 +11,6 @@ repository.workspace = true
 glam.workspace = true
 miniz_oxide = "0.9"
 nalgebra.workspace = true
-serde.workspace = true
 thiserror.workspace = true
 
 [lints]
