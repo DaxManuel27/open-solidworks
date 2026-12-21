@@ -632,6 +632,12 @@ impl Shape {
         Ok(ffi::edge_convexity(&self.0)?)
     }
 
+    /// How each edge should be drawn: 0 sharp or free, 1 a tangent edge (the
+    /// faces are G1 along it), 2 the smooth seam of a closed face.
+    pub fn edge_smoothness(&self) -> Result<Vec<u8>> {
+        Ok(ffi::edge_smoothness(&self.0)?)
+    }
+
     /// Repair faces, wires and edges with shape healing at `precision` mm.
     pub fn fix(&self, precision: f64) -> Result<Shape> {
         Ok(Shape(ffi::fix_shape(&self.0, precision)?))

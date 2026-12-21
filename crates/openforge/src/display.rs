@@ -1,14 +1,28 @@
 //! `display.*` methods: how a part or assembly is shown, never what it is.
 //! They change the document's display settings only, so nothing rebuilds.
-//! Parts and assemblies share them through [`apply`].
+//! Parts and assemblies share them through [`apply`]; [`edits`] has every
+//! edit but the 3D views' and [`query`] what clients read.
 
+pub mod edits;
+pub mod query;
+#[cfg(test)]
+#[path = "display/tests.rs"]
+mod session_tests;
+
+use of_assembly::{AssemblyDocument, ComponentOverride};
 use of_model::BodyId;
 use of_model::display::{Display, DisplayStyle, Pose, SectionView, View3d};
-use of_protocol::RpcError;
+use of_protocol::{ErrorCode, RpcError};
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
+
+use crate::asm::AsmSession;
+use crate::session::Session;
+pub use query::view;
+
+type R = Result<Value, RpcError>;
 
 fn args<T: DeserializeOwned>(params: Value) -> Result<T, RpcError> {
     let params = if params.is_null() { json!({}) } else { params };
@@ -181,15 +195,156 @@ pub fn apply(
             d.views3d
                 .sort_by_key(|v| p.ids.iter().position(|i| *i == v.id));
         }
-        _ => {
-            return Err(RpcError::new(
-                RpcError::METHOD_NOT_FOUND,
-                format!("unknown method {method}"),
-            ));
-        }
+        _ => match edits::edit(&mut d, method, params)? {
+            Some(id) => created = id,
+            None => {
+                return Err(RpcError::new(
+                    RpcError::METHOD_NOT_FOUND,
+                    format!("unknown method {method}"),
+                ));
+            }
+        },
     }
     d.validate().map_err(RpcError::params)?;
     Ok((d, created))
+}
+
+/// How a component is drawn, over the view's style. A subassembly's style
+/// applies to everything in it that has none of its own.
+#[derive(Deserialize, JsonSchema)]
+pub struct SetComponentStyle {
+    /// Instance keys from the top, as in the component tree's `key`.
+    #[schemars(length(min = 1))]
+    pub component: Vec<String>,
+    /// null follows the view's style again.
+    #[serde(deserialize_with = "edits::nullable")]
+    pub style: Option<DisplayStyle>,
+}
+
+const COMPONENT_STYLE: &str = "display.component_style.set";
+const BODY_STYLE: &str = "display.body_style.set";
+
+/// A scene's background image must be stored in the document.
+fn check_image(display: &Display, stored: impl Fn(&str) -> bool) -> Result<(), RpcError> {
+    match display.stored_image() {
+        Some(id) if !stored(id) => Err(RpcError::params(format!("no texture {id}"))),
+        _ => Ok(()),
+    }
+}
+
+fn with_created(mut snapshot: Value, created: Option<u32>) -> R {
+    if let Some(id) = created {
+        snapshot["created"] = json!(id);
+    }
+    Ok(snapshot)
+}
+
+/// An assembly's display settings, with its component styles.
+pub fn assembly_view(doc: &AssemblyDocument) -> Value {
+    let mut v = view(&doc.display);
+    v["component_styles"] = doc
+        .overrides
+        .iter()
+        .filter(|o| o.style.is_some())
+        .map(|o| json!({ "component": o.component, "style": o.style }))
+        .collect();
+    v
+}
+
+impl Session {
+    /// `display.*` for the open part.
+    pub(crate) fn display_request(&mut self, method: &str, params: Value) -> R {
+        if let Some(r) = query::answer(method, &params, || view(&self.model().doc.display)) {
+            return r;
+        }
+        if method == COMPONENT_STYLE {
+            return Err(RpcError::coded(
+                ErrorCode::NotAllowed,
+                format!("{method} needs an assembly; use {BODY_STYLE} in a part"),
+            ));
+        }
+        let old = &self.model().doc.display;
+        let (display, created) = apply(old, method, params)?;
+        if display == *old {
+            return with_created(self.snapshot(), created);
+        }
+        check_image(&display, |id| {
+            self.model().doc.appearances.textures.contains_key(id)
+        })?;
+        if method == BODY_STYLE {
+            let added: Vec<BodyId> = display
+                .body_styles
+                .keys()
+                .filter(|b| !old.body_styles.contains_key(*b))
+                .cloned()
+                .collect();
+            let state = self.model_mut().state();
+            let known = |id: &BodyId| {
+                state.bodies.iter().any(|b| b.id == *id)
+                    || state.surfaces.iter().any(|b| b.id == *id)
+                    || state.meshes.iter().any(|b| b.id == *id)
+            };
+            if let Some(id) = added.iter().find(|id| !known(id)) {
+                return Err(RpcError::coded(
+                    ErrorCode::UnknownBody,
+                    format!("no body {}", id.0),
+                ));
+            }
+        }
+        self.checkpoint();
+        self.model_mut().doc.display = display;
+        with_created(self.snapshot(), created)
+    }
+}
+
+impl AsmSession {
+    /// `display.*` for the open assembly.
+    pub(crate) fn display_request(&mut self, method: &str, params: Value) -> R {
+        if let Some(r) = query::answer(method, &params, || assembly_view(&self.asm.doc)) {
+            return r;
+        }
+        if method == COMPONENT_STYLE {
+            return self.set_component_style(args(params)?);
+        }
+        if method == BODY_STYLE {
+            return Err(RpcError::coded(
+                ErrorCode::NotAllowed,
+                format!("{method} needs a part; use {COMPONENT_STYLE} in an assembly"),
+            ));
+        }
+        let (display, created) = apply(&self.asm.doc.display, method, params)?;
+        if display != self.asm.doc.display {
+            check_image(&display, |id| self.asm.doc.textures.contains_key(id))?;
+            self.checkpoint();
+            self.asm.doc.display = display;
+        }
+        with_created(self.snapshot(), created)
+    }
+
+    fn set_component_style(&mut self, p: SetComponentStyle) -> R {
+        let instances = self.asm.instances();
+        if p.style.is_some() && !instances.iter().any(|i| i.key == p.component) {
+            return Err(RpcError::coded(
+                ErrorCode::UnknownRef,
+                format!("no component {}", p.component.join("/")),
+            ));
+        }
+        let mut overrides = self.asm.doc.overrides.clone();
+        match overrides.iter_mut().find(|o| o.component == p.component) {
+            Some(o) => o.style = p.style,
+            None => overrides.push(ComponentOverride {
+                component: p.component,
+                appearance: None,
+                style: p.style,
+            }),
+        }
+        overrides.retain(|o| o.appearance.is_some() || o.style.is_some());
+        if overrides != self.asm.doc.overrides {
+            self.checkpoint();
+            self.asm.doc.overrides = overrides;
+        }
+        Ok(self.snapshot())
+    }
 }
 
 #[cfg(test)]

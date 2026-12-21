@@ -276,8 +276,8 @@ fn trim(value: &mut Value, full: bool, mutating: bool) {
     // and drawing_info return it on request.
     if mutating && (o.contains_key("features") || o.contains_key("drawing")) {
         o.retain(|k, v| {
-            // The ID of a new view or decal; a sketch edit's list is in the
-            // envelope.
+            // The ID of a new view, light, camera, snapshot or decal; a sketch
+            // edit's list is in the envelope.
             (k == "created" && v.is_number())
                 || matches!(
                     k.as_str(),
@@ -314,6 +314,17 @@ fn trim(value: &mut Value, full: bool, mutating: bool) {
     if let Some(Value::Array(found)) = o.get_mut("interferences") {
         for i in found.iter_mut().filter_map(Value::as_object_mut) {
             i.remove("mesh");
+        }
+    }
+    // Display settings are long and rarely needed; get_display has them all.
+    if o.contains_key("features")
+        && let Some(Value::Object(display)) = o.get_mut("display")
+    {
+        display.retain(|k, _| k == "views3d");
+        for v in display.values_mut().filter_map(Value::as_array_mut) {
+            for view in v.iter_mut().filter_map(Value::as_object_mut) {
+                view.remove("thumbnail");
+            }
         }
     }
     if let Some(Value::Array(bodies)) = o.get_mut("bodies") {
@@ -714,6 +725,13 @@ mod tests {
         );
         assert!(added.result.get("features").is_none());
         assert!(added.to_value().to_string().len() < 4_000);
+        // New display items report their ID, which the next call needs.
+        let light = run(
+            &mut s,
+            "add_light",
+            json!({ "kind": { "type": "ambient" } }),
+        );
+        assert_eq!(light.result, json!({ "created": 4 }));
     }
 
     #[test]
@@ -752,8 +770,10 @@ mod tests {
                     .map(|e| e.to_string())
                     .collect();
                 assert!(errors.is_empty(), "{}: {errors:?}", entry.tool.name);
+                // `get_display` returns the background and lighting scene,
+                // which is settings, not geometry.
                 assert!(
-                    !value.to_string().contains("\"scene\""),
+                    method == "display.get" || !value.to_string().contains("\"scene\""),
                     "{}",
                     entry.tool.name
                 );

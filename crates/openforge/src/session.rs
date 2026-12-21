@@ -475,15 +475,7 @@ impl Session {
             return self.appearance_request(method, params);
         }
         if method.starts_with("display.") {
-            let (display, created) =
-                crate::display::apply(&self.model.doc.display, method, params)?;
-            self.checkpoint();
-            self.model.doc.display = display;
-            let mut v = self.snapshot();
-            if let Some(id) = created {
-                v["created"] = json!(id);
-            }
-            return Ok(v);
+            return self.display_request(method, params);
         }
         match method {
             "assistant.tools" => Ok(crate::tools::assistant_catalog()),
@@ -803,6 +795,7 @@ impl Session {
                     "interference_detection".into(),
                     "exploded_views".into(),
                     "appearances".into(),
+                    "display_settings".into(),
                     "assembly_bom".into(),
                     "hardware_library".into(),
                     "step_assembly_structure".into(),

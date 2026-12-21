@@ -66,6 +66,7 @@ clear edit state and rebuild from the base document with that variant's override
 | `measure`, `mass_properties` | `{refs}` or `{}`; active configuration geometry/material |
 | `import`, `export` | `{path}`; export also accepts `format` and optional `configuration` ID |
 | `hole.sizes`, `hole.dims`, `materials.list`, `units.parse` | Existing size/material/unit utilities |
+| `display.*` | Scene, lights, cameras, saved views, section and display options of a part or assembly. See [Display settings](#display-settings) |
 | `publish.preview` | `{template?, template_data?, views?, notes?, title?}` as `publish.pdf`; the 3D PDF page laid out without tessellating, for the template editor: `{width, height, items, model, images, views}` with `items` as `drawing.render` gives them, the model and fitted image rectangles in sheet mm, and the view button names. Parts and assemblies; reads only |
 | `publish.image.read` | `{path}`; a PNG or JPEG (8 MB at most) as `{data, width, height}`, `data` base64, for a template's image region. Needs no document |
 
@@ -218,6 +219,63 @@ name inside the named body; they do not silently choose a new split-face alias.
 Solid feature payloads can include `scope: [body IDs]`. Omitted/null scope keeps
 whole-part behavior. An explicit scope must be nonempty and every body must exist.
 Combine, split and move/copy instead have their own ordered `bodies` selection.
+
+## Display settings
+
+`display.*` methods change how a part or assembly is shown, never the model: nothing rebuilds or
+re-tessellates. Each edit is one undo step and returns a snapshot without `scene`; an edit that
+changes nothing adds no step. `doc.undo` and `doc.redo` also leave `scene` out when only display
+settings change, so keep the geometry already drawn. The core stores every setting; only the
+desktop draws pixels. Lengths are mm, angles radians, colours 0–1.
+
+Snapshots carry the settings as `display`, with defaults filled in:
+
+| Field | Value |
+| --- | --- |
+| `scene` | `{name, background, environment, environment_rotation, environment_intensity, floor, floor_offset, floor_shadows, floor_reflectivity}`, or null for the app's own background. `background` is `{type: "none"}`, `{type: "color", color}`, `{type: "gradient", top, bottom}`, `{type: "image", image}` or `{type: "environment"}` |
+| `lights`, `lights_edited` | The lights in use: `{id, name, type, …, color, intensity, shadows, display, render}`. Until one is changed (`lights_edited` false) they are the defaults, IDs 1 to 3. A sun light also has its `elevation` and `direction`, null when it is down |
+| `cameras` | `{id, name, pose, roll, locked}` |
+| `named_views` | `{name, pose, section?}`, unique names |
+| `views3d` | 3D views for model-based definition |
+| `snapshots` | `{id, name, pose, style, hidden?, section?, thumbnail?}` |
+| `walks` | `{name, keys: [{time, pose}]}`, times in seconds and increasing |
+| `section` | `{planes, zonal?, caps, cap_color?, by_geometry, exclude?}` or null |
+| `hidden_types` | One boolean per type, true when hidden, and `all` |
+| `tangent_edges` | `visible`, `phantom` or `removed` |
+| `body_styles` | Display style by body ID (parts) |
+| `component_styles` | `[{component, style}]` (assemblies). The longest `component` that starts an instance's key applies |
+| `front` | Pose of the redefined front view, or null |
+| `render` | `{width, height, samples, time_limit, denoise, bounces, dpi, camera?, format}` |
+| `realistic`, `cartoon`, `perspective` | Booleans; realistic and cartoon exclude each other |
+| `viewports` | `{layout, linked}`; layout is `single`, `two_horizontal`, `two_vertical` or `four` |
+| `model_break` | `{normal, start, end, gap, line}` or null. The hidden band runs from `start` to `end` along `normal` from the origin |
+
+| Methods | Parameters / behavior |
+| --- | --- |
+| `display.get` | `{thumbnails?}`; returns `{display}` as above, without thumbnails unless asked |
+| `display.scene.library` | `{}`; returns `{scenes, environments, default_lights}` |
+| `display.scene.set` | `{library: name}`, `{scene}` or `{scene: null}` |
+| `display.light.add`, `.update`, `.delete` | `{kind, name?, color?, intensity?, shadows?, display?, render?}`; the same with `id` and `kind?`; `{ids}`. The first change keeps the default lights as the document's own |
+| `display.camera.add`, `.update`, `.delete` | `{pose, name?, roll?, locked?}`; the same with `id`; `{ids}`. A locked camera only moves in a call with `locked: false` |
+| `display.named_view.add`, `.update`, `.delete` | `{name, pose, section?}`; `{name, new_name?, pose?, section?}`; `{names}` |
+| `display.view3d.add`, `.update`, `.delete`, `.reorder` | 3D views; see the [tool catalog](#tool-catalog) |
+| `display.snapshot.add`, `.update`, `.delete` | `{pose, name?, style?, hidden?, section?, thumbnail?}`; the same with `id`; `{ids}` |
+| `display.walk.add`, `.update`, `.delete` | `{keys, name?}`; `{name, new_name?, keys?}`; `{names}` |
+| `display.section.set`, `.clear` | `{section}`; `{}` |
+| `display.options.set` | `{hidden_types?, tangent_edges?, realistic?, cartoon?, perspective?, viewports?}`; `hidden_types` may list only the types that change |
+| `display.model_break.set` | `{model_break}` or null |
+| `display.front.set` | `{pose}` or null |
+| `display.body_style.set` | `{bodies, style}`; parts only, null style to clear |
+| `display.component_style.set` | `{component, style}`; assemblies only, null style to clear |
+| `display.render.set` | Any `render` field; `camera: null` for the current view |
+| `display.sun` | `{latitude, longitude, time, utc_offset?}` in degrees, `YYYY-MM-DDTHH:MM` and hours; returns `{elevation, azimuth, direction}`. Model up is +Y, north -Z and east +X; `direction` is null below the horizon |
+| `display.sun.path` | `{latitude, longitude, date, utc_offset?, from?, to?, step?}`; returns `{samples: [{time, elevation, azimuth, direction}], sunrise, sunset, daylight_minutes}`. Sunrise and sunset are for the sun's centre without refraction, null if there is none that day |
+
+`.add` returns the new ID as `created`, except for named views and walks, which go by name.
+
+Meshes (`scene.body` and an assembly's `scene.parts`) carry `edge_flags`, one uint32 per edge as
+base64: 0 a sharp or free edge, 1 a tangent edge (its faces are G1 along it, within 0.1°), 2 the
+smooth seam of a closed face.
 
 ## Feature payloads
 
@@ -469,6 +527,34 @@ run `cargo run -p openforge -- generate` instead. -->
 | `update_decal` | `appearance.decal.update` | edit (draft) | `id`, `detail?`, `faces?`, `hidden?`, `image?`, `mapping?`, `mask?`, `name?`, `opacity?` |
 | `delete_decals` | `appearance.decal.delete` | edit (draft) | `ids`, `detail?` |
 | `reorder_decals` | `appearance.decal.reorder` | edit (draft) | `ids`, `detail?` |
+| `get_display` | `display.get` | read | `detail?`, `thumbnails?` |
+| `scene_library` | `display.scene.library` | read | `detail?` |
+| `set_scene` | `display.scene.set` | edit (draft) | `detail?`, `library?`, `scene?` |
+| `add_light` | `display.light.add` | edit (draft) | `kind`, `color?`, `detail?`, `display?`, `intensity?`, `name?`, `render?`, `shadows?` |
+| `update_light` | `display.light.update` | edit (draft) | `id`, `color?`, `detail?`, `display?`, `intensity?`, `kind?`, `name?`, `render?`, `shadows?` |
+| `delete_lights` | `display.light.delete` | edit (draft) | `ids`, `detail?` |
+| `add_camera` | `display.camera.add` | edit (draft) | `pose`, `detail?`, `locked?`, `name?`, `roll?` |
+| `update_camera` | `display.camera.update` | edit (draft) | `id`, `detail?`, `locked?`, `name?`, `pose?`, `roll?` |
+| `delete_cameras` | `display.camera.delete` | edit (draft) | `ids`, `detail?` |
+| `add_named_view` | `display.named_view.add` | edit (draft) | `name`, `pose`, `detail?`, `section?` |
+| `update_named_view` | `display.named_view.update` | edit (draft) | `name`, `detail?`, `new_name?`, `pose?`, `section?` |
+| `delete_named_views` | `display.named_view.delete` | edit (draft) | `names`, `detail?` |
+| `add_snapshot` | `display.snapshot.add` | edit (draft) | `pose`, `detail?`, `hidden?`, `name?`, `section?`, `style?`, `thumbnail?` |
+| `update_snapshot` | `display.snapshot.update` | edit (draft) | `id`, `detail?`, `hidden?`, `name?`, `pose?`, `section?`, `style?`, `thumbnail?` |
+| `delete_snapshots` | `display.snapshot.delete` | edit (draft) | `ids`, `detail?` |
+| `add_walk` | `display.walk.add` | edit (draft) | `keys`, `detail?`, `name?` |
+| `update_walk` | `display.walk.update` | edit (draft) | `name`, `detail?`, `keys?`, `new_name?` |
+| `delete_walks` | `display.walk.delete` | edit (draft) | `names`, `detail?` |
+| `set_section_view` | `display.section.set` | edit (draft) | `section`, `detail?` |
+| `clear_section_view` | `display.section.clear` | edit (draft) | `detail?` |
+| `set_display_options` | `display.options.set` | edit (draft) | `cartoon?`, `detail?`, `hidden_types?`, `perspective?`, `realistic?`, `tangent_edges?`, `viewports?` |
+| `set_model_break` | `display.model_break.set` | edit (draft) | `detail?`, `model_break?` |
+| `set_front_view` | `display.front.set` | edit (draft) | `detail?`, `pose?` |
+| `set_body_style` | `display.body_style.set` | edit (draft) | `bodies`, `detail?`, `style?` |
+| `set_component_style` | `display.component_style.set` | edit (draft) | `component`, `detail?`, `style?` |
+| `set_render` | `display.render.set` | edit (draft) | `bounces?`, `camera?`, `denoise?`, `detail?`, `dpi?`, `format?`, `height?`, `samples?`, `time_limit?`, `width?` |
+| `sun_position` | `display.sun` | read | `latitude`, `longitude`, `time`, `detail?`, `utc_offset?` |
+| `sun_path` | `display.sun.path` | read | `latitude`, `longitude`, `date`, `detail?`, `from?`, `step?`, `to?`, `utc_offset?` |
 | `publish_3d_pdf` | `publish.pdf` | file/session (not in drafts) | `path`, `attach_step?`, `detail?`, `notes?`, `poster?`, `template?`, `template_data?`, `title?`, `views?` |
 | `pdf_templates` | `publish.templates` | read | `detail?` |
 | `read_pdf_template` | `publish.template.read` | read | `path`, `detail?` |

@@ -303,6 +303,16 @@ async function navigation({ js, call, click, wait, win, temp }) {
   const spread = async () => apart(await onScreen([0, 40, 20]), await onScreen([60, 40, 20]))
   const width = await spread()
   await menu('Orientation', 'Perspective')
+  const stored = async (on, what) => {
+    await wait(() => store(`s.snapshot.display.perspective === ${on}`), what)
+    assert.equal((await call('display.get')).display.perspective, on, what)
+    assert.equal((await pose()).fov !== undefined, on, `${what}: the view follows`)
+  }
+  await stored(true, 'perspective is stored in the document')
+  await store(`s.undo().then(() => true)`)
+  await stored(false, 'undo goes back to orthographic')
+  await store(`s.redo().then(() => true)`)
+  await stored(true, 'redo brings perspective back')
   p = await pose()
   assert.ok(p.fov > 0 && p.height === undefined, 'a perspective pose has a field of view')
   near(await spread(), width, width * 0.15, 'perspective keeps the size')
@@ -345,6 +355,7 @@ async function navigation({ js, call, click, wait, win, temp }) {
   near(p.fov, saved.fov, 1e-9, 'field of view restored')
   nearVec(p.position, saved.position, 1e-6, 'eye restored')
   await menu('Orientation', 'Perspective')
+  await stored(false, 'orthographic is stored again')
   await noErrors('perspective')
 
   // Assemblies: frame and turn about a component, face a picked plane.

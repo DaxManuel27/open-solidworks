@@ -1,6 +1,19 @@
 // Types for the core's JSON-RPC payloads. Mirrors crates/openforge/src/views.rs
 // and the serde shapes in crates/of-model. Lengths are mm, angles radians.
 
+import type {
+  CameraPose,
+  HiddenTypesPatch,
+  LightKind,
+  ModelBreak,
+  ModelDisplayStyle,
+  ModelTangentEdges,
+  Scene as SceneSettings,
+  SectionView,
+  Viewports,
+  WalkKey,
+} from '../../shared/tools.gen'
+
 export type Vec3 = [number, number, number]
 export interface CoreInfo {
   protocol_version: number
@@ -56,6 +69,8 @@ export interface MeshPayload {
   face_ranges: string
   edge_points: string
   edge_ranges: string
+  /** One uint32 per edge: 0 sharp or free, 1 tangent (G1), 2 smooth seam. */
+  edge_flags: string
   vertices: string
   /** Float32 surface texture coordinates in mm, two per position. */
   uvs: string
@@ -885,11 +900,117 @@ export interface StackupResult {
   warnings: string[]
 }
 
-/** Display settings stored in the document (scene, views, hidden types). */
+/**
+ * Display settings stored in the document, with defaults filled in. In
+ * snapshots of parts and assemblies, and from `display.get`.
+ */
 export interface DisplaySettings {
-  hidden_types?: Record<string, boolean>
-  views3d?: View3dData[]
-  [key: string]: unknown
+  /** null: the app's own background, lit by the default environment. */
+  scene: DisplayScene | null
+  /** The lights in use: the defaults until one is changed. */
+  lights: DisplayLight[]
+  lights_edited: boolean
+  cameras: DisplayCamera[]
+  named_views: NamedViewData[]
+  views3d: View3dData[]
+  snapshots: SnapshotData[]
+  walks: { name: string; keys: WalkKey[] }[]
+  section: SectionView | null
+  hidden_types: Record<keyof HiddenTypesPatch, boolean>
+  tangent_edges: ModelTangentEdges
+  /** Bodies drawn in their own style, by body ID (parts). */
+  body_styles: Record<string, ModelDisplayStyle>
+  /** Components drawn in their own style; the longest matching key wins. */
+  component_styles?: { component: string[]; style: ModelDisplayStyle }[]
+  /** Redefined front view. */
+  front: CameraPose | null
+  render: RenderSettings
+  realistic: boolean
+  cartoon: boolean
+  perspective: boolean
+  viewports: Required<Viewports>
+  model_break: Required<ModelBreak> | null
+}
+
+export type DisplayScene = Required<SceneSettings>
+
+export type DisplayLight = LightKind & {
+  id: number
+  name: string
+  color: Vec3
+  intensity: number
+  shadows: boolean
+  /** On in the viewport. */
+  display: boolean
+  /** On in renders. */
+  render: boolean
+  /** Sun lights: radians above the horizon. */
+  elevation?: number
+  /** Directional lights, and sun lights unless the sun is down (null). */
+  direction?: Vec3 | null
+}
+
+export interface DisplayCamera {
+  id: number
+  name: string
+  pose: CameraPose
+  /** Radians about the line of sight. */
+  roll: number
+  locked: boolean
+}
+
+export interface NamedViewData {
+  name: string
+  pose: CameraPose
+  section?: SectionView
+}
+
+export interface SnapshotData {
+  id: number
+  name: string
+  pose: CameraPose
+  style: ModelDisplayStyle
+  hidden?: string[]
+  section?: SectionView
+  /** PNG, base64. */
+  thumbnail?: string
+}
+
+export interface RenderSettings {
+  width: number
+  height: number
+  samples: number
+  /** Seconds, 0 for no limit. */
+  time_limit: number
+  denoise: boolean
+  bounces: number
+  dpi: number
+  /** Camera ID; absent for the current view. */
+  camera?: number
+  format: string
+}
+
+/** From `display.scene.library`. */
+export interface SceneLibrary {
+  scenes: DisplayScene[]
+  environments: string[]
+  default_lights: DisplayLight[]
+}
+
+/** From `display.sun`. Angles in radians, azimuth clockwise from north. */
+export interface SunPosition {
+  elevation: number
+  azimuth: number
+  /** Toward the sun in model axes; null below the horizon. */
+  direction: Vec3 | null
+}
+
+/** From `display.sun.path`; times are local, `YYYY-MM-DDTHH:MM`. */
+export interface SunPathResult {
+  samples: (SunPosition & { time: string })[]
+  sunrise: string | null
+  sunset: string | null
+  daylight_minutes: number
 }
 
 /** A saved 3D view (model-based definition). */

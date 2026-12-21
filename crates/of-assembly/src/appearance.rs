@@ -46,12 +46,13 @@ pub fn overrides(
         .collect()
 }
 
-/// IDs of the stored images this assembly's overrides use.
+/// IDs of the stored images this assembly's overrides and scene use.
 fn used_textures(doc: &AssemblyDocument) -> BTreeSet<String> {
     doc.overrides
         .iter()
         .filter_map(|o| o.appearance.as_ref())
         .flat_map(Appearance::stored)
+        .chain(doc.display.stored_image())
         .map(str::to_string)
         .collect()
 }

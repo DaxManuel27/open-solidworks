@@ -12,6 +12,7 @@ use of_model::appearance::{
     self, Appearance, AppearanceTarget, Appearances, Decal, DecalMask, Mapping, MappingKind,
     Texture, TextureRef,
 };
+use of_model::display::Display;
 use of_model::geom::{DVec3, FaceInfo, SurfaceKind};
 use of_model::look;
 use of_model::textures::{self, TextureMap};
@@ -381,6 +382,7 @@ type Extra = Value;
 /// Run a method that changes a part's appearances.
 fn edit_part(
     old: &Appearances,
+    display: &Display,
     state: &State,
     method: &str,
     params: Value,
@@ -508,7 +510,7 @@ fn edit_part(
         }
         _ => return Err(unknown_method(method)),
     }
-    a.release(old);
+    a.release(old, display);
     a.validate().map_err(RpcError::params)?;
     Ok((a, extra))
 }
@@ -554,7 +556,8 @@ impl Session {
                 "textures": texture_names(&a.textures),
             }));
         }
-        let (appearances, extra) = edit_part(&doc.appearances, &state, method, params)?;
+        let (appearances, extra) =
+            edit_part(&doc.appearances, &doc.display, &state, method, params)?;
         if appearances != doc.appearances {
             self.checkpoint();
             self.model_mut().doc.appearances = appearances;

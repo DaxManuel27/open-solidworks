@@ -190,14 +190,7 @@ impl AsmSession {
             return self.appearance_request(method, params);
         }
         if method.starts_with("display.") {
-            let (display, created) = crate::display::apply(&self.asm.doc.display, method, params)?;
-            self.checkpoint();
-            self.asm.doc.display = display;
-            let mut v = self.snapshot();
-            if let Some(id) = created {
-                v["created"] = json!(id);
-            }
-            return Ok(v);
+            return self.display_request(method, params);
         }
         match method {
             "doc.info" | "asm.info" => self.full(),
@@ -1566,7 +1559,7 @@ impl AsmSession {
                     "text_height": doc.pmi.settings.text_height.unwrap_or(3.0),
                 })
             },
-            "display": doc.display,
+            "display": crate::display::assembly_view(&doc),
             "look": self.look(),
             "diagnostics": {
                 "solved": d.solved,

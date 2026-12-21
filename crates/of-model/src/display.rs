@@ -16,6 +16,22 @@ fn one() -> f64 {
 fn yes() -> bool {
     true
 }
+fn is_false(b: &bool) -> bool {
+    !b
+}
+fn zero(v: &[f64; 3]) -> bool {
+    v.iter().map(|x| x * x).sum::<f64>() < 1e-18
+}
+fn unit(what: &str, v: f64) -> Result<(), String> {
+    if (0.0..=1.0).contains(&v) {
+        Ok(())
+    } else {
+        Err(format!("{what} must be between 0 and 1"))
+    }
+}
+fn color(what: &str, c: &[f64; 3]) -> Result<(), String> {
+    c.iter().try_for_each(|v| unit(what, *v))
+}
 
 /// A camera pose: where it is, what it looks at and which way is up.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -73,6 +89,7 @@ pub enum DisplayStyle {
 /// How smooth edges between tangent faces are drawn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
+#[schemars(rename = "ModelTangentEdges")]
 pub enum TangentEdges {
     #[default]
     Visible,
@@ -181,6 +198,31 @@ pub struct Scene {
     /// Floor reflectivity 0–1.
     #[serde(default)]
     pub floor_reflectivity: f64,
+}
+
+impl Scene {
+    pub fn validate(&self) -> Result<(), String> {
+        if !ENVIRONMENTS.contains(&self.environment.as_str()) {
+            return Err(format!("unknown environment {}", self.environment));
+        }
+        if self.environment_intensity < 0.0 {
+            return Err("environment intensity can't be negative".into());
+        }
+        unit("floor reflectivity", self.floor_reflectivity)?;
+        match &self.background {
+            Background::Color { color: c } => color("background colours", c),
+            Background::Gradient { top, bottom } => {
+                color("background colours", top)?;
+                color("background colours", bottom)
+            }
+            Background::Image {
+                image: crate::appearance::TextureRef::Builtin { name },
+            } if !crate::textures::BUILTIN.contains(&name.as_str()) => {
+                Err(format!("unknown texture {name}"))
+            }
+            _ => Ok(()),
+        }
+    }
 }
 
 impl Default for Scene {
@@ -316,6 +358,47 @@ pub struct Light {
     pub render: bool,
 }
 
+impl Light {
+    pub fn validate(&self) -> Result<(), String> {
+        if self.intensity < 0.0 {
+            return Err("intensity can't be negative".into());
+        }
+        color("colour", &self.color)?;
+        match &self.kind {
+            LightKind::Ambient | LightKind::Point { .. } => Ok(()),
+            LightKind::Directional { direction } => {
+                if zero(direction) {
+                    return Err("the direction is zero".into());
+                }
+                Ok(())
+            }
+            LightKind::Spot {
+                position,
+                target,
+                angle,
+                penumbra,
+            } => {
+                if zero(&[0, 1, 2].map(|i| target[i] - position[i])) {
+                    return Err("the position and target are the same point".into());
+                }
+                if !(*angle > 0.0 && *angle <= std::f64::consts::FRAC_PI_2) {
+                    return Err("the cone half-angle must be between 0 and π/2".into());
+                }
+                unit("penumbra", *penumbra)
+            }
+            LightKind::Sun {
+                latitude,
+                longitude,
+                time,
+                utc_offset,
+            } => {
+                crate::sun::check_place(*latitude, *longitude, *utc_offset)?;
+                crate::sun::parse_time(time).map(|_| ())
+            }
+        }
+    }
+}
+
 fn white() -> [f64; 3] {
     [1.0, 1.0, 1.0]
 }
@@ -338,6 +421,93 @@ pub struct Camera {
 pub struct NamedView {
     pub name: String,
     pub pose: Pose,
+    /// The section view saved with it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub section: Option<SectionView>,
+}
+
+/// How the graphics area is divided.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ViewportLayout {
+    #[default]
+    Single,
+    /// Two viewports side by side.
+    TwoHorizontal,
+    /// Two viewports, one above the other.
+    TwoVertical,
+    Four,
+}
+
+/// The document's viewports.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Viewports {
+    #[serde(default)]
+    pub layout: ViewportLayout,
+    /// Orthographic viewports of the four-view layout pan and zoom together.
+    #[serde(default = "yes")]
+    pub linked: bool,
+}
+
+impl Default for Viewports {
+    fn default() -> Self {
+        Viewports {
+            layout: ViewportLayout::Single,
+            linked: true,
+        }
+    }
+}
+
+impl Viewports {
+    fn is_default(&self) -> bool {
+        self == &Viewports::default()
+    }
+}
+
+/// Shape of the lines at a model break.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ModelBreakLine {
+    Straight,
+    #[default]
+    Zigzag,
+    Curved,
+    Jagged,
+}
+
+/// A model break view: hides the band of a long model between two parallel
+/// planes and closes the rest up to a gap.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct ModelBreak {
+    /// Direction the model is shortened along: the planes' normal.
+    pub normal: [f64; 3],
+    /// Where the hidden band starts, mm along `normal` from the origin.
+    pub start: f64,
+    /// Where the hidden band ends, mm along `normal` from the origin.
+    pub end: f64,
+    /// Gap drawn between the two sides, mm.
+    #[serde(default)]
+    pub gap: f64,
+    #[serde(default)]
+    pub line: ModelBreakLine,
+}
+
+impl ModelBreak {
+    pub fn validate(&self) -> Result<(), String> {
+        if zero(&self.normal) {
+            return Err("the break direction is zero".into());
+        }
+        if self.end <= self.start {
+            return Err("the break's end must be past its start".into());
+        }
+        if self.gap < 0.0 {
+            return Err("the break gap can't be negative".into());
+        }
+        if self.gap >= self.end - self.start {
+            return Err("the break gap must be smaller than the hidden band".into());
+        }
+        Ok(())
+    }
 }
 
 /// One section plane, by reference or explicit.
@@ -395,6 +565,9 @@ impl SectionView {
         for p in &self.planes {
             if p.reference.is_none() && (p.origin.is_none() || p.normal.is_none()) {
                 return Err("each section plane needs a reference or an origin and normal".into());
+            }
+            if p.reference.is_none() && p.normal.is_some_and(|n| zero(&n)) {
+                return Err("a section plane's normal is zero".into());
             }
         }
         if let Some([lo, hi]) = self.zonal
@@ -541,6 +714,12 @@ impl RenderSettings {
         if !matches!(self.format.as_str(), "png" | "jpeg" | "tiff" | "bmp") {
             return Err("format must be png, jpeg, tiff or bmp".into());
         }
+        if self.time_limit < 0.0 {
+            return Err("the time limit can't be negative".into());
+        }
+        if !(1..=2400).contains(&self.dpi) {
+            return Err("resolution must be between 1 and 2400 DPI".into());
+        }
         if !(1..=64).contains(&self.bounces) {
             return Err("bounces must be between 1 and 64".into());
         }
@@ -556,13 +735,30 @@ pub struct WalkPath {
     pub keys: Vec<(f64, Pose)>,
 }
 
+impl WalkPath {
+    pub fn validate(&self) -> Result<(), String> {
+        if self.keys.len() < 2 {
+            return Err("a walk needs at least two positions".into());
+        }
+        if self.keys[0].0 < 0.0 || self.keys.windows(2).any(|k| k[1].0 <= k[0].0) {
+            return Err("times must start at 0 or later and increase".into());
+        }
+        self.keys.iter().try_for_each(|(_, p)| p.validate())
+    }
+}
+
 /// Every display setting of a document.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
 pub struct Display {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scene: Option<Scene>,
+    /// Empty with `lights_edited` unset means the [`default_lights`]; see
+    /// [`Display::effective_lights`].
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub lights: Vec<Light>,
+    /// The lights were changed, so an empty list really has none.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub lights_edited: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cameras: Vec<Camera>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -590,8 +786,15 @@ pub struct Display {
     /// Realistic display: shadows and ambient occlusion.
     #[serde(default)]
     pub realistic: bool,
+    /// Cartoon display: banded shading with outlines.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub cartoon: bool,
     #[serde(default)]
     pub perspective: bool,
+    #[serde(default, skip_serializing_if = "Viewports::is_default")]
+    pub viewports: Viewports,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_break: Option<ModelBreak>,
     #[serde(default = "first")]
     pub next_id: u32,
 }
@@ -620,39 +823,81 @@ impl Display {
         id
     }
 
+    /// The lights in use: the document's own, or the defaults until one is
+    /// changed.
+    pub fn effective_lights(&self) -> Vec<Light> {
+        if self.lights.is_empty() && !self.lights_edited {
+            default_lights()
+        } else {
+            self.lights.clone()
+        }
+    }
+
+    /// The lights to change, starting from the defaults the first time.
+    pub fn lights_mut(&mut self) -> &mut Vec<Light> {
+        self.lights = self.effective_lights();
+        self.lights_edited = true;
+        &mut self.lights
+    }
+
+    /// The stored texture the scene's background uses, which pruning must keep.
+    pub fn stored_image(&self) -> Option<&str> {
+        match &self.scene.as_ref()?.background {
+            Background::Image {
+                image: crate::appearance::TextureRef::Stored { id },
+            } => Some(id),
+            _ => None,
+        }
+    }
+
     pub fn validate(&self) -> Result<(), String> {
         if let Some(s) = &self.scene {
-            if !ENVIRONMENTS.contains(&s.environment.as_str()) {
-                return Err(format!("unknown environment {}", s.environment));
-            }
-            if s.environment_intensity < 0.0 {
-                return Err("environment intensity can't be negative".into());
-            }
+            s.validate()?;
         }
         for l in &self.lights {
-            if l.intensity < 0.0 {
-                return Err(format!("light {}: intensity can't be negative", l.name));
-            }
-            if let LightKind::Sun { time, .. } = &l.kind {
-                crate::sun::parse_time(time).map_err(|e| format!("light {}: {e}", l.name))?;
-            }
+            l.validate().map_err(|e| format!("light {}: {e}", l.name))?;
         }
+        let shown = |pose: &Pose, section: &Option<SectionView>| -> Result<(), String> {
+            pose.validate()?;
+            section.as_ref().map_or(Ok(()), SectionView::validate)
+        };
         for c in &self.cameras {
-            c.pose
-                .validate()
-                .map_err(|e| format!("camera {}: {e}", c.name))?;
+            shown(&c.pose, &None).map_err(|e| format!("camera {}: {e}", c.name))?;
         }
         for v in &self.views3d {
-            v.pose
-                .validate()
-                .map_err(|e| format!("3D view {}: {e}", v.name))?;
-            if let Some(s) = &v.section {
-                s.validate()
-                    .map_err(|e| format!("3D view {}: {e}", v.name))?;
+            shown(&v.pose, &v.section).map_err(|e| format!("3D view {}: {e}", v.name))?;
+        }
+        for (i, v) in self.named_views.iter().enumerate() {
+            if self.named_views[..i].iter().any(|o| o.name == v.name) {
+                return Err(format!("there are two views named {}", v.name));
             }
+            shown(&v.pose, &v.section).map_err(|e| format!("view {}: {e}", v.name))?;
+        }
+        for s in &self.snapshots {
+            shown(&s.pose, &s.section).map_err(|e| format!("snapshot {}: {e}", s.name))?;
+        }
+        for (i, w) in self.walks.iter().enumerate() {
+            if self.walks[..i].iter().any(|o| o.name == w.name) {
+                return Err(format!("there are two walks named {}", w.name));
+            }
+            w.validate().map_err(|e| format!("walk {}: {e}", w.name))?;
         }
         if let Some(s) = &self.section {
             s.validate()?;
+        }
+        if let Some(b) = &self.model_break {
+            b.validate()?;
+        }
+        if let Some(f) = &self.front {
+            f.validate().map_err(|e| format!("front view: {e}"))?;
+        }
+        if self.realistic && self.cartoon {
+            return Err("realistic and cartoon display can't both be on".into());
+        }
+        if let Some(id) = self.render.camera
+            && !self.cameras.iter().any(|c| c.id == id)
+        {
+            return Err(format!("the render camera {id} does not exist"));
         }
         self.render.validate()
     }
@@ -738,6 +983,66 @@ mod tests {
             locked: false,
         });
         assert!(d.validate().unwrap_err().contains("same point"));
+    }
+
+    #[test]
+    fn lights_start_from_the_defaults_and_can_all_go() {
+        let mut d = Display::default();
+        assert_eq!(d.effective_lights(), default_lights());
+        d.lights_mut().clear();
+        assert!(d.effective_lights().is_empty());
+        let back: Display = serde_json::from_value(serde_json::to_value(&d).unwrap()).unwrap();
+        assert!(back.effective_lights().is_empty());
+        assert!(!d.is_empty());
+    }
+
+    #[test]
+    fn rejects_bad_breaks_walks_and_lights() {
+        let pose = |x: f64| Pose {
+            position: [x, 0.0, 10.0],
+            target: [x, 0.0, 0.0],
+            up: [0.0, 1.0, 0.0],
+            fov: None,
+            height: None,
+        };
+        let good = ModelBreak {
+            normal: [1.0, 0.0, 0.0],
+            start: 10.0,
+            end: 50.0,
+            gap: 5.0,
+            line: ModelBreakLine::default(),
+        };
+        good.validate().unwrap();
+        for bad in [
+            ModelBreak {
+                normal: [0.0; 3],
+                ..good.clone()
+            },
+            ModelBreak {
+                end: 10.0,
+                ..good.clone()
+            },
+            ModelBreak { gap: 40.0, ..good },
+        ] {
+            assert!(bad.validate().is_err(), "{bad:?}");
+        }
+        let walk = |times: &[f64]| WalkPath {
+            name: "W".into(),
+            keys: times.iter().map(|t| (*t, pose(*t))).collect(),
+        };
+        walk(&[0.0, 1.0]).validate().unwrap();
+        assert!(walk(&[0.0]).validate().is_err());
+        assert!(walk(&[1.0, 1.0]).validate().is_err());
+        let mut spot = default_lights().remove(1);
+        spot.kind = LightKind::Spot {
+            position: [0.0, 50.0, 0.0],
+            target: [0.0; 3],
+            angle: 0.5,
+            penumbra: 0.2,
+        };
+        spot.validate().unwrap();
+        spot.color = [2.0, 0.0, 0.0];
+        assert!(spot.validate().is_err());
     }
 
     #[test]

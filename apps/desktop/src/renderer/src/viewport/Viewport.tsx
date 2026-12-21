@@ -107,6 +107,8 @@ export function Viewport() {
   const units = useStore((s) => s.snapshot?.units)
   const pickTarget = useStore((s) => s.pickTarget)
   const hoverFeature = useStore((s) => s.hoverFeature)
+  const generation = useStore((s) => s.snapshot?.generation)
+  const perspective = useStore((s) => (s.assembly ?? s.snapshot)?.display?.perspective)
   const asmScene = useStore((s) => s.asmScene)
   const asmPreview = useStore((s) => s.asmPreview)
   const asmSelection = useStore((s) => s.asmSelection)
@@ -200,6 +202,11 @@ export function Viewport() {
     engine.setBounds(asmScene.bbox?.min ?? null, asmScene.bbox?.max ?? null)
     view.setScene(asmScene, null)
   }, [asmScene])
+
+  // The document's projection, when it opens and when an edit or undo changes it.
+  useEffect(() => {
+    if (perspective !== undefined) engineRef.current?.setPerspective(perspective)
+  }, [perspective, generation])
 
   useEffect(() => {
     if (asmPreview) asmRef.current?.setPositions(asmPreview)

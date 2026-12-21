@@ -363,6 +363,8 @@ export interface FacetSelection {
 interface Actions {
   init(): Promise<void>
   run(method: string, params?: unknown): Promise<Snapshot | null>
+  /** Run a `display.*` edit. Unlike `run`, an open panel keeps its preview. */
+  editDisplay(method: string, params: unknown): Promise<void>
   toast(text: string, kind?: Toast['kind']): void
   dismiss(id: number): void
   setView(name: ViewName): void
@@ -610,6 +612,21 @@ export const useStore = create<State & Actions>((set, get) => ({
       return null
     } finally {
       set({ busy: false })
+    }
+  },
+
+  async editDisplay(method, params) {
+    try {
+      const r = await call<Snapshot | AsmSnapshot>(method, params)
+      if (r.revision < (get().snapshot?.revision ?? -1)) return
+      if ((r as AsmSnapshot).kind === 'assembly') get().adoptAssembly(r as AsmSnapshot)
+      else {
+        set({ snapshot: r as Snapshot })
+        const title = `${fileName(r.path)}${r.dirty ? ' •' : ''} — OpenForge`
+        window.openforge.setDocState(title, r.dirty, r.path)
+      }
+    } catch (e) {
+      get().toast((e as Error).message)
     }
   },
 

@@ -12,6 +12,7 @@ use std::sync::Arc;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::display::Display;
 use crate::{BodyId, FeatureId, Ref, State, resolve};
 
 fn one() -> f64 {
@@ -398,18 +399,20 @@ impl Appearances {
         looks.chain(decals).map(str::to_string).collect()
     }
 
-    /// Drop stored images nothing refers to.
-    pub fn prune(&mut self) {
-        let used = self.used_textures();
-        self.textures.retain(|id, _| used.contains(id));
+    /// Drop stored images neither these nor `display`'s scene refer to.
+    pub fn prune(&mut self, display: &Display) {
+        let (used, scene) = (self.used_textures(), display.stored_image());
+        self.textures
+            .retain(|id, _| used.contains(id) || scene == Some(id));
     }
 
-    /// Drop stored images that `before` used and nothing uses now. Images
-    /// added but not used yet stay.
-    pub fn release(&mut self, before: &Appearances) {
+    /// Drop stored images that `before` used and neither these nor
+    /// `display`'s scene use now. Images added but not used yet stay.
+    pub fn release(&mut self, before: &Appearances, display: &Display) {
         let (was, used) = (before.used_textures(), self.used_textures());
+        let scene = display.stored_image();
         self.textures
-            .retain(|id, _| used.contains(id) || !was.contains(id));
+            .retain(|id, _| used.contains(id) || scene == Some(id) || !was.contains(id));
     }
 
     pub fn validate(&self) -> Result<(), String> {
@@ -859,10 +862,27 @@ mod tests {
         };
         a.assign(AppearanceTarget::Part, look);
         a.validate().unwrap();
-        a.prune();
+        let plain = Display::default();
+        a.prune(&plain);
         assert_eq!(a.textures.len(), 1);
+        let before = a.clone();
         a.clear(&AppearanceTarget::Part);
-        a.prune();
+        // The scene's background still uses it.
+        let mut scene = crate::display::scenes().remove(0);
+        scene.background = crate::display::Background::Image {
+            image: TextureRef::Stored { id },
+        };
+        let display = Display {
+            scene: Some(scene),
+            ..Default::default()
+        };
+        a.prune(&display);
+        a.release(&before, &display);
+        assert_eq!(a.textures.len(), 1);
+        let mut released = a.clone();
+        released.release(&before, &plain);
+        assert!(released.textures.is_empty());
+        a.prune(&plain);
         assert!(a.textures.is_empty());
     }
 

@@ -615,7 +615,12 @@ export const commands = {
     label: 'Perspective',
     icon: 'perspective',
     view: true,
-    run: () => activeEngine()?.setPerspective(!useNavigation.getState().perspective),
+    // Switch at once; a 3D view may have left the view unlike the stored setting.
+    run: (s) => {
+      const perspective = !useNavigation.getState().perspective
+      activeEngine()?.setPerspective(perspective)
+      void s.editDisplay('display.options.set', { perspective })
+    },
     active: () => useNavigation.getState().perspective,
     unavailable: noModel,
   },
