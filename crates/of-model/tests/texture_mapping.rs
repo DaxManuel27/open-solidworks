@@ -1,6 +1,6 @@
 //! The texture mapping vectors the desktop's shader is tested against stay
 //! what the core computes. After a deliberate change to the formulas, rewrite
-//! them with `OPENFORGE_WRITE_VECTORS=1 cargo test -p of-model --test texture_mapping`.
+//! them with `OPENFORGE_WRITE_VECTORS=1 cargo test -p of-model --test texture_mapping`
 //! and format the file with Prettier.
 
 use of_model::appearance::{Mapping, MappingKind};
