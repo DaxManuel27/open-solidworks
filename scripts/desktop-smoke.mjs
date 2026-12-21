@@ -320,7 +320,7 @@ async function run(win) {
   assert.match(await js(`document.querySelector('[data-command="undo"]').title`), /Nothing to undo/)
   assert.deepEqual(
     await js(
-      `[...document.querySelectorAll('[role="tab"]')].map(b => [b.textContent, b.disabled])`,
+      `[...document.querySelectorAll('.of-tabs [role="tab"]')].map(b => [b.textContent, b.disabled])`,
     ),
     [
       ['Features', false],
@@ -332,9 +332,15 @@ async function run(win) {
       ['Mold Tools', false],
       ['Mesh', false],
       ['Evaluate', false],
-      ['Annotations', true],
+      ['Annotations', false],
       ['Add-ins', true],
     ],
+  )
+  assert.deepEqual(
+    await js(
+      `[...document.querySelectorAll('.manager-tabs [role="tab"]')].map(b => b.textContent)`,
+    ),
+    ['Features', 'PMI'],
   )
   await js(`document.querySelector('#tab-features').focus()`)
   for (const id of [
@@ -346,6 +352,7 @@ async function run(win) {
     'tab-mold_tools',
     'tab-mesh',
     'tab-evaluate',
+    'tab-pmi',
   ]) {
     await key('ArrowRight')
     assert.equal(await js(`document.activeElement.id`), id)
