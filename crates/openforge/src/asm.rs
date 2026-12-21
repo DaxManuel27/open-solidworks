@@ -143,7 +143,7 @@ impl AsmSession {
         &self.asm.doc
     }
 
-    fn checkpoint(&mut self) {
+    pub(crate) fn checkpoint(&mut self) {
         self.undo.push(self.asm.doc.clone());
         if self.undo.len() > UNDO_LIMIT {
             self.undo.remove(0);
@@ -186,6 +186,9 @@ impl AsmSession {
     }
 
     fn handle_inner(&mut self, method: &str, params: Value) -> R {
+        if method.starts_with("appearance.") {
+            return self.appearance_request(method, params);
+        }
         if method.starts_with("display.") {
             let (display, created) = crate::display::apply(&self.asm.doc.display, method, params)?;
             self.checkpoint();
@@ -219,9 +222,14 @@ impl AsmSession {
                     (&mut self.redo, &mut self.undo)
                 };
                 if let Some(doc) = from.pop() {
+                    let display =
+                        crate::appearance::only_assembly_display_differs(&self.asm.doc, &doc);
                     to.push(self.asm.doc.clone());
                     self.asm.doc = doc;
                     self.dirty = true;
+                    if display {
+                        return Ok(self.snapshot());
+                    }
                     self.asm.solve(&[], true);
                 }
                 self.full()
@@ -1383,7 +1391,11 @@ impl AsmSession {
                 Some(m) => m.clone(),
                 None => {
                     let m = match part.shape() {
-                        Some(s) => json!(views::mesh(s).map_err(fail)?),
+                        Some(s) => {
+                            let mut m = json!(views::mesh(s).map_err(fail)?);
+                            m["look"] = crate::appearance::look(part.doc(), part.state());
+                            m
+                        }
                         None => Value::Null,
                     };
                     self.meshes.insert(key.clone(), m.clone());
@@ -1496,7 +1508,7 @@ impl AsmSession {
         Value::Array(out)
     }
 
-    fn snapshot(&mut self) -> Value {
+    pub(crate) fn snapshot(&mut self) -> Value {
         let d = self.asm.diagnostics.clone();
         let doc = self.asm.doc.clone();
         let mates: Vec<Value> = doc
@@ -1555,6 +1567,7 @@ impl AsmSession {
                 })
             },
             "display": doc.display,
+            "look": self.look(),
             "diagnostics": {
                 "solved": d.solved,
                 "free": d.free,

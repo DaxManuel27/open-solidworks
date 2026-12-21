@@ -202,3 +202,34 @@ fn version_eight_display_data_round_trips_without_rebuilding() {
         assert!(!plain.contains(&format!("\"{key}\"")), "{key}");
     }
 }
+
+#[test]
+fn version_eight_rejects_broken_appearance_data() {
+    use of_model::Ref;
+    use of_model::appearance::{Decal, DecalMask, TextureRef};
+    let mut doc = file::from_str(include_str!("fixtures/v1-block.ofp")).unwrap();
+    let decal = Decal {
+        id: 1,
+        name: "Logo".into(),
+        image: TextureRef::Builtin {
+            name: "checker".into(),
+        },
+        mask: DecalMask::None,
+        faces: vec![Ref::Face {
+            name: "2.end".into(),
+        }],
+        mapping: Default::default(),
+        opacity: 1.0,
+        hidden: false,
+    };
+    doc.appearances.decals = vec![decal.clone()];
+    doc.validate().unwrap();
+    doc.appearances.decals.push(decal);
+    assert!(doc.validate().unwrap_err().contains("used twice"));
+    doc.appearances.decals[1].id = 2;
+    doc.appearances.decals[1].faces.clear();
+    assert!(doc.validate().unwrap_err().contains("face"));
+    doc.appearances.decals[1].image = TextureRef::Stored { id: "gone".into() };
+    doc.appearances.decals[1].faces = doc.appearances.decals[0].faces.clone();
+    assert!(doc.validate().unwrap_err().contains("missing"));
+}

@@ -768,6 +768,9 @@ impl AssemblyDocument {
             }
             if let Some(a) = &o.appearance {
                 a.validate().map_err(|e| format!("{}: {e}", a.name))?;
+                if let Some(id) = a.stored().find(|id| !self.textures.contains_key(*id)) {
+                    return Err(format!("{}: texture {id} is missing", a.name));
+                }
             }
         }
         for f in &self.reference.features {

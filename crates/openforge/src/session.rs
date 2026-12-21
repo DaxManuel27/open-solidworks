@@ -169,11 +169,20 @@ impl Session {
 
     /// The model the user is picking on. Previews are drawn over it but
     /// never picked, so picked references always exist in the real model.
-    fn visible(&mut self) -> State {
+    pub(crate) fn visible(&mut self) -> State {
         self.display().clone()
     }
 
     pub(crate) fn snapshot(&mut self) -> Value {
+        let mut v = self.tree();
+        // How the scene clients already have looks now.
+        let state = self.visible();
+        v["look"] = crate::appearance::look(&self.model.doc, &state);
+        v
+    }
+
+    /// The snapshot without the look, which a scene carries itself.
+    fn tree(&mut self) -> Value {
         // Forming tool files may have changed on disk.
         self.model.refresh_files();
         self.model.rebuild();
@@ -192,7 +201,7 @@ impl Session {
 
     /// Snapshot plus the scene to draw.
     fn full(&mut self) -> R {
-        let mut v = self.snapshot();
+        let mut v = self.tree();
         let doc = self.model.doc.clone();
         let state = self.display().clone();
         v["scene"] = views::scene(&doc, &state).map_err(fail)?;
@@ -259,6 +268,7 @@ impl Session {
     fn for_assembly(method: &str) -> bool {
         method.starts_with("asm.")
             || method.starts_with("display.")
+            || method.starts_with("appearance.")
             || matches!(method, "publish.pdf" | "publish.preview")
             || matches!(
                 method,
@@ -280,6 +290,7 @@ impl Session {
             "core.info"
                 | "materials.list"
                 | "materials.save_library"
+                | "appearance.library"
                 | "units.parse"
                 | "hole.sizes"
                 | "hole.dims"
@@ -459,6 +470,9 @@ impl Session {
         }
         if method.starts_with("publish.") {
             return self.publish_request(method, params);
+        }
+        if method.starts_with("appearance.") {
+            return self.appearance_request(method, params);
         }
         if method.starts_with("display.") {
             let (display, created) =
@@ -788,6 +802,7 @@ impl Session {
                     "mirror_components".into(),
                     "interference_detection".into(),
                     "exploded_views".into(),
+                    "appearances".into(),
                     "assembly_bom".into(),
                     "hardware_library".into(),
                     "step_assembly_structure".into(),
@@ -843,11 +858,17 @@ impl Session {
                 } else {
                     (&mut self.redo, &mut self.undo)
                 };
-                let Some(doc) = from.pop() else {
+                let Some(mut doc) = from.pop() else {
                     return self.full();
                 };
                 to.push(self.model.doc.clone());
                 self.dirty = true;
+                if self.editing.is_none()
+                    && crate::appearance::only_display_differs(&mut self.model.doc, &mut doc)
+                {
+                    self.model.doc = doc;
+                    return Ok(self.snapshot());
+                }
                 self.replace_doc(doc);
                 self.full()
             }

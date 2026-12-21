@@ -370,27 +370,6 @@ fn deflection(shape: &Shape) -> f64 {
     (size * 0.0008).clamp(0.002, 0.5)
 }
 
-/// Colour of each face of `state.everything()`: its assignment, else the
-/// material's appearance, else the default.
-fn face_colors(doc: &Document, state: &State) -> Vec<[f64; 3]> {
-    let res = of_model::appearance::resolve_faces(state, &doc.appearances);
-    let material = state
-        .material
-        .as_deref()
-        .and_then(of_model::materials::by_name)
-        .and_then(|m| m.appearance)
-        .and_then(|a| of_model::appearance::by_name(&a))
-        .map(|a| a.color)
-        .unwrap_or(DEFAULT_COLOR);
-    res.faces
-        .iter()
-        .map(|a| match a {
-            Some(i) => doc.appearances.assignments[*i as usize].appearance.color,
-            None => material,
-        })
-        .collect()
-}
-
 /// Bodies of a part as meshes: `(body id, node names)` and the meshes,
 /// with positions mapped through `place`.
 fn part_meshes(
@@ -402,7 +381,7 @@ fn part_meshes(
     override_color: Option<[f64; 3]>,
     scene: &mut u3d::Scene,
 ) -> Result<Vec<(String, Vec<String>)>, String> {
-    let colors = face_colors(doc, state);
+    let look = of_model::look::look(doc, state);
     let all = state.everything();
     let mut out = Vec::new();
     let count = state.bodies.len() + state.surfaces.len();
@@ -419,12 +398,7 @@ fn part_meshes(
             .unwrap_or_default();
         let batches = tessellate(shape, deflection(shape), |f| {
             override_color
-                .or_else(|| {
-                    indices
-                        .get(f)
-                        .and_then(|i| colors.get(*i as usize))
-                        .copied()
-                })
+                .or_else(|| indices.get(f).map(|i| look.face(*i as usize).color))
                 .unwrap_or(DEFAULT_COLOR)
         })?;
         let label = doc
@@ -492,7 +466,10 @@ fn part_meshes(
                 .map(|n| f3(place.transform_vector3(*n).normalize_or_zero()))
                 .collect(),
             triangles: mesh.triangles.clone(),
-            color: override_color.unwrap_or(DEFAULT_COLOR).map(|v| v as f32),
+            color: override_color
+                .or_else(|| look.mesh(&m.id).map(|a| a.color))
+                .unwrap_or(DEFAULT_COLOR)
+                .map(|v| v as f32),
             opacity: 1.0,
             unlit: false,
             two_sided: true,
@@ -769,7 +746,7 @@ pub fn assembly_model(asm: &mut Assembly, views: Option<&[u32]>) -> Result<Model
     let mut scene = u3d::Scene::default();
     let mut bodies = Vec::new();
     let instances = asm.instances();
-    let overrides = asm.doc.overrides.clone();
+    let overrides = of_assembly::appearance::overrides(&asm.doc, &instances);
     for (n, inst) in instances.iter().enumerate() {
         if inst.hidden {
             continue;
@@ -787,12 +764,7 @@ pub fn assembly_model(asm: &mut Assembly, views: Option<&[u32]>) -> Result<Model
                 name: group.clone(),
                 parent: String::new(),
             });
-            let color = overrides
-                .iter()
-                .filter(|o| inst.key.starts_with(&o.component))
-                .max_by_key(|o| o.component.len())
-                .and_then(|o| o.appearance.as_ref())
-                .map(|a| a.color);
+            let color = overrides.get(&inst.key).map(|a| a.color);
             let b = part_meshes(
                 p.doc(),
                 p.state(),

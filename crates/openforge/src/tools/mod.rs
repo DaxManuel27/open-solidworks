@@ -150,6 +150,39 @@ pub const TOOLS: &[Tool] = &[
     tool!("reorder_3d_views", "display.view3d.reorder", crate::display::ReorderViews3d, read_only: false, draft: true,
         "Put 3D views in a new order, listing every view's ID once. The order is the 3D Views tab's and a 3D PDF's.",
         [{"ids": [1]}]),
+    tool!("assign_appearance", "appearance.assign", crate::appearance::AssignAppearance, read_only: false, draft: true,
+        "Give faces, features, bodies or the whole part a colour and finish, by library name or as a complete appearance (sRGB colour 0-1, metalness, roughness, opacity, texture and mapping). A face shows its own, else its feature's, body's, part's, then the material's. In an assembly, give components instead: an override beats the part's own look. Never rebuilds.",
+        [{"targets": [{"type": "part"}], "library": "Brushed Aluminum"},
+         {"targets": [{"type": "feature", "id": 2}, {"type": "face", "face": {"type": "face", "name": "2.end"}}], "appearance": {"name": "Red", "color": [0.8, 0.1, 0.1], "roughness": 0.4}},
+         {"targets": [{"type": "body", "body": EXAMPLE_BODY}], "appearance": {"name": "Oak", "color": [1, 1, 1], "texture": {"type": "builtin", "name": "wood_oak"}, "mapping": {"kind": "box", "size": [200, 200]}}}]),
+    tool!("clear_appearance", "appearance.clear", crate::appearance::ClearAppearance, read_only: false, draft: true,
+        "Remove the appearance assigned to faces, features, bodies, the part or an assembly's components (all: every one), so what is beneath shows.",
+        [{"targets": [{"type": "part"}]}, {"all": true}]),
+    tool!("list_appearances", "appearance.list", Empty, read_only: true, draft: true,
+        "The part's appearance assignments (missing: true when the target is gone), decals and stored textures; in an assembly, its component overrides.",
+        [{}]),
+    tool!("appearance_library", "appearance.library", Empty, read_only: true, draft: true,
+        "The built-in appearances by category, and the built-in texture names.",
+        [{}]),
+    tool!("add_texture", "appearance.texture.add", crate::appearance::AddTexture, read_only: false, draft: false,
+        "Store a PNG or JPEG image in the document for appearances and decals. Returns texture.id; use it as {type: stored, id}.",
+        [{"path": "logo.png", "name": "Logo"}]),
+    tool!("get_texture", "appearance.texture.get", crate::appearance::GetTexture, read_only: true, draft: true,
+        "An image file (mime, and base64 data with detail: full): a stored texture, or a built-in one's color, normal or bump map.",
+        [{"texture": {"type": "builtin", "name": "knurl"}, "map": "normal"}]),
+    tool!("add_decal", "appearance.decal.add", crate::appearance::AddDecal, read_only: false, draft: true,
+        "Put an image on faces, over their appearance, once. Without a mapping it is centred on the first face, sized to fit and wrapped around cylinders. The mask hides the image's transparent pixels or a colour. Returns created, the decal's ID.",
+        [{"image": {"type": "builtin", "name": "checker"}, "faces": [{"type": "face", "name": "2.end"}], "name": "Target"},
+         {"image": {"type": "builtin", "name": "checker"}, "faces": [{"type": "face", "name": "2.end"}], "mask": {"type": "color", "color": [0.92, 0.92, 0.92], "tolerance": 0.1}, "mapping": {"kind": "projection", "origin": [15, 15, 5], "size": [20, 20]}}]),
+    tool!("update_decal", "appearance.decal.update", crate::appearance::UpdateDecal, read_only: false, draft: true,
+        "Change a decal's image, mask, faces, placement, opacity or visibility. Omitted fields stay; mapping is replaced whole.",
+        [{"id": 1, "opacity": 0.5, "hidden": false}]),
+    tool!("delete_decals", "appearance.decal.delete", crate::appearance::DecalIds, read_only: false, draft: true,
+        "Delete decals by ID.",
+        [{"ids": [1]}]),
+    tool!("reorder_decals", "appearance.decal.reorder", crate::appearance::DecalIds, read_only: false, draft: true,
+        "Put decals in a new order, listing every decal's ID once. Later ones are drawn on top.",
+        [{"ids": [1]}]),
     tool!("publish_3d_pdf", "publish.pdf", crate::publish::PublishPdf, read_only: false, draft: false,
         "Publish the open part or assembly as a 3D PDF: the model with its appearances, its PMI as 3D markup and one named view per 3D view (those marked for publishing, or front, top and isometric when there are none), laid out by a template with view buttons, the BOM, notes, properties and title fields. Optionally attaches the model as STEP AP242. Readers without 3D show a picture of the opening view. `skipped` lists what the PDF can't carry.",
         [{"path": "part.pdf", "notes": ["BREAK ALL SHARP EDGES"]}, {"path": "part.pdf", "template": "Model, views and notes", "attach_step": true}]),
@@ -1013,6 +1046,27 @@ mod tests {
             let text = of_drawing::publish::write_template(&t).unwrap();
             std::fs::write(dir.join("template.oft3d"), text).unwrap();
             return example_part();
+        }
+        if method == "appearance.texture.add" {
+            let png = of_model::png::encode(2, 1, 3, &[255, 0, 0, 0, 0, 255]);
+            std::fs::write(dir.join("logo.png"), png).unwrap();
+            return example_part();
+        }
+        if method == "appearance.clear" || method.starts_with("appearance.decal.") {
+            let mut s = example_part();
+            s.handle(
+                "appearance.assign",
+                json!({ "targets": [{ "type": "part" }], "library": "Chrome" }),
+            )
+            .unwrap();
+            if method != "appearance.decal.add" {
+                s.handle(
+                    "appearance.decal.add",
+                    json!({ "image": { "type": "builtin", "name": "checker" }, "faces": [{ "type": "face", "name": "2.end" }] }),
+                )
+                .unwrap();
+            }
+            return s;
         }
         if matches!(method, "asm.pmi.update_annotation" | "asm.pmi.delete") {
             let mut s = example_assembly(dir);

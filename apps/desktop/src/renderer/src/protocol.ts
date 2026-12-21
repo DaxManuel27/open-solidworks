@@ -57,8 +57,80 @@ export interface MeshPayload {
   edge_points: string
   edge_ranges: string
   vertices: string
+  /** Float32 surface texture coordinates in mm, two per position. */
+  uvs: string
   face_count: number
   edge_count: number
+  /** Assembly scenes only: the part file's own look. */
+  look?: PartLook
+}
+
+/** `face_appearance` value of a face showing the default appearance. */
+export const DEFAULT_APPEARANCE = 0xffffffff
+
+/** An image over faces, once, centred on the mapping's origin. */
+export interface Decal {
+  id: number
+  name: string
+  image: import('../../shared/tools.gen').TextureRef
+  mask: import('../../shared/tools.gen').DecalMask
+  faces: Ref[]
+  /** `size` is the image's width and height, mm. */
+  mapping: import('../../shared/tools.gen').TextureMapping
+  opacity: number
+  hidden: boolean
+}
+
+/** A decal and the mesh faces it is on now; drawn in order, later on top. */
+export type DecalLook = Decal & { face_indices: number[] }
+
+/** What a part shows: after the fixed priority, so clients only look up. */
+export interface PartLook {
+  appearance_table: import('../../shared/tools.gen').Appearance[]
+  /** Base64 uint32 per face of `scene.body`: a table index or `DEFAULT_APPEARANCE`. */
+  face_appearance: string
+  /** Table index per graphics mesh body ID; others show their own colours or the default. */
+  mesh_appearance: Record<string, number>
+  decals: DecalLook[]
+}
+
+/** Component overrides: whole components, over their parts' looks. */
+export interface AssemblyLook {
+  appearance_table: import('../../shared/tools.gen').Appearance[]
+  /** Table index by part instance key joined with `/`; others show their part's look. */
+  component_appearance: Record<string, number>
+}
+
+/** A stored texture without its data, which `appearance.texture.get` returns. */
+export interface TextureInfo {
+  id: string
+  name: string
+  mime: string
+}
+
+/** Authored appearance data in a part snapshot. */
+export interface AppearancesView {
+  assignments: {
+    target: import('../../shared/tools.gen').AppearanceTarget
+    appearance: import('../../shared/tools.gen').Appearance
+  }[]
+  decals: Decal[]
+  textures: TextureInfo[]
+}
+
+/** `appearance.library`. */
+export interface AppearanceLibrary {
+  categories: { name: string; appearances: import('../../shared/tools.gen').Appearance[] }[]
+  /** Built-in texture names. */
+  textures: string[]
+  default: import('../../shared/tools.gen').Appearance
+}
+
+/** `appearance.texture.get`: an image file, `data` base64. */
+export interface TextureFile {
+  name: string
+  mime: 'image/png' | 'image/jpeg'
+  data: string
 }
 
 export type DatumGeometry =
@@ -155,6 +227,7 @@ export interface Scene {
   meshes?: MeshBodyView[]
   flattenings?: FlatteningView[]
   body: MeshPayload | null
+  look?: PartLook
   bbox: { min: Vec3; max: Vec3 } | null
   datums: { id: number; name: string; geometry: DatumGeometry }[]
   sketches: { id: number; name: string; plane: PlaneData; polylines: number[][] }[]
@@ -225,6 +298,9 @@ export interface Snapshot {
   display?: DisplaySettings
   mass_override?: MassOverride | null
   body_materials?: Record<string, Material>
+  appearances?: AppearancesView
+  /** On results without a scene: the current scene's look now. */
+  look?: PartLook
 }
 
 /** Physical and strength properties: MPa, 1/K, W/(m·K), J/(kg·K). */
@@ -539,6 +615,7 @@ export interface AsmSnapshot {
   /** Annotations between component faces; null when there are none. */
   pmi?: PmiState | null
   display?: DisplaySettings
+  look: AssemblyLook
   diagnostics: { solved: boolean; free: number; component_errors: Record<string, string> }
   scene?: AsmScene
   /** Set by some methods. */

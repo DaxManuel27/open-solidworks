@@ -4,6 +4,7 @@
 //! configuration; mates are solved by `of-mate`.
 
 pub mod analysis;
+pub mod appearance;
 mod assembly;
 pub mod bom;
 pub mod cache;
