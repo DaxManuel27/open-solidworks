@@ -250,7 +250,19 @@ export type Tab =
   | 'pmi'
 
 export type ViewName =
-  'front' | 'back' | 'left' | 'right' | 'top' | 'bottom' | 'iso' | 'normal' | 'fit'
+  | 'front'
+  | 'back'
+  | 'left'
+  | 'right'
+  | 'top'
+  | 'bottom'
+  | 'iso'
+  | 'dimetric'
+  | 'trimetric'
+  | 'normal'
+  /** Normal, from the far side when the plane is already seen square. */
+  | 'normal_to'
+  | 'fit'
 
 export type SketchTool =
   | 'select'

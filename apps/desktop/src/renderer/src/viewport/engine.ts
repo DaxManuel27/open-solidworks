@@ -9,6 +9,9 @@ import { type FieldOverlay, fieldMesh, lineMesh, recolor, updateZebra, zebraMesh
 import { AnnotationLayer } from './annotations'
 import type { PmiState } from '../protocol'
 import { loadDraftingFont } from '../fonts'
+import { type Topology, entityPoints, faceFrame } from './entity-geometry'
+import { STANDARD_VIEWS, boxCorners } from './orientation'
+import { ViewCamera } from './view-camera'
 import type { CameraPose } from '../../../shared/tools.gen'
 
 export const COLORS = {
@@ -100,10 +103,16 @@ export function planeMatrix(p: PlaneData): THREE.Matrix4 {
 export class Engine {
   readonly renderer: THREE.WebGLRenderer
   readonly scene = new THREE.Scene()
-  readonly camera: THREE.OrthographicCamera
-  /** Point the camera orbits and looks at. */
-  private target = new THREE.Vector3()
-  private halfHeight = 100
+  private readonly bounds = new THREE.Box3(
+    new THREE.Vector3(-50, -50, -50),
+    new THREE.Vector3(50, 50, 50),
+  )
+  /** This viewport's camera: every view change goes through it. */
+  readonly viewCamera = new ViewCamera(this.bounds)
+  /** Lights that stay with the viewer. */
+  private readonly headlight = new THREE.Group()
+  /** Surfaces drawn by others (assembly components) that navigation can land on. */
+  private readonly surfaces: (() => THREE.Object3D[])[] = []
   private body: BodyMesh | null = null
   private bodyGroup = new THREE.Group()
   private previewGroup = new THREE.Group()
@@ -133,18 +142,8 @@ export class Engine {
   private highlightGroup = new THREE.Group()
   private stdPlaneMeshes: { mesh: THREE.Mesh; ref: Ref }[] = []
   private datumMeshes: { object: THREE.Object3D; id: number; ref?: Ref; curve?: boolean }[] = []
-  private bounds = new THREE.Box3(new THREE.Vector3(-50, -50, -50), new THREE.Vector3(50, 50, 50))
   private raycaster = new THREE.Raycaster()
   private frame = 0
-  private anim: {
-    from: THREE.Quaternion
-    to: THREE.Quaternion
-    fromTarget: THREE.Vector3
-    toTarget: THREE.Vector3
-    fromH: number
-    toH: number
-    t0: number
-  } | null = null
   private highlights: HighlightSet = { hover: null, selected: [], aux: [] }
   private showStdPlanes = false
   /** Called after the camera moves, for HTML overlays. */
@@ -154,19 +153,13 @@ export class Engine {
     this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true })
     this.renderer.setPixelRatio(window.devicePixelRatio)
     container.appendChild(this.renderer.domElement)
-    this.camera = new THREE.OrthographicCamera(-1, 1, 1, -1, -1e5, 1e5)
-    this.camera.position.set(1, 1, 1).multiplyScalar(500)
-    this.camera.up.set(0, 1, 0)
-    this.camera.lookAt(0, 0, 0)
-
     this.scene.add(new THREE.AmbientLight(0xffffff, 0.55))
     const key = new THREE.DirectionalLight(0xffffff, 1.6)
     key.position.set(0.4, 0.7, 1)
-    this.camera.add(key)
     const fill = new THREE.DirectionalLight(0xffffff, 0.5)
     fill.position.set(-0.6, -0.3, 0.5)
-    this.camera.add(fill)
-    this.scene.add(this.camera)
+    this.headlight.add(key, fill)
+    this.scene.add(this.headlight)
     for (const g of [
       this.bodyGroup,
       this.previewGroup,
@@ -186,6 +179,7 @@ export class Engine {
     }
     this.buildStdPlanes()
     this.resize()
+    this.viewCamera.subscribe(() => this.requestRender())
     new ResizeObserver(() => this.resize()).observe(container)
   }
 
@@ -207,6 +201,11 @@ export class Engine {
     this.buildStdPlanes()
   }
 
+  /** The three.js camera of the current view. */
+  get camera(): THREE.OrthographicCamera | THREE.PerspectiveCamera {
+    return this.viewCamera.camera
+  }
+
   /** Viewport size in pixels. */
   get viewSize(): { width: number; height: number } {
     return { width: this.container.clientWidth, height: this.container.clientHeight }
@@ -225,7 +224,7 @@ export class Engine {
 
   /** World units per screen pixel. */
   get pixel(): number {
-    return (2 * this.halfHeight) / this.camera.zoom / Math.max(1, this.container.clientHeight)
+    return this.viewCamera.pixel
   }
 
   private resize(): void {
@@ -233,23 +232,12 @@ export class Engine {
     const h = this.container.clientHeight
     if (!w || !h) return
     this.renderer.setSize(w, h)
-    this.updateFrustum()
+    this.viewCamera.setSize(w, h)
     this.highlightGroup.traverse((o) => {
       const m = (o as THREE.Mesh).material
       if (m instanceof LineMaterial) m.resolution.set(w, h)
     })
     this.requestRender()
-  }
-
-  private updateFrustum(): void {
-    const w = this.container.clientWidth || 1
-    const h = this.container.clientHeight || 1
-    const aspect = w / h
-    this.camera.top = this.halfHeight
-    this.camera.bottom = -this.halfHeight
-    this.camera.left = -this.halfHeight * aspect
-    this.camera.right = this.halfHeight * aspect
-    this.camera.updateProjectionMatrix()
   }
 
   requestRender(): void {
@@ -261,27 +249,17 @@ export class Engine {
   }
 
   private render(): void {
-    if (this.anim) {
-      const t = Math.min(1, (performance.now() - this.anim.t0) / 260)
-      const e = t * (2 - t)
-      const q = this.anim.from.clone().slerp(this.anim.to, e)
-      this.target.lerpVectors(this.anim.fromTarget, this.anim.toTarget, e)
-      this.halfHeight = this.anim.fromH + (this.anim.toH - this.anim.fromH) * e
-      this.placeCamera(q)
-      if (t >= 1) this.anim = null
-      else this.requestRender()
-    }
-    this.renderer.render(this.scene, this.camera)
+    if (this.viewCamera.tick(performance.now())) this.requestRender()
+    this.draw()
     this.onCamera()
   }
 
-  private placeCamera(q: THREE.Quaternion): void {
-    const dist = this.size * 10 + 1000
-    const back = new THREE.Vector3(0, 0, 1).applyQuaternion(q)
-    this.camera.position.copy(this.target).addScaledVector(back, dist)
-    this.camera.quaternion.copy(q)
-    this.camera.up.set(0, 1, 0).applyQuaternion(q)
-    this.updateFrustum()
+  private draw(): void {
+    // The model box may have changed since the camera last moved.
+    this.viewCamera.place()
+    this.headlight.quaternion.copy(this.viewCamera.quaternion)
+    this.headlight.position.set(0, 0, 1000).applyQuaternion(this.viewCamera.quaternion)
+    this.renderer.render(this.scene, this.camera)
   }
 
   // ---- Scene content ----
@@ -769,7 +747,12 @@ export class Engine {
     return this.raycaster.ray.clone()
   }
 
+  /** Screen position of a point; not finite when it is behind the eye. */
   toScreen(p: THREE.Vector3): { x: number; y: number } {
+    if (this.viewCamera.perspective) {
+      const ahead = this.camera.getWorldDirection(new THREE.Vector3())
+      if (p.clone().sub(this.camera.position).dot(ahead) <= 0) return { x: Infinity, y: Infinity }
+    }
     const v = p.clone().project(this.camera)
     const w = this.container.clientWidth
     const h = this.container.clientHeight
@@ -784,6 +767,45 @@ export class Engine {
     const hit = hits[0]
     if (!hit || hit.faceIndex == null) return null
     return { index: this.faceOfTriangle(hit.faceIndex), point: hit.point }
+  }
+
+  /** Let navigation land on surfaces the engine doesn't draw itself. */
+  addSurfaces(list: () => THREE.Object3D[]): void {
+    this.surfaces.push(list)
+  }
+
+  /** The nearest surface of any kind under a screen point. */
+  surfaceAt(clientX: number, clientY: number): THREE.Vector3 | null {
+    const objects = [
+      ...(this.body ? [this.body.mesh] : []),
+      ...this.meshBodies.map((m) => m.mesh),
+      ...this.surfaces.flatMap((list) => list()),
+    ]
+    return this.raycastFrom(clientX, clientY).intersectObjects(objects, false)[0]?.point ?? null
+  }
+
+  /** The part body's topology, for measuring picked entities. */
+  topology(): Topology | null {
+    return this.body && { ...this.body, geometry: this.body.mesh.geometry }
+  }
+
+  /** Points spanning a pick, to frame it. */
+  pickPoints(p: Pick): THREE.Vector3[] {
+    if ('index' in p) {
+      const t = this.topology()
+      return t ? entityPoints(t, p.kind, p.index) : []
+    }
+    const box = new THREE.Box3()
+    const objects =
+      p.kind === 'datum'
+        ? this.datumMeshes
+            .filter(
+              (d) => d.id === p.id && (!p.ref || JSON.stringify(p.ref) === JSON.stringify(d.ref)),
+            )
+            .map((d) => d.object)
+        : this.stdPlaneMeshes.filter((m) => m.ref.type === p.ref.type).map((m) => m.mesh)
+    for (const o of objects) box.expandByObject(o)
+    return box.isEmpty() ? [] : boxCorners(box)
   }
 
   private faceOfTriangle(tri: number): number {
@@ -929,7 +951,7 @@ export class Engine {
     } else if (zebra) {
       if (this.fieldShown) updateZebra(this.fieldShown.mesh, zebra)
       else {
-        const mesh = zebraMesh(zebra, true)
+        const mesh = zebraMesh(zebra)
         this.fieldGroup.add(mesh)
         this.fieldShown = { data: zebra.positions, mesh }
       }
@@ -1083,28 +1105,8 @@ export class Engine {
 
   /** A face's area-weighted centre and its normal there. */
   faceFrame(face: number): { center: THREE.Vector3; normal: THREE.Vector3 } | null {
-    const b = this.body
-    if (!b || face >= b.faceCount) return null
-    const pos = b.mesh.geometry.getAttribute('position') as THREE.BufferAttribute
-    const index = b.mesh.geometry.getIndex()!
-    const center = new THREE.Vector3()
-    const normal = new THREE.Vector3()
-    let area = 0
-    const a = new THREE.Vector3()
-    const c = new THREE.Vector3()
-    const d = new THREE.Vector3()
-    for (let t = b.faceRanges[face]!; t < b.faceRanges[face + 1]!; t++) {
-      a.fromBufferAttribute(pos, index.getX(3 * t))
-      c.fromBufferAttribute(pos, index.getX(3 * t + 1))
-      d.fromBufferAttribute(pos, index.getX(3 * t + 2))
-      const n = new THREE.Vector3().crossVectors(c.clone().sub(a), d.clone().sub(a))
-      const w = n.length() / 2
-      center.addScaledVector(a.clone().add(c).add(d).divideScalar(3), w)
-      normal.add(n)
-      area += w
-    }
-    if (area <= 0) return null
-    return { center: center.divideScalar(area), normal: normal.normalize() }
+    const t = this.topology()
+    return t && faceFrame(t, face)
   }
 
   /** Show (or hide) a drag arrow along `dir` from `origin`. */
@@ -1208,132 +1210,66 @@ export class Engine {
   }
 
   rotate(dx: number, dy: number, pivot?: THREE.Vector3): void {
-    const q = this.camera.quaternion.clone()
-    const up = new THREE.Vector3(0, 1, 0).applyQuaternion(q)
-    const right = new THREE.Vector3(1, 0, 0).applyQuaternion(q)
-    const rot = new THREE.Quaternion()
-      .setFromAxisAngle(up, -dx * 0.008)
-      .multiply(new THREE.Quaternion().setFromAxisAngle(right, -dy * 0.008))
-    if (pivot) {
-      this.target.sub(pivot).applyQuaternion(rot).add(pivot)
-    }
-    this.placeCamera(rot.multiply(q))
-    this.requestRender()
+    this.viewCamera.rotate(dx, dy, pivot)
   }
 
   pan(dx: number, dy: number): void {
-    const q = this.camera.quaternion
-    const s = this.pixel
-    this.target
-      .addScaledVector(new THREE.Vector3(1, 0, 0).applyQuaternion(q), -dx * s)
-      .addScaledVector(new THREE.Vector3(0, 1, 0).applyQuaternion(q), dy * s)
-    this.placeCamera(q.clone())
-    this.requestRender()
+    this.viewCamera.pan(dx, dy)
   }
 
   /** Zoom about the cursor. `factor` < 1 zooms in. */
   zoom(factor: number, clientX: number, clientY: number): void {
-    const before = this.ray(clientX, clientY).origin
-    this.halfHeight = Math.min(1e6, Math.max(1e-3, this.halfHeight * factor))
-    this.placeCamera(this.camera.quaternion.clone())
-    this.camera.updateMatrixWorld()
-    const after = this.ray(clientX, clientY).origin
-    this.target.add(before.sub(after))
-    this.placeCamera(this.camera.quaternion.clone())
-    this.requestRender()
+    // Perspective zoom moves the eye, so it heads for the surface under the cursor.
+    const surface = this.viewCamera.perspective ? this.surfaceAt(clientX, clientY) : null
+    this.viewCamera.zoom(factor, surface ?? this.onTargetPlane(clientX, clientY))
   }
 
-  /** Animate to look along `dir` (from the camera toward the model) with `up`. */
-  private orient(back: THREE.Vector3, up: THREE.Vector3, fit = true): void {
-    const z = back.clone().normalize()
-    const x = new THREE.Vector3().crossVectors(up, z).normalize()
-    if (x.lengthSq() < 1e-9) x.set(1, 0, 0)
-    const y = new THREE.Vector3().crossVectors(z, x)
-    const to = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, z))
-    const center = this.bounds.getCenter(new THREE.Vector3())
-    let toH = this.halfHeight
-    if (fit) {
-      // Fit the bounding box as seen from the new direction.
-      const corners: THREE.Vector3[] = []
-      for (const cx of [this.bounds.min.x, this.bounds.max.x])
-        for (const cy of [this.bounds.min.y, this.bounds.max.y])
-          for (const cz of [this.bounds.min.z, this.bounds.max.z])
-            corners.push(new THREE.Vector3(cx, cy, cz).sub(center))
-      let hw = 1
-      let hh = 1
-      for (const c of corners) {
-        hw = Math.max(hw, Math.abs(c.dot(x)))
-        hh = Math.max(hh, Math.abs(c.dot(y)))
-      }
-      const aspect = (this.container.clientWidth || 1) / (this.container.clientHeight || 1)
-      toH = Math.max(hh, hw / aspect) * 1.25
-    }
-    this.anim = {
-      from: this.camera.quaternion.clone(),
-      to,
-      fromTarget: this.target.clone(),
-      toTarget: fit ? center : this.target.clone(),
-      fromH: this.halfHeight / this.camera.zoom,
-      toH,
-      t0: performance.now(),
-    }
-    this.camera.zoom = 1
-    this.requestRender()
+  /** The point under the cursor at the depth the view is centred on. */
+  private onTargetPlane(clientX: number, clientY: number): THREE.Vector3 {
+    const { target } = this.viewCamera
+    const normal = this.camera.getWorldDirection(new THREE.Vector3())
+    const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(normal, target)
+    return this.ray(clientX, clientY).intersectPlane(plane, new THREE.Vector3()) ?? target.clone()
   }
 
-  /** The camera as a document pose: orthographic, so `height` is the
-   * visible height at the target. */
+  /** The surface at the centre of a screen rectangle, or the view's depth there. */
+  centreOf(r: { left: number; top: number; width: number; height: number }): THREE.Vector3 {
+    const x = r.left + r.width / 2
+    const y = r.top + r.height / 2
+    return this.surfaceAt(x, y) ?? this.onTargetPlane(x, y)
+  }
+
+  setPerspective(on: boolean): void {
+    const canvas = this.canvas.getBoundingClientRect()
+    this.viewCamera.setPerspective(on, this.centreOf(canvas))
+  }
+
+  /** The camera as a document pose. */
   pose(): CameraPose {
-    const back = new THREE.Vector3(0, 0, 1).applyQuaternion(this.camera.quaternion)
-    const dist = Math.max(this.size, 1) * 2
-    const p = this.target.clone().addScaledVector(back, dist)
-    const up = this.camera.up
-    return {
-      position: [p.x, p.y, p.z],
-      target: [this.target.x, this.target.y, this.target.z],
-      up: [up.x, up.y, up.z],
-      height: (2 * this.halfHeight) / this.camera.zoom,
-    }
+    return this.viewCamera.pose()
   }
 
   /** Animate to a saved pose. */
   goToPose(p: CameraPose): void {
-    const target = v3(p.target)
-    const back = v3(p.position).sub(target)
-    if (back.lengthSq() < 1e-18) return
-    const z = back.normalize()
-    const x = new THREE.Vector3().crossVectors(v3(p.up), z).normalize()
-    if (x.lengthSq() < 1e-9) x.set(1, 0, 0)
-    const y = new THREE.Vector3().crossVectors(z, x)
-    this.anim = {
-      from: this.camera.quaternion.clone(),
-      to: new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, z)),
-      fromTarget: this.target.clone(),
-      toTarget: target,
-      fromH: this.halfHeight / this.camera.zoom,
-      toH: p.height ? p.height / 2 : this.halfHeight / this.camera.zoom,
-      t0: performance.now(),
-    }
-    this.camera.zoom = 1
-    this.requestRender()
+    this.viewCamera.goToPose(p)
   }
 
   /** The source rectangle a thumbnail of `aspect` shows: the model as seen,
    * plus a margin, so it fills the thumbnail however much empty space the
    * view has; the middle of the view when there is no model. */
   private thumbnailCrop(sw: number, sh: number, aspect: number): [number, number, number, number] {
-    if (this.bounds.isEmpty()) {
+    const corners = this.bounds.isEmpty()
+      ? []
+      : boxCorners(this.bounds).map((p) => this.toScreen(p))
+    if (!corners.length || corners.some((p) => !Number.isFinite(p.x))) {
       const w = Math.min(sw, sh * aspect)
       const h = w / aspect
       return [(sw - w) / 2, (sh - h) / 2, (sw + w) / 2, (sh + h) / 2]
     }
+    const { width, height } = this.viewSize
     const box = new THREE.Box2()
-    for (const cx of [this.bounds.min.x, this.bounds.max.x])
-      for (const cy of [this.bounds.min.y, this.bounds.max.y])
-        for (const cz of [this.bounds.min.z, this.bounds.max.z]) {
-          const p = new THREE.Vector3(cx, cy, cz).project(this.camera)
-          box.expandByPoint(new THREE.Vector2(((p.x + 1) / 2) * sw, ((1 - p.y) / 2) * sh))
-        }
+    for (const p of corners)
+      box.expandByPoint(new THREE.Vector2((p.x * sw) / width, (p.y * sh) / height))
     const c = box.getCenter(new THREE.Vector2())
     const size = box.getSize(new THREE.Vector2()).multiplyScalar(1.15)
     const h = Math.max(size.y, size.x / aspect, 8)
@@ -1344,7 +1280,7 @@ export class Engine {
   /** A small PNG of the current view, base64 without the data URL prefix,
    * for 3D view and snapshot thumbnails. */
   thumbnail(width = 192, height = 120): string {
-    this.renderer.render(this.scene, this.camera)
+    this.draw()
     const src = this.renderer.domElement
     const out = document.createElement('canvas')
     out.width = width
@@ -1361,62 +1297,19 @@ export class Engine {
   /** A PNG of the model seen from `p`, base64, for a 3D PDF's poster. The
    * camera is put back afterwards, so the view the user sees never moves. */
   posterAt(p: CameraPose, width: number, height: number): string {
-    const saved = {
-      q: this.camera.quaternion.clone(),
-      target: this.target.clone(),
-      halfHeight: this.halfHeight,
-      zoom: this.camera.zoom,
-    }
-    const target = v3(p.target)
-    const z = v3(p.position).sub(target).normalize()
-    const x = new THREE.Vector3().crossVectors(v3(p.up), z).normalize()
-    if (x.lengthSq() < 1e-9) x.set(1, 0, 0)
-    const y = new THREE.Vector3().crossVectors(z, x)
-    this.target.copy(target)
-    if (p.height) this.halfHeight = p.height / 2
-    this.camera.zoom = 1
-    this.placeCamera(
-      new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, z)),
-    )
-    const image = this.thumbnail(width, height)
-    this.target.copy(saved.target)
-    this.halfHeight = saved.halfHeight
-    this.camera.zoom = saved.zoom
-    this.placeCamera(saved.q)
+    const image = this.viewCamera.withPose(p, () => this.thumbnail(width, height))
     this.requestRender()
     return image
   }
 
   view(name: ViewName, plane?: PlaneData): void {
-    const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z)
-    switch (name) {
-      case 'front':
-        return this.orient(V(0, 0, 1), V(0, 1, 0))
-      case 'back':
-        return this.orient(V(0, 0, -1), V(0, 1, 0))
-      case 'left':
-        return this.orient(V(-1, 0, 0), V(0, 1, 0))
-      case 'right':
-        return this.orient(V(1, 0, 0), V(0, 1, 0))
-      case 'top':
-        return this.orient(V(0, 1, 0), V(0, 0, -1))
-      case 'bottom':
-        return this.orient(V(0, -1, 0), V(0, 0, 1))
-      case 'iso':
-        return this.orient(V(1, 1, 1), V(0, 1, 0))
-      case 'normal':
-        if (plane) {
-          const n = v3(plane.normal)
-          const x = v3(plane.x_dir)
-          return this.orient(n, new THREE.Vector3().crossVectors(n, x))
-        }
-        return
-      case 'fit':
-        return this.orient(
-          new THREE.Vector3(0, 0, 1).applyQuaternion(this.camera.quaternion),
-          this.camera.up.clone(),
-        )
-    }
+    if (name === 'normal' || name === 'normal_to') {
+      if (!plane) return
+      const n = v3(plane.normal)
+      const up = new THREE.Vector3().crossVectors(n, v3(plane.x_dir))
+      this.viewCamera.normalTo(n, up, name === 'normal_to')
+    } else if (name === 'fit') this.viewCamera.fit()
+    else this.viewCamera.orient(STANDARD_VIEWS[name])
   }
 }
 

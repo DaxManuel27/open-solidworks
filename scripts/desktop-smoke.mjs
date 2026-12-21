@@ -15,9 +15,10 @@ import { surfacingSmoke } from './surfacing-smoke.mjs'
 import { qualitySmoke } from './quality-smoke.mjs'
 import { mbdSmoke } from './mbd-smoke.mjs'
 import { publishSmoke } from './publish-smoke.mjs'
+import { visualsSmoke } from './visuals-smoke.mjs'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-process.env.OPENFORGE_CORE = join(
+process.env.OPENFORGE_CORE ??= join(
   root,
   'target/debug',
   process.platform === 'win32' ? 'openforge.exe' : 'openforge',
@@ -242,6 +243,10 @@ async function run(win) {
     await mbdSmoke({ js, call, wait, win })
     return
   }
+  if (process.env.OPENFORGE_SMOKE_ONLY === 'visuals') {
+    await visualsSmoke({ js, call, click, wait, win, temp })
+    return
+  }
   if (process.env.OPENFORGE_SMOKE_ONLY === 'publish') {
     await publishSmoke({
       js,
@@ -368,8 +373,6 @@ async function run(win) {
   assert.equal(await js(`document.activeElement.getAttribute('data-command')`), 'options')
   for (const id of [
     'direct',
-    'zoomArea',
-    'previousView',
     'section',
     'display',
     'visibility',
@@ -625,7 +628,17 @@ async function run(win) {
     await closePanel()
   }
   await click('Features')
-  for (const orientation of ['Front', 'Back', 'Left', 'Right', 'Top', 'Bottom', 'Isometric']) {
+  for (const orientation of [
+    'Front',
+    'Back',
+    'Left',
+    'Right',
+    'Top',
+    'Bottom',
+    'Isometric',
+    'Dimetric',
+    'Trimetric',
+  ]) {
     await selectMenu('Orientation', orientation)
     await new Promise((r) => setTimeout(r, 300))
   }
@@ -798,11 +811,12 @@ async function run(win) {
     },
   })
   await qualitySmoke({ js, call, wait, win })
+  await visualsSmoke({ js, call, click, wait, win, temp })
   const screenshot = await win.capturePage()
   const artifact = process.env.OPENFORGE_SMOKE_SCREENSHOT
   if (artifact) writeFileSync(artifact, screenshot.toPNG())
   console.log(
-    'Desktop smoke passed: toolbar layout/themes, keyboard/menu isolation, sketch tools, dropdown panels, views, draw/extrude/revolve, body visibility/copy/split retention, scoped formulas, configurations, spatial sketches, hollow sweeps, domes, cosmetic threads, ribs with formula entry, modeled threads, boundaries, tangent lofts, undo/redo, save/reopen/import/export, assemblies (insert, mates, collision drag, patterns, interference, explode, BOM, save/reopen), drawings (make drawing, model items, driving dimensions, smart dimensions, notes, section/detail views, revision table, BOM with auto balloons, PDF/DXF export, undo/redo, save/reopen), sheet metal (base and edge flanges, flatten, gauge, flat DXF, flat pattern view, bend and punch tables), weldments (members from a sketch, trim, cut list, cut list table), surfaces (capped extruded surface, knit to solid, move face, draft analysis, parting line, parting surface, tooling split, mesh import, deviation, segment, surface from mesh, thicken), model-based definition (recognition, dimensions, datums, tolerances, 3D views), 3D PDF publishing and templates, quality analyses and evaluate tools',
+    'Desktop smoke passed: toolbar layout/themes, keyboard/menu isolation, sketch tools, dropdown panels, views, draw/extrude/revolve, body visibility/copy/split retention, scoped formulas, configurations, spatial sketches, hollow sweeps, domes, cosmetic threads, ribs with formula entry, modeled threads, boundaries, tangent lofts, undo/redo, save/reopen/import/export, assemblies (insert, mates, collision drag, patterns, interference, explode, BOM, save/reopen), drawings (make drawing, model items, driving dimensions, smart dimensions, notes, section/detail views, revision table, BOM with auto balloons, PDF/DXF export, undo/redo, save/reopen), sheet metal (base and edge flanges, flatten, gauge, flat DXF, flat pattern view, bend and punch tables), weldments (members from a sketch, trim, cut list, cut list table), surfaces (capped extruded surface, knit to solid, move face, draft analysis, parting line, parting surface, tooling split, mesh import, deviation, segment, surface from mesh, thicken), model-based definition (recognition, dimensions, datums, tolerances, 3D views), 3D PDF publishing and templates, quality analyses and evaluate tools, visuals (standard views, all 26 view cube picks, normal to flip, zoom to area and selection, rotate about vertex and edge, roll, previous view, arrow keys, perspective)',
   )
 }
 

@@ -1,0 +1,43 @@
+.view-cube {
+  position: absolute;
+  z-index: 3;
+  top: 40px;
+  right: 8px;
+  width: 92px;
+  height: 92px;
+  overflow: visible;
+  user-select: none;
+  pointer-events: none;
+}
+.view-cube polygon {
+  fill: color-mix(in srgb, var(--panel-2) var(--lit), #64748b);
+  stroke: var(--muted);
+  stroke-width: 0.6;
+  stroke-linejoin: round;
+  cursor: pointer;
+  pointer-events: all;
+}
+.view-cube polygon.current {
+  fill: color-mix(in srgb, var(--accent) 35%, var(--panel-2));
+}
+.view-cube polygon:hover {
+  fill: var(--accent);
+}
+.view-cube text {
+  fill: var(--fg);
+  font-size: 0.42px;
+  font-weight: 600;
+  text-anchor: middle;
+  dominant-baseline: central;
+}
+.zoom-area {
+  position: absolute;
+  z-index: 3;
+  border: 1px solid var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  pointer-events: none;
+}
+/* Focused only by a click or a navigation tool, so a ring says nothing. */
+.viewport canvas:focus {
+  outline: none;
+}
