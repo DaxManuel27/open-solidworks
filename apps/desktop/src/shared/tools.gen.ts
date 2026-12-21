@@ -6715,7 +6715,7 @@ export const TOOL_METHODS = {
   set_drawing_properties: 'drawing.properties.set',
 } as const satisfies Record<ToolName, string>
 
-/** Schema examples, validated and replayed on the core in CI. */
+/** Schema examples, validated and replayed on the core by the tests. */
 export const TOOL_EXAMPLES: { [K in ToolName]: ToolArgs[K][] } = {
   core_info: [{}],
   part_info: [{}],
