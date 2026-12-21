@@ -26,6 +26,7 @@ pub fn mesh(shape: &Shape) -> Result<MeshPayload, String> {
         edge_points: b64_f32(&m.edge_points),
         edge_ranges: b64_u32(&m.edge_start),
         vertices: b64_f32(&vertices),
+        uvs: b64_f32(&m.uvs),
         face_count: shape.count(Kind::Face),
         edge_count: shape.count(Kind::Edge),
     })
@@ -255,6 +256,7 @@ pub fn scene(doc: &Document, state: &State) -> Result<Value, String> {
         .collect();
     Ok(json!({
         "body": body,
+        "look": crate::appearance::look(doc, state),
         "bodies": body_views(doc, state)?,
         "meshes": meshes,
         "flattenings": flattenings,

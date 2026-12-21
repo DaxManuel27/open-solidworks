@@ -941,6 +941,9 @@ impl Assembly {
             m.components.retain(|i| !keys.contains(&i.component));
         }
         self.doc.mirrors.retain(|m| !m.components.is_empty());
+        self.doc
+            .overrides
+            .retain(|o| o.component.first().is_none_or(|k| !keys.contains(k)));
         for c in &mut self.doc.configurations {
             c.suppressed.retain(|k, _| !keys.contains(k));
             c.part_configurations.retain(|k, _| !keys.contains(k));

@@ -6,7 +6,7 @@
 //! tracer and glTF export all read one definition. Appearances are display
 //! data: changing them never rebuilds the model.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use schemars::JsonSchema;
@@ -39,6 +39,16 @@ pub enum TextureRef {
     Stored { id: String },
     /// A procedural texture by name.
     Builtin { name: String },
+}
+
+impl TextureRef {
+    /// The ID of an image stored in the document.
+    pub fn stored(&self) -> Option<&str> {
+        match self {
+            TextureRef::Stored { id } => Some(id),
+            TextureRef::Builtin { .. } => None,
+        }
+    }
 }
 
 /// How a texture is laid onto faces.
@@ -74,14 +84,14 @@ pub struct Mapping {
     /// Size of one texture tile, mm (width, height).
     #[serde(default = "tile")]
     pub size: [f64; 2],
-    /// Radians.
+    /// Counter-clockwise turn, radians.
     #[serde(default)]
     pub rotation: f64,
     #[serde(default)]
     pub mirror_u: bool,
     #[serde(default)]
     pub mirror_v: bool,
-    /// Offset in tiles.
+    /// Moves the texture right and up, in tiles.
     #[serde(default)]
     pub offset: [f64; 2],
 }
@@ -106,6 +116,18 @@ impl Default for Mapping {
             mirror_v: false,
             offset: [0.0; 2],
         }
+    }
+}
+
+impl Mapping {
+    pub fn validate(&self) -> Result<(), String> {
+        if self.size.iter().any(|s| *s <= 0.0 || !s.is_finite()) {
+            return Err("texture size must be positive".into());
+        }
+        if self.axis.iter().all(|v| v.abs() < 1e-12) {
+            return Err("the mapping axis is zero".into());
+        }
+        Ok(())
     }
 }
 
@@ -202,15 +224,25 @@ impl Appearance {
         if !(1.0..=3.0).contains(&self.ior) {
             return Err("index of refraction must be between 1 and 3".into());
         }
-        if self
-            .mapping
-            .size
-            .iter()
-            .any(|s| *s <= 0.0 || !s.is_finite())
-        {
-            return Err("texture size must be positive".into());
+        if self.emissive.iter().any(|c| !(0.0..=1.0).contains(c)) {
+            return Err("emission colour must be between 0 and 1".into());
         }
-        Ok(())
+        if self.emissive_strength < 0.0 {
+            return Err("emission strength can't be negative".into());
+        }
+        self.mapping.validate()
+    }
+
+    /// The images it uses: colour, normal and bump.
+    pub fn images(&self) -> impl Iterator<Item = &TextureRef> {
+        [&self.texture, &self.normal_map, &self.bump_map]
+            .into_iter()
+            .flatten()
+    }
+
+    /// IDs of the document's stored images it uses.
+    pub fn stored(&self) -> impl Iterator<Item = &str> {
+        self.images().filter_map(TextureRef::stored)
     }
 
     /// Plain colours draw without UVs or textures.
@@ -272,7 +304,7 @@ pub enum DecalMask {
     },
 }
 
-/// An image applied over faces.
+/// An image applied over faces, once, centred on the mapping's origin.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Decal {
     pub id: u32,
@@ -288,6 +320,26 @@ pub struct Decal {
     pub opacity: f64,
     #[serde(default)]
     pub hidden: bool,
+}
+
+impl Decal {
+    pub fn validate(&self) -> Result<(), String> {
+        if self.faces.is_empty() {
+            return Err("choose at least one face".into());
+        }
+        if !(0.0..=1.0).contains(&self.opacity) {
+            return Err("opacity must be between 0 and 1".into());
+        }
+        if let DecalMask::Color { color, tolerance } = &self.mask
+            && color
+                .iter()
+                .chain([tolerance])
+                .any(|v| !(0.0..=1.0).contains(v))
+        {
+            return Err("mask colour and tolerance must be between 0 and 1".into());
+        }
+        self.mapping.validate()
+    }
 }
 
 /// An image stored in the document. The data is shared, so cloning a
@@ -334,38 +386,30 @@ impl Appearances {
         before != self.assignments.len()
     }
 
-    /// Store image bytes; returns their content ID. Storing the same bytes
-    /// twice keeps one copy.
+    /// [`store`] an image in this document.
     pub fn store(&mut self, name: &str, mime: &str, bytes: &[u8]) -> String {
-        use base64::Engine;
-        let id = format!("t{:016x}", content_hash(bytes));
-        self.textures.entry(id.clone()).or_insert_with(|| Texture {
-            name: name.into(),
-            mime: mime.into(),
-            data: base64::engine::general_purpose::STANDARD
-                .encode(bytes)
-                .into(),
-        });
-        id
+        store(&mut self.textures, name, mime, bytes)
+    }
+
+    /// IDs of the stored images in use.
+    pub fn used_textures(&self) -> BTreeSet<String> {
+        let looks = self.assignments.iter().flat_map(|a| a.appearance.stored());
+        let decals = self.decals.iter().filter_map(|d| d.image.stored());
+        looks.chain(decals).map(str::to_string).collect()
     }
 
     /// Drop stored images nothing refers to.
     pub fn prune(&mut self) {
-        let mut used = std::collections::BTreeSet::new();
-        let mut mark = |t: &Option<TextureRef>| {
-            if let Some(TextureRef::Stored { id }) = t {
-                used.insert(id.clone());
-            }
-        };
-        for a in &self.assignments {
-            mark(&a.appearance.texture);
-            mark(&a.appearance.normal_map);
-            mark(&a.appearance.bump_map);
-        }
-        for d in &self.decals {
-            mark(&Some(d.image.clone()));
-        }
+        let used = self.used_textures();
         self.textures.retain(|id, _| used.contains(id));
+    }
+
+    /// Drop stored images that `before` used and nothing uses now. Images
+    /// added but not used yet stay.
+    pub fn release(&mut self, before: &Appearances) {
+        let (was, used) = (before.used_textures(), self.used_textures());
+        self.textures
+            .retain(|id, _| used.contains(id) || !was.contains(id));
     }
 
     pub fn validate(&self) -> Result<(), String> {
@@ -373,23 +417,21 @@ impl Appearances {
             a.appearance
                 .validate()
                 .map_err(|e| format!("{}: {e}", a.appearance.name))?;
-            for t in [
-                &a.appearance.texture,
-                &a.appearance.normal_map,
-                &a.appearance.bump_map,
-            ]
-            .into_iter()
-            .flatten()
+            if let Some(id) = a
+                .appearance
+                .stored()
+                .find(|id| !self.textures.contains_key(*id))
             {
-                if let TextureRef::Stored { id } = t
-                    && !self.textures.contains_key(id)
-                {
-                    return Err(format!("{}: texture {id} is missing", a.appearance.name));
-                }
+                return Err(format!("{}: texture {id} is missing", a.appearance.name));
             }
         }
+        let mut ids = BTreeSet::new();
         for d in &self.decals {
-            if let TextureRef::Stored { id } = &d.image
+            d.validate().map_err(|e| format!("decal {}: {e}", d.name))?;
+            if !ids.insert(d.id) {
+                return Err(format!("decal id {} is used twice", d.id));
+            }
+            if let Some(id) = d.image.stored()
                 && !self.textures.contains_key(id)
             {
                 return Err(format!("decal {}: image {id} is missing", d.name));
@@ -397,6 +439,26 @@ impl Appearances {
         }
         Ok(())
     }
+}
+
+/// Store image bytes; returns their content ID. Storing the same bytes twice
+/// keeps one copy.
+pub fn store(
+    textures: &mut BTreeMap<String, Texture>,
+    name: &str,
+    mime: &str,
+    bytes: &[u8],
+) -> String {
+    use base64::Engine;
+    let id = format!("t{:016x}", content_hash(bytes));
+    textures.entry(id.clone()).or_insert_with(|| Texture {
+        name: name.into(),
+        mime: mime.into(),
+        data: base64::engine::general_purpose::STANDARD
+            .encode(bytes)
+            .into(),
+    });
+    id
 }
 
 /// FNV-1a, for content IDs that stay the same across runs and platforms.
@@ -409,77 +471,95 @@ pub fn content_hash(bytes: &[u8]) -> u64 {
     h
 }
 
-/// Which appearance each face of [`State::everything`] shows: an index into
-/// `assignments`, or `None` for the material's or the default appearance.
-/// Assignments whose target no longer exists are reported, not applied.
+/// The assignment each face of [`State::everything`] and each graphics mesh
+/// body shows, as an index into `assignments`; `None` for the material's or
+/// the default appearance. Assignments whose target no longer exists are
+/// reported, not applied. [`crate::look::look`] adds the rest.
 pub struct Resolution {
     pub faces: Vec<Option<u32>>,
+    pub meshes: Vec<Option<u32>>,
     pub missing: Vec<u32>,
 }
 
-pub fn resolve_faces(state: &State, appearances: &Appearances) -> Resolution {
-    let Some(all) = state.everything() else {
-        return Resolution {
-            faces: Vec::new(),
-            missing: Vec::new(),
-        };
-    };
-    let n = all.names.faces.len();
-    let mut faces: Vec<Option<u32>> = vec![None; n];
-    let mut rank: Vec<u8> = vec![u8::MAX; n];
-    let mut missing = Vec::new();
-    let mut apply = |faces: &mut Vec<Option<u32>>, i: usize, a: usize, p: u8| {
-        // Ties go to the later assignment.
-        if p <= rank[i] {
-            rank[i] = p;
-            faces[i] = Some(a as u32);
+/// The assignment shown on each of a list of items: the lowest priority
+/// number wins, and the later assignment on a tie.
+struct Winners(Vec<Option<(u8, u32)>>);
+
+impl Winners {
+    fn apply(&mut self, item: usize, assignment: u32, priority: u8) {
+        if self.0[item].is_none_or(|(p, _)| priority <= p) {
+            self.0[item] = Some((priority, assignment));
         }
-    };
+    }
+
+    fn done(self) -> Vec<Option<u32>> {
+        self.0.into_iter().map(|w| w.map(|(_, a)| a)).collect()
+    }
+}
+
+pub fn resolve_faces(state: &State, appearances: &Appearances) -> Resolution {
+    let all = state.everything();
+    let names = all.map_or(&[][..], |a| &a.names.faces);
+    let mut faces = Winners(vec![None; names.len()]);
+    let mut meshes = Winners(vec![None; state.meshes.len()]);
+    let mut missing = Vec::new();
     for (a, assignment) in appearances.assignments.iter().enumerate() {
+        let a = a as u32;
         let p = assignment.target.priority();
+        let mut found = false;
         match &assignment.target {
-            AppearanceTarget::Part => (0..n).for_each(|i| apply(&mut faces, i, a, p)),
-            AppearanceTarget::Face { face } => match resolve(state, face) {
-                Ok(crate::Resolved::Face { index, .. }) => apply(&mut faces, index as usize, a, p),
-                _ => missing.push(a as u32),
-            },
+            AppearanceTarget::Part => {
+                (0..names.len()).for_each(|i| faces.apply(i, a, p));
+                (0..state.meshes.len()).for_each(|i| meshes.apply(i, a, p));
+                found = true;
+            }
+            AppearanceTarget::Face { face } => {
+                if let Ok(crate::Resolved::Face { index, .. }) = resolve(state, face) {
+                    faces.apply(index as usize, a, p);
+                    found = true;
+                }
+            }
             AppearanceTarget::Feature { id } => {
                 let prefix = format!("{id}.");
-                let mut any = false;
-                for (i, names) in all.names.faces.iter().enumerate() {
+                for (i, names) in names.iter().enumerate() {
                     if names.first().is_some_and(|name| name.starts_with(&prefix)) {
-                        apply(&mut faces, i, a, p);
-                        any = true;
+                        faces.apply(i, a, p);
+                        found = true;
                     }
-                }
-                if !any {
-                    missing.push(a as u32);
                 }
             }
             AppearanceTarget::Body { body } => {
-                let found = state
+                if let Some(i) = state.meshes.iter().position(|m| &m.id == body) {
+                    meshes.apply(i, a, p);
+                    found = true;
+                }
+                let indices = state
                     .bodies
                     .iter()
                     .chain(&state.surfaces)
                     .find(|b| &b.id == body)
-                    .and_then(|b| {
-                        b.geometry
-                            .shape
-                            .indices_in(&all.shape, of_geom::Kind::Face)
-                            .ok()
+                    .zip(all)
+                    .and_then(|(b, all)| {
+                        let shape = &b.geometry.shape;
+                        shape.indices_in(&all.shape, of_geom::Kind::Face).ok()
                     });
-                match found {
-                    Some(indices) => {
-                        for i in indices {
-                            apply(&mut faces, i as usize, a, p);
-                        }
+                if let Some(indices) = indices {
+                    found = true;
+                    for i in indices {
+                        faces.apply(i as usize, a, p);
                     }
-                    None => missing.push(a as u32),
                 }
             }
         }
+        if !found {
+            missing.push(a);
+        }
     }
-    Resolution { faces, missing }
+    Resolution {
+        faces: faces.done(),
+        meshes: meshes.done(),
+        missing,
+    }
 }
 
 /// The built-in appearance library: name, category and appearance.
@@ -581,6 +661,14 @@ pub fn library() -> Vec<(&'static str, Appearance)> {
                 a("Knurled Steel", [0.74, 0.75, 0.76], 1.0, 0.3),
                 "knurl",
                 4.0,
+            ),
+        ),
+        (
+            "Metal",
+            tex(
+                a("Hammered Copper", [0.95, 0.62, 0.5], 1.0, 0.2),
+                "hammered",
+                40.0,
             ),
         ),
         (
@@ -688,7 +776,10 @@ pub fn library() -> Vec<(&'static str, Appearance)> {
             "Stone",
             colored(a("Marble", [1.0, 1.0, 1.0], 0.0, 0.2), "marble", 400.0),
         ),
-        ("Stone", a("Concrete", [0.6, 0.6, 0.58], 0.0, 0.85)),
+        (
+            "Stone",
+            colored(a("Concrete", [1.0, 1.0, 1.0], 0.0, 0.85), "concrete", 250.0),
+        ),
         (
             "Other",
             colored(
@@ -700,6 +791,10 @@ pub fn library() -> Vec<(&'static str, Appearance)> {
         (
             "Other",
             colored(a("Checker", [1.0, 1.0, 1.0], 0.0, 0.5), "checker", 20.0),
+        ),
+        (
+            "Other",
+            colored(a("Grid", [1.0, 1.0, 1.0], 0.0, 0.6), "grid", 100.0),
         ),
         ("Other", a("Ceramic", [0.95, 0.95, 0.93], 0.0, 0.1)),
         ("Other", {
@@ -726,23 +821,6 @@ pub fn by_name(name: &str) -> Option<Appearance> {
         .find(|a| a.name.eq_ignore_ascii_case(name))
 }
 
-/// The procedural textures the app draws. Library entries and users may name
-/// them in [`TextureRef::Builtin`].
-pub const BUILTIN_TEXTURES: &[&str] = &[
-    "brushed",
-    "noise",
-    "knurl",
-    "diamond_plate",
-    "wood_oak",
-    "wood_walnut",
-    "wood_pine",
-    "wood_ply",
-    "granite",
-    "marble",
-    "carbon_fiber",
-    "checker",
-];
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -760,7 +838,7 @@ mod tests {
                 .flatten()
             {
                 if let TextureRef::Builtin { name } = t {
-                    assert!(BUILTIN_TEXTURES.contains(&name.as_str()), "{name}");
+                    assert!(crate::textures::BUILTIN.contains(&name.as_str()), "{name}");
                 }
             }
         }

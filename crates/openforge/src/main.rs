@@ -1,6 +1,7 @@
 //! `openforge`: the core process. The desktop app runs it as `openforge serve`;
 //! scripts and AI assistants use its CLI and MCP subcommands.
 
+mod appearance;
 mod asm;
 mod bench;
 mod display;
@@ -65,6 +66,20 @@ enum Command {
         /// Attach the model as STEP AP242.
         #[arg(long)]
         attach_step: bool,
+    },
+    /// Run one catalog tool on a file and print its result as JSON: anything
+    /// MCP clients can do, such as
+    /// `openforge call part.ofp assign_appearance '{"targets": [{"type": "part"}], "library": "Oak"}' --save`.
+    Call {
+        file: PathBuf,
+        /// A tool name or its method; docs/protocol.md lists them.
+        tool: String,
+        /// The tool's arguments, as JSON.
+        #[arg(default_value = "{}")]
+        arguments: String,
+        /// Save the file afterwards if the call succeeded.
+        #[arg(long)]
+        save: bool,
     },
     /// Regenerate the TypeScript tool types and protocol tables from the catalog.
     Generate {
@@ -136,6 +151,12 @@ fn main() -> anyhow::Result<()> {
             }
             Ok(())
         }
+        Command::Call {
+            file,
+            tool,
+            arguments,
+            save,
+        } => call(file, &tool, &arguments, save),
         Command::Check { task, part } => {
             if bench::run(&task, &part)? {
                 Ok(())
@@ -162,6 +183,24 @@ fn main() -> anyhow::Result<()> {
             }
         }
     }
+}
+
+fn call(file: PathBuf, tool: &str, arguments: &str, save: bool) -> anyhow::Result<()> {
+    let entry = tools::by_name(tool)
+        .or_else(|| tools::by_method(tool))
+        .ok_or_else(|| anyhow::anyhow!("no tool {tool}"))?;
+    let arguments = serde_json::from_str(arguments)?;
+    let mut s = Session::open(file).map_err(anyhow::Error::msg)?;
+    let result = tools::envelope::call(&mut s, entry, arguments, None);
+    println!("{}", serde_json::to_string_pretty(&result)?);
+    if !result.ok {
+        bail!("{} failed", entry.tool.name);
+    }
+    if save {
+        s.handle("doc.save", serde_json::json!({}))
+            .map_err(|e| anyhow::anyhow!(e.message))?;
+    }
+    Ok(())
 }
 
 /// The request a `$/cancelRequest` notification names, if `line` is one.

@@ -307,6 +307,9 @@ pub struct MeshPayload {
     pub edge_ranges: String,
     /// Vertex positions, for picking vertices.
     pub vertices: String,
+    /// Surface texture coordinates in mm, two per position, for appearances
+    /// and decals mapped along each face.
+    pub uvs: String,
     pub face_count: u32,
     pub edge_count: u32,
 }

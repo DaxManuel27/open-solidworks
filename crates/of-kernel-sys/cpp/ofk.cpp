@@ -1222,8 +1222,18 @@ Mesh tessellate(const Shape &s, double linear, double angular) {
       double su = 1, sv = 1;
       if (tri->HasUVNodes()) {
         BRepAdaptor_Surface surf(face, false);
-        const double um = 0.5 * (surf.FirstUParameter() + surf.LastUParameter());
-        const double vm = 0.5 * (surf.FirstVParameter() + surf.LastVParameter());
+        // The face's own range: the surface may run far past it (a cone) or
+        // forever (a plane).
+        double u0 = RealLast(), u1 = RealFirst(), v0 = RealLast(), v1 = RealFirst();
+        for (int n = 1; n <= tri->NbNodes(); ++n) {
+          const gp_Pnt2d uv = tri->UVNode(n);
+          u0 = std::min(u0, uv.X());
+          u1 = std::max(u1, uv.X());
+          v0 = std::min(v0, uv.Y());
+          v1 = std::max(v1, uv.Y());
+        }
+        const double um = 0.5 * (u0 + u1);
+        const double vm = 0.5 * (v0 + v1);
         gp_Pnt c;
         gp_Vec du, dv;
         try {

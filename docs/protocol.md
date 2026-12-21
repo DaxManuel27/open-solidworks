@@ -145,6 +145,49 @@ chooses the end, middle or center of an edge nearest the click.
 `openforge info drawing.ofd` lists sheets and views with their errors;
 `openforge export drawing.ofd out.pdf|out.dxf` writes it.
 
+## Appearances and decals
+
+`appearance.*` methods change display data only. They never rebuild or tessellate, are
+undoable, and return the snapshot with a `look` and no `scene`. Undoing one does the same.
+
+| Methods | Parameters / behavior |
+| --- | --- |
+| `appearance.assign` | `{targets, library}` or `{targets, appearance}`; targets are `{type: face, face: Ref}`, `{type: feature, id}`, `{type: body, body}` and `{type: part}`. In an assembly, `{components: [key, ...], ...}` instead, with each key an array of instance keys from the top |
+| `appearance.clear` | `{targets?, components?, all?}`; what is beneath shows again |
+| `appearance.list` | Assignments (`missing: true` when the target is gone; it applies again if the target returns), decals and textures; in an assembly `{overrides, textures}` |
+| `appearance.library` | `{categories: [{name, appearances}], textures, default}`; needs no document |
+| `appearance.texture.add` | `{path}` or `{data}` (base64), `name?`; a PNG or JPEG, 8 MB at most, not interlaced. Returns `texture: {id, width, height}`. The same bytes are stored once, and dropped when an edit removes their last use |
+| `appearance.texture.get` | `{texture: {type: stored, id} or {type: builtin, name}, map?}`; returns `{name, mime, data}`. `map` is `color` (sRGB), `normal` (linear, +Y up) or `bump` (linear) for built-in textures, which the core draws at 512 × 512 and which tile |
+| `appearance.decal.add` | `{image, faces, name?, mask?, mapping?, opacity?}`; returns `created`. Without a mapping it is centred on the first face. Parts only |
+| `appearance.decal.update`, `.delete`, `.reorder` | `{id, ...}`, `{ids}`, `{ids}` with every ID once; later decals are on top |
+
+A face shows its own assignment, else its feature's (the one that names the face), its
+body's, the part's, its body material's linked appearance, the part material's, and last
+the default. An assembly's component override replaces all of that for the component and
+everything in it; the innermost override in an assembly wins, and an assembly's overrides
+win over those saved in its subassemblies.
+
+A part's look is in `scene.look`, or in `look` on results without a scene, where it applies
+to the scene the client has:
+
+```json
+{ "appearance_table": [{ "name": "Oak", "color": [1, 1, 1], "...": "..." }],
+  "face_appearance": "<base64 uint32 per mesh face; 4294967295 is the default>",
+  "mesh_appearance": { "<mesh body ID>": 0 },
+  "decals": [{ "id": 1, "image": {}, "mapping": {}, "face_indices": [4], "...": "..." }] }
+```
+
+An assembly's snapshots always carry `look: {appearance_table, component_appearance}`,
+mapping part instance keys joined with `/` to table indices. Each `scene.parts` mesh has its
+part's own `look`; its face array may run on past the mesh's faces.
+
+Texture coordinates come from the appearance's `mapping`: `crates/of-model/src/texture_map.rs`
+gives the formulas and `crates/of-model/tests/fixtures/texture-mapping.json` test vectors for
+other implementations. Meshes carry `uvs` in mm for the `surface` mapping. A decal shows its
+image once, centred on the mapping's origin with `size` its width and height.
+
+`openforge call FILE TOOL [JSON] [--save]` runs any catalog tool from the command line.
+
 ## Bodies, references and scenes
 
 Body IDs are opaque strings such as `b2:...`. They derive from creating feature and
@@ -416,6 +459,16 @@ run `cargo run -p openforge -- generate` instead. -->
 | `update_3d_view` | `display.view3d.update` | edit (draft) | `id`, `annotation_view?`, `annotations?`, `configuration?`, `detail?`, `hidden?`, `name?`, `pose?`, `publish?`, `section?`, `style?`, `thumbnail?` |
 | `delete_3d_views` | `display.view3d.delete` | edit (draft) | `ids`, `detail?` |
 | `reorder_3d_views` | `display.view3d.reorder` | edit (draft) | `ids`, `detail?` |
+| `assign_appearance` | `appearance.assign` | edit (draft) | `appearance?`, `components?`, `detail?`, `library?`, `targets?` |
+| `clear_appearance` | `appearance.clear` | edit (draft) | `all?`, `components?`, `detail?`, `targets?` |
+| `list_appearances` | `appearance.list` | read | `detail?` |
+| `appearance_library` | `appearance.library` | read | `detail?` |
+| `add_texture` | `appearance.texture.add` | file/session (not in drafts) | `data?`, `detail?`, `name?`, `path?` |
+| `get_texture` | `appearance.texture.get` | read | `texture`, `detail?`, `map?` |
+| `add_decal` | `appearance.decal.add` | edit (draft) | `image`, `faces`, `detail?`, `mapping?`, `mask?`, `name?`, `opacity?` |
+| `update_decal` | `appearance.decal.update` | edit (draft) | `id`, `detail?`, `faces?`, `hidden?`, `image?`, `mapping?`, `mask?`, `name?`, `opacity?` |
+| `delete_decals` | `appearance.decal.delete` | edit (draft) | `ids`, `detail?` |
+| `reorder_decals` | `appearance.decal.reorder` | edit (draft) | `ids`, `detail?` |
 | `publish_3d_pdf` | `publish.pdf` | file/session (not in drafts) | `path`, `attach_step?`, `detail?`, `notes?`, `poster?`, `template?`, `template_data?`, `title?`, `views?` |
 | `pdf_templates` | `publish.templates` | read | `detail?` |
 | `read_pdf_template` | `publish.template.read` | read | `path`, `detail?` |

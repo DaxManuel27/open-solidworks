@@ -275,20 +275,24 @@ fn trim(value: &mut Value, full: bool, mutating: bool) {
     // A mutation's full snapshot is summarized by the envelope; part_info
     // and drawing_info return it on request.
     if mutating && (o.contains_key("features") || o.contains_key("drawing")) {
-        o.retain(|k, _| {
-            matches!(
-                k.as_str(),
-                "id" | "sketch"
-                    | "deleted"
-                    | "already_committed"
-                    | "key"
-                    | "deleted_mates"
-                    | "broken_mates"
-                    | "reloaded"
-                    | "collision"
-                    | "moved"
-                    | "folder"
-            )
+        o.retain(|k, v| {
+            // The ID of a new view or decal; a sketch edit's list is in the
+            // envelope.
+            (k == "created" && v.is_number())
+                || matches!(
+                    k.as_str(),
+                    "id" | "sketch"
+                        | "texture"
+                        | "deleted"
+                        | "already_committed"
+                        | "key"
+                        | "deleted_mates"
+                        | "broken_mates"
+                        | "reloaded"
+                        | "collision"
+                        | "moved"
+                        | "folder"
+                )
         });
     }
     fn drop_samples(sketch: &mut serde_json::Map<String, Value>) {
@@ -299,6 +303,11 @@ fn trim(value: &mut Value, full: bool, mutating: bool) {
         }
     }
     drop_samples(o);
+    // How things look is display data; appearance.list describes it.
+    o.remove("look");
+    if o.contains_key("mime") {
+        o.remove("data");
+    }
     if let Some(sketch) = o.get_mut("sketch").and_then(Value::as_object_mut) {
         drop_samples(sketch);
     }

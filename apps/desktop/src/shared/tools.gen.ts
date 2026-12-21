@@ -869,6 +869,54 @@ export type AnnotationKind3d =
     tail?: string
   }
 
+/** One appearance. */
+export type Appearance = {
+  name: string
+  /** Height map for surface finish, used when there is no normal map. */
+  bump_map?: TextureRef | null
+  bump_scale?: number
+  /** A clear lacquer over the base (0–1), as on car paint. */
+  clearcoat?: number
+  clearcoat_roughness?: number
+  /** Base colour, sRGB 0–1. Multiplies the texture when there is one. */
+  color?: [number, number, number]
+  /** Light the surface gives off, sRGB 0–1. */
+  emissive?: [number, number, number]
+  emissive_strength?: number
+  ior?: number
+  mapping?: TextureMapping
+  /** 0 dielectric, 1 metal. */
+  metalness?: number
+  /** Tangent-space normal map for surface finish. */
+  normal_map?: TextureRef | null
+  normal_scale?: number
+  /** 1 opaque, 0 invisible (alpha blending). */
+  opacity?: number
+  /** 0 mirror, 1 matte. */
+  roughness?: number
+  texture?: TextureRef | null
+  /** Light passing through, as in glass (0–1). */
+  transmission?: number
+}
+
+/** What an appearance is applied to. */
+export type AppearanceTarget =
+  | {
+    type: 'face'
+    face: Ref
+  }
+  | {
+    type: 'feature'
+    id: number
+  }
+  | {
+    type: 'body'
+    body: string
+  }
+  | {
+    type: 'part'
+  }
+
 /** How distances to arcs and circles are taken. */
 export type ArcMode = 'center' | 'minimum' | 'maximum'
 
@@ -1503,6 +1551,21 @@ export type DatumRef = {
   label: string
   modifier?: Modifier | null
 }
+
+/** What a decal shows of its image. */
+export type DecalMask =
+  | {
+    type: 'none'
+  }
+  | {
+    type: 'image_alpha'
+  }
+  | {
+    type: 'color'
+    color: [number, number, number]
+    /** Colour distance treated as a match (0–1). */
+    tolerance: number
+  }
 
 /** When decimation stops. */
 export type DecimateTarget =
@@ -3770,6 +3833,9 @@ export type LoftEnd =
 /** How a lofted bend is made. */
 export type LoftMethod = 'bent' | 'formed'
 
+/** How a texture is laid onto faces. */
+export type MappingKind = 'spherical' | 'cylindrical' | 'surface' | 'projection' | 'box'
+
 export type MarkPattern = 'single' | 'linear' | 'circular'
 
 /**
@@ -5097,6 +5163,42 @@ export type Template3d = {
   regions?: Region[]
 }
 
+/** Which of a built-in texture's images to draw. */
+export type TextureMap = 'color' | 'normal' | 'bump'
+
+/** A texture's placement. Lengths are model mm. */
+export type TextureMapping = {
+  /** Projection direction, or the cylinder or sphere axis. */
+  axis?: [number, number, number]
+  kind?: MappingKind
+  mirror_u?: boolean
+  mirror_v?: boolean
+  /** Moves the texture right and up, in tiles. */
+  offset?: [number, number]
+  /** Frame origin. */
+  origin?: [number, number, number]
+  /** Counter-clockwise turn, radians. */
+  rotation?: number
+  /** Size of one texture tile, mm (width, height). */
+  size?: [number, number]
+  /** Texture up direction (V) in the frame. */
+  up?: [number, number, number]
+}
+
+/**
+ * A texture image: one stored in the document by content hash, or one the
+ * app generates (brushed, knurled, checker, ...), which costs no file size.
+ */
+export type TextureRef =
+  | {
+    type: 'stored'
+    id: string
+  }
+  | {
+    type: 'builtin'
+    name: string
+  }
+
 /** Which side of a surface a thickness or cut goes. */
 export type ThickenSide = 'side1' | 'side2' | 'both'
 
@@ -5593,6 +5695,104 @@ export interface ToolArgs {
   /** Put 3D views in a new order, listing every view's ID once. The order is the 3D Views tab's and a 3D PDF's. */
   reorder_3d_views: {
     /** Every 3D view's ID, in the new order. */
+    ids: number[]
+    /** `full` returns the untrimmed result; the default `summary` omits bulky snapshot fields. */
+    detail?: 'summary' | 'full'
+  }
+  /** Give faces, features, bodies or the whole part a colour and finish, by library name or as a complete appearance (sRGB colour 0-1, metalness, roughness, opacity, texture and mapping). A face shows its own, else its feature's, body's, part's, then the material's. In an assembly, give components instead: an override beats the part's own look. Never rebuilds. */
+  assign_appearance: {
+    /** Or a complete appearance; omitted properties take their defaults. */
+    appearance?: Appearance | null
+    /**
+     * In an assembly: component keys from the top, such as ["3"] or
+     * ["4", "1"] inside subassembly 4.
+     */
+    components?: string[][]
+    /** `full` returns the untrimmed result; the default `summary` omits bulky snapshot fields. */
+    detail?: 'summary' | 'full'
+    /** A library appearance by name. */
+    library?: string | null
+    /** In a part: faces, features, bodies or the whole part. */
+    targets?: AppearanceTarget[]
+  }
+  /** Remove the appearance assigned to faces, features, bodies, the part or an assembly's components (all: every one), so what is beneath shows. */
+  clear_appearance: {
+    /** Remove every assignment (or component override). */
+    all?: boolean
+    /** In an assembly: component keys from the top. */
+    components?: string[][]
+    /** `full` returns the untrimmed result; the default `summary` omits bulky snapshot fields. */
+    detail?: 'summary' | 'full'
+    targets?: AppearanceTarget[]
+  }
+  /** The part's appearance assignments (missing: true when the target is gone), decals and stored textures; in an assembly, its component overrides. */
+  list_appearances: {
+    /** `full` returns the untrimmed result; the default `summary` omits bulky snapshot fields. */
+    detail?: 'summary' | 'full'
+  }
+  /** The built-in appearances by category, and the built-in texture names. */
+  appearance_library: {
+    /** `full` returns the untrimmed result; the default `summary` omits bulky snapshot fields. */
+    detail?: 'summary' | 'full'
+  }
+  /** Store a PNG or JPEG image in the document for appearances and decals. Returns texture.id; use it as {type: stored, id}. */
+  add_texture: {
+    /** Or the file's contents, base64. */
+    data?: string | null
+    /** `full` returns the untrimmed result; the default `summary` omits bulky snapshot fields. */
+    detail?: 'summary' | 'full'
+    /** Defaults to the file's name. */
+    name?: string | null
+    /** A PNG or JPEG file, 8 MB at most. */
+    path?: string | null
+  }
+  /** An image file (mime, and base64 data with detail: full): a stored texture, or a built-in one's color, normal or bump map. */
+  get_texture: {
+    texture: TextureRef
+    /** `full` returns the untrimmed result; the default `summary` omits bulky snapshot fields. */
+    detail?: 'summary' | 'full'
+    /** Which image of a built-in texture. Stored textures have only one. */
+    map?: TextureMap
+  }
+  /** Put an image on faces, over their appearance, once. Without a mapping it is centred on the first face, sized to fit and wrapped around cylinders. The mask hides the image's transparent pixels or a colour. Returns created, the decal's ID. */
+  add_decal: {
+    image: TextureRef
+    faces: Ref[]
+    /** `full` returns the untrimmed result; the default `summary` omits bulky snapshot fields. */
+    detail?: 'summary' | 'full'
+    /**
+     * Placement: the image is centred on `origin` and `size` is its width
+     * and height, mm. When omitted it is centred on the first face, sized to
+     * fit and wrapped around cylinders.
+     */
+    mapping?: TextureMapping | null
+    mask?: DecalMask
+    /** Defaults to "Decal N". */
+    name?: string | null
+    /** Defaults to 1, opaque. */
+    opacity?: number | null
+  }
+  /** Change a decal's image, mask, faces, placement, opacity or visibility. Omitted fields stay; mapping is replaced whole. */
+  update_decal: {
+    id: number
+    /** `full` returns the untrimmed result; the default `summary` omits bulky snapshot fields. */
+    detail?: 'summary' | 'full'
+    faces?: Ref[] | null
+    hidden?: boolean | null
+    image?: TextureRef | null
+    mapping?: TextureMapping | null
+    mask?: DecalMask | null
+    name?: string | null
+    opacity?: number | null
+  }
+  /** Delete decals by ID. */
+  delete_decals: {
+    ids: number[]
+    /** `full` returns the untrimmed result; the default `summary` omits bulky snapshot fields. */
+    detail?: 'summary' | 'full'
+  }
+  /** Put decals in a new order, listing every decal's ID once. Later ones are drawn on top. */
+  reorder_decals: {
     ids: number[]
     /** `full` returns the untrimmed result; the default `summary` omits bulky snapshot fields. */
     detail?: 'summary' | 'full'
@@ -6617,6 +6817,16 @@ export const TOOL_METHODS = {
   update_3d_view: 'display.view3d.update',
   delete_3d_views: 'display.view3d.delete',
   reorder_3d_views: 'display.view3d.reorder',
+  assign_appearance: 'appearance.assign',
+  clear_appearance: 'appearance.clear',
+  list_appearances: 'appearance.list',
+  appearance_library: 'appearance.library',
+  add_texture: 'appearance.texture.add',
+  get_texture: 'appearance.texture.get',
+  add_decal: 'appearance.decal.add',
+  update_decal: 'appearance.decal.update',
+  delete_decals: 'appearance.decal.delete',
+  reorder_decals: 'appearance.decal.reorder',
   publish_3d_pdf: 'publish.pdf',
   pdf_templates: 'publish.templates',
   read_pdf_template: 'publish.template.read',
@@ -6744,6 +6954,16 @@ export const TOOL_EXAMPLES: { [K in ToolName]: ToolArgs[K][] } = {
   update_3d_view: [{"id":1,"name":"Datums"}, {"annotation_view":null,"annotations":[5],"id":1}],
   delete_3d_views: [{"ids":[1]}],
   reorder_3d_views: [{"ids":[1]}],
+  assign_appearance: [{"library":"Brushed Aluminum","targets":[{"type":"part"}]}, {"appearance":{"color":[0.8,0.1,0.1],"name":"Red","roughness":0.4},"targets":[{"id":2,"type":"feature"},{"face":{"name":"2.end","type":"face"},"type":"face"}]}, {"appearance":{"color":[1,1,1],"mapping":{"kind":"box","size":[200,200]},"name":"Oak","texture":{"name":"wood_oak","type":"builtin"}},"targets":[{"body":"b2:17a163b7910805aa","type":"body"}]}],
+  clear_appearance: [{"targets":[{"type":"part"}]}, {"all":true}],
+  list_appearances: [{}],
+  appearance_library: [{}],
+  add_texture: [{"name":"Logo","path":"logo.png"}],
+  get_texture: [{"map":"normal","texture":{"name":"knurl","type":"builtin"}}],
+  add_decal: [{"faces":[{"name":"2.end","type":"face"}],"image":{"name":"checker","type":"builtin"},"name":"Target"}, {"faces":[{"name":"2.end","type":"face"}],"image":{"name":"checker","type":"builtin"},"mapping":{"kind":"projection","origin":[15,15,5],"size":[20,20]},"mask":{"color":[0.92,0.92,0.92],"tolerance":0.1,"type":"color"}}],
+  update_decal: [{"hidden":false,"id":1,"opacity":0.5}],
+  delete_decals: [{"ids":[1]}],
+  reorder_decals: [{"ids":[1]}],
   publish_3d_pdf: [{"notes":["BREAK ALL SHARP EDGES"],"path":"part.pdf"}, {"attach_step":true,"path":"part.pdf","template":"Model, views and notes"}],
   pdf_templates: [{}],
   read_pdf_template: [{"path":"template.oft3d"}],

@@ -29,12 +29,16 @@ impl Image {
 
 /// Decode a PNG or JPEG file given as base64, or as a `data:` URL.
 pub fn decode_base64(text: &str) -> Result<Image, String> {
+    decode(&base64_bytes(text)?)
+}
+
+/// The bytes of a file given as base64, or as a `data:` URL.
+pub fn base64_bytes(text: &str) -> Result<Vec<u8>, String> {
     use base64::Engine as _;
     let data = text.split_once("base64,").map_or(text, |(_, d)| d);
-    let bytes = base64::engine::general_purpose::STANDARD
+    base64::engine::general_purpose::STANDARD
         .decode(data.trim())
-        .map_err(|_| "the image isn't base64".to_string())?;
-    decode(&bytes)
+        .map_err(|_| "the image isn't base64".to_string())
 }
 
 /// Standard base64 of a file's bytes, as [`decode_base64`] reads it.
@@ -240,47 +244,9 @@ fn jpeg(data: &[u8]) -> Result<Image, String> {
     Err("the JPEG file has no image frame".into())
 }
 
-/// Encode RGBA pixels as a PNG file (no filtering), for tests and posters.
+/// Encode RGBA pixels as a PNG file, for tests and posters.
 pub fn encode_png(width: u32, height: u32, rgba: &[u8]) -> Vec<u8> {
-    fn crc(data: &[u8]) -> u32 {
-        let mut c = 0xFFFF_FFFFu32;
-        for b in data {
-            c ^= u32::from(*b);
-            for _ in 0..8 {
-                c = if c & 1 != 0 {
-                    0xEDB8_8320 ^ (c >> 1)
-                } else {
-                    c >> 1
-                };
-            }
-        }
-        !c
-    }
-    let mut out = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
-    let mut chunk = |kind: &[u8], body: &[u8]| {
-        out.extend((body.len() as u32).to_be_bytes());
-        let mut c = kind.to_vec();
-        c.extend_from_slice(body);
-        out.extend(&c);
-        out.extend(crc(&c).to_be_bytes());
-    };
-    let mut ihdr = Vec::new();
-    ihdr.extend(width.to_be_bytes());
-    ihdr.extend(height.to_be_bytes());
-    ihdr.extend([8, 6, 0, 0, 0]);
-    chunk(b"IHDR", &ihdr);
-    let stride = width as usize * 4;
-    let mut raw = Vec::with_capacity((stride + 1) * height as usize);
-    for row in rgba.chunks(stride) {
-        raw.push(0);
-        raw.extend_from_slice(row);
-    }
-    chunk(
-        b"IDAT",
-        &miniz_oxide::deflate::compress_to_vec_zlib(&raw, 6),
-    );
-    chunk(b"IEND", &[]);
-    out
+    of_model::png::encode(width, height, 4, rgba)
 }
 
 #[cfg(test)]
