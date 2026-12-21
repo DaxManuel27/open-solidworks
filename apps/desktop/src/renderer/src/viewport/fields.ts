@@ -198,13 +198,12 @@ uniform float stripes;
 uniform float width;
 uniform float sharpness;
 uniform int direction;
-uniform bool ortho;
 varying vec3 vNormal;
 varying vec3 vView;
 void main() {
   vec3 n = normalize(vNormal);
   if (!gl_FrontFacing) n = -n;
-  vec3 v = ortho ? vec3(0.0, 0.0, 1.0) : normalize(vView);
+  vec3 v = isOrthographic ? vec3(0.0, 0.0, 1.0) : normalize(vView);
   vec3 r = reflect(-v, n);
   float phase;
   if (direction == 0) phase = r.y;
@@ -220,7 +219,7 @@ void main() {
 }
 `
 
-export function zebraMesh(z: ZebraOverlay, orthographic: boolean): THREE.Mesh {
+export function zebraMesh(z: ZebraOverlay): THREE.Mesh {
   const g = geometry(z.positions, z.normals, z.indices)
   const m = new THREE.ShaderMaterial({
     vertexShader: ZEBRA_VERTEX,
@@ -234,7 +233,6 @@ export function zebraMesh(z: ZebraOverlay, orthographic: boolean): THREE.Mesh {
       width: { value: z.width },
       sharpness: { value: z.sharpness },
       direction: { value: z.direction === 'horizontal' ? 0 : z.direction === 'vertical' ? 1 : 2 },
-      ortho: { value: orthographic },
     },
   })
   return new THREE.Mesh(g, m)

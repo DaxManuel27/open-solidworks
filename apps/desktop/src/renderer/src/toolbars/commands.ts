@@ -8,6 +8,8 @@ import {
   startWeldmentFeature,
   toggleFlatten,
 } from './actions'
+import { type NavTool, toggleNavTool, useNavigation } from '../viewport/navigation'
+import { activeEngine } from '../viewport/active'
 import type { IconId } from './icons'
 import { FORM_FEATURES, type Needs } from './phase6'
 
@@ -118,6 +120,16 @@ const view = (name: ViewName, label: string, icon: IconId = 'orientation'): Defi
   icon,
   view: true,
   run: (s) => s.setView(name),
+})
+const noModel = (s: State) => (s.drawing ? 'Open a part or assembly to use this' : undefined)
+/** Dragging in the viewport does this until it is finished or cancelled. */
+const navTool = (name: NavTool, label: string, icon: IconId): Definition => ({
+  label,
+  icon,
+  view: true,
+  run: () => toggleNavTool(name),
+  active: () => useNavigation.getState().tool === name,
+  unavailable: noModel,
 })
 const placeholder = (label: string, icon: IconId): Definition => ({ label, icon })
 const needsReason = (s: State, needs: Needs): string | undefined => {
@@ -561,8 +573,10 @@ export const commands = {
   top: view('top', 'Top'),
   bottom: view('bottom', 'Bottom'),
   iso: view('iso', 'Isometric'),
+  dimetric: view('dimetric', 'Dimetric'),
+  trimetric: view('trimetric', 'Trimetric'),
   normal: {
-    ...view('normal', 'Normal To', 'normal'),
+    ...view('normal_to', 'Normal To', 'normal'),
     unavailable: (s) =>
       !s.sketch &&
       !s.selection.some(
@@ -570,12 +584,41 @@ export const commands = {
           ['face', 'front_plane', 'top_plane', 'right_plane'].includes(x.ref.type) ||
           (x.ref.type === 'body_topology' && x.ref.kind === 'face') ||
           x.pick.kind === 'datum',
-      )
+      ) &&
+      s.asmSelection[0]?.geometry?.type !== 'plane'
         ? 'Select a plane or planar face, or edit a sketch'
         : undefined,
   },
-  zoomArea: placeholder('Zoom Area', 'zoom'),
-  previousView: placeholder('Previous View', 'undo'),
+  zoomArea: navTool('zoom_area', 'Zoom to Area', 'zoom'),
+  zoomSelection: {
+    label: 'Zoom to Selection',
+    icon: 'zoomSelection',
+    view: true,
+    run: () => useNavigation.getState().tools?.zoomToSelection(),
+    unavailable: (s) =>
+      noModel(s) ??
+      (!(s.assembly ? s.asmSelection.length + s.asmComponents.length : s.selection.length)
+        ? 'Select something to zoom to'
+        : undefined),
+  },
+  rotateAbout: navTool('rotate_about', 'Rotate About Entity', 'rotateAbout'),
+  rollView: navTool('roll', 'Roll View', 'roll'),
+  previousView: {
+    label: 'Previous View',
+    icon: 'undo',
+    view: true,
+    run: () => useNavigation.getState().view?.previous(),
+    unavailable: (s) =>
+      noModel(s) ?? (!useNavigation.getState().canGoBack ? 'No earlier view' : undefined),
+  },
+  perspective: {
+    label: 'Perspective',
+    icon: 'perspective',
+    view: true,
+    run: () => activeEngine()?.setPerspective(!useNavigation.getState().perspective),
+    active: () => useNavigation.getState().perspective,
+    unavailable: noModel,
+  },
   section: placeholder('Section View', 'section'),
   display: placeholder('Display Style', 'extrude'),
   visibility: placeholder('Visibility', 'visibility'),
@@ -748,6 +791,8 @@ export function commandReason(id: CommandId, s: State, pending: boolean): string
 }
 export function useCommands() {
   const state = useStore()
+  // Some commands also depend on the view.
+  useNavigation()
   const pending = useOperation((s) => s.pending)
   return (id: CommandId) => {
     const c: Definition = commands[id]

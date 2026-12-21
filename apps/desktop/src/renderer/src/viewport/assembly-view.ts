@@ -6,6 +6,7 @@ import type { AsmInstance, AsmScene, Kind, MeshPayload } from '../protocol'
 import { decodeF32, decodeU32 } from '../protocol'
 import type { AsmMarks, AsmPick } from '../store'
 import { COLORS, type Engine } from './engine'
+import type { Topology } from './entity-geometry'
 
 /** A part's tessellation, uploaded once and shared by its instances. */
 interface PartGeometry {
@@ -90,6 +91,7 @@ export class AssemblyView {
 
   constructor(private readonly engine: Engine) {
     engine.scene.add(this.group, this.lines, this.overlay, this.triad)
+    engine.addSurfaces(() => this.placed.map((p) => p.mesh))
   }
 
   get active(): boolean {
@@ -400,6 +402,14 @@ export class AssemblyView {
     }
     const local = h.point.clone().applyMatrix4(placed.matrix.clone().invert())
     return { placed, face: lo, point: h.point.clone(), local }
+  }
+
+  /** The parts placed under `key` (a component, or a subassembly's children). */
+  placedUnder(key: string[]): { topology: Topology; matrix: THREE.Matrix4 }[] {
+    const id = keyOf(key)
+    return this.placed
+      .filter((p) => p.id === id || p.id.startsWith(`${id}/`))
+      .map((p) => ({ topology: { ...p.part, geometry: p.part.mesh }, matrix: p.matrix }))
   }
 
   /** World matrix of a component instance. */

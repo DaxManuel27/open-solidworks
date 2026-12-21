@@ -8,6 +8,7 @@ import { DrawingTree } from './drawing/DrawingTree'
 import { SheetCanvas } from './drawing/SheetCanvas'
 import { SheetTabs } from './drawing/SheetTabs'
 import { useDrawing } from './drawing/state'
+import { type CommandId, executeCommand } from './toolbars/commands'
 import { HeadsUpToolbar } from './toolbars/HeadsUpToolbar'
 import { FeatureTree } from './FeatureTree'
 import { PmiTree } from './PmiTree'
@@ -25,7 +26,19 @@ const VIEW_COMMANDS: Record<string, ViewName> = {
   'view-top': 'top',
   'view-bottom': 'bottom',
   'view-iso': 'iso',
-  'view-normal': 'normal',
+  'view-dimetric': 'dimetric',
+  'view-trimetric': 'trimetric',
+  'view-normal': 'normal_to',
+}
+
+/** Menu items that run a toolbar command. */
+const COMMANDS: Record<string, CommandId> = {
+  'zoom-area': 'zoomArea',
+  'zoom-selection': 'zoomSelection',
+  'rotate-about': 'rotateAbout',
+  'roll-view': 'rollView',
+  'previous-view': 'previousView',
+  perspective: 'perspective',
 }
 
 async function onMenu(command: string): Promise<void> {
@@ -33,6 +46,8 @@ async function onMenu(command: string): Promise<void> {
   if (s.drawing && command === 'zoom-fit') return useDrawing.getState().fit()
   const view = VIEW_COMMANDS[command]
   if (view) return s.drawing ? undefined : s.setView(view)
+  const id = COMMANDS[command]
+  if (id) return executeCommand(id)
   switch (command) {
     case 'make-drawing':
       return s.makeDrawing()

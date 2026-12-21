@@ -261,7 +261,7 @@ export function ToolbarControl({ control }: { control: Control }) {
                 >
                   <CommandIcon id={c.icon} />
                   <span>{c.label}</span>
-                  <span className="of-menu-hint">{c.shortcut}</span>
+                  <span className="of-menu-hint">{c.active ? '✓' : c.shortcut}</span>
                 </button>
               )
             })}

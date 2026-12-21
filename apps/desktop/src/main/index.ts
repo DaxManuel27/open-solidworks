@@ -121,6 +121,12 @@ function buildMenu(): void {
       submenu: [
         // Bare-key accelerators would swallow typing, so F is handled in the renderer.
         item('Zoom to Fit (F)', 'zoom-fit'),
+        item('Zoom to Area', 'zoom-area'),
+        item('Zoom to Selection', 'zoom-selection'),
+        item('Previous View', 'previous-view'),
+        item('Rotate About Entity', 'rotate-about'),
+        item('Roll View', 'roll-view'),
+        { type: 'separator' },
         item('Front', 'view-front', 'CmdOrCtrl+1'),
         item('Back', 'view-back', 'CmdOrCtrl+2'),
         item('Left', 'view-left', 'CmdOrCtrl+3'),
@@ -128,7 +134,10 @@ function buildMenu(): void {
         item('Top', 'view-top', 'CmdOrCtrl+5'),
         item('Bottom', 'view-bottom', 'CmdOrCtrl+6'),
         item('Isometric', 'view-iso', 'CmdOrCtrl+7'),
+        item('Dimetric', 'view-dimetric'),
+        item('Trimetric', 'view-trimetric'),
         item('Normal To', 'view-normal', 'CmdOrCtrl+8'),
+        item('Perspective', 'perspective'),
         { type: 'separator' },
         { role: 'toggleDevTools' },
         { role: 'togglefullscreen' },

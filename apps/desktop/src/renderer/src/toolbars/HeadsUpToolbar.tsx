@@ -1,12 +1,23 @@
 import { Toolbar, ToolbarControl, type Control } from './controls'
 const controls: Control[] = [
   { command: 'fit' },
-  { command: 'zoomArea' },
+  { command: 'zoomArea', menu: ['zoomSelection', 'rotateAbout', 'rollView'] },
   { command: 'previousView' },
   {
     label: 'Orientation',
     icon: 'orientation',
-    menu: ['front', 'back', 'left', 'right', 'top', 'bottom', 'iso'],
+    menu: [
+      'front',
+      'back',
+      'left',
+      'right',
+      'top',
+      'bottom',
+      'iso',
+      'dimetric',
+      'trimetric',
+      'perspective',
+    ],
   },
   { command: 'normal' },
   { command: 'section' },

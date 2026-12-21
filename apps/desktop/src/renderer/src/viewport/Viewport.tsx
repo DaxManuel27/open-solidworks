@@ -16,11 +16,15 @@ import { formatAngle, formatLength, parseAngle, parseLength } from '../units'
 import { AssemblyView, type TriadHandle } from './assembly-view'
 import { Engine } from './engine'
 import { setActiveEngine } from './active'
+import { facingPlane } from './entity-geometry'
 import { instantEdit } from './instant3d'
 import { useMove } from './move-state'
+import { NavTools } from './nav-tools'
+import { attachNavigation, useNavigation } from './navigation'
 import { type Label, Sketcher } from './sketcher'
 import { SpatialSketcher } from './spatial-sketcher'
 import { useSpatial } from './spatial-state'
+import { ViewCube } from './ViewCube'
 
 interface Prompt {
   x: number
@@ -86,6 +90,7 @@ export function Viewport() {
   const engineRef = useRef<Engine | null>(null)
   const sketcherRef = useRef<Sketcher | null>(null)
   const spatialRef = useRef<SpatialSketcher | null>(null)
+  const navRef = useRef<NavTools | null>(null)
   const [labels, setLabels] = useState<Label[]>([])
   const [prompt, setPrompt] = useState<Prompt | null>(null)
   const [hover, setHover] = useState<Pick | null>(null)
@@ -98,6 +103,7 @@ export function Viewport() {
   const sketchTool = useStore((s) => s.sketchTool)
   const sketchSelection = useStore((s) => s.sketchSelection)
   const view = useStore((s) => s.view)
+  const viewCamera = useNavigation((s) => s.view)
   const units = useStore((s) => s.snapshot?.units)
   const pickTarget = useStore((s) => s.pickTarget)
   const hoverFeature = useStore((s) => s.hoverFeature)
@@ -152,17 +158,24 @@ export function Viewport() {
     const spatial = new SpatialSketcher(engine, () => engine.onCamera())
     spatialRef.current = spatial
     asmRef.current = new AssemblyView(engine)
+    const navTools = new NavTools(engine, asmRef.current)
+    navRef.current = navTools
+    const detach = attachNavigation(engine.viewCamera, navTools)
     let labelFrame = 0
     engine.onCamera = () => {
       if (labelFrame) return
       labelFrame = requestAnimationFrame(() => {
         labelFrame = 0
-        setLabels(spatial.active ? spatial.labels() : sketcher.active ? sketcher.labels() : [])
+        const all = spatial.active ? spatial.labels() : sketcher.active ? sketcher.labels() : []
+        // Points behind the eye of a perspective view have no place on screen.
+        setLabels(all.filter((l) => Number.isFinite(l.x) && Number.isFinite(l.y)))
       })
     }
     return () => {
       sketcher.dispose()
       spatial.dispose()
+      detach()
+      navTools.dispose()
       setActiveEngine(null)
       engine.dispose()
     }
@@ -276,19 +289,24 @@ export function Viewport() {
   useEffect(() => {
     const e = engineRef.current
     if (!e || view.seq === 0) return
-    if (view.name !== 'normal') {
+    if (view.name !== 'normal' && view.name !== 'normal_to') {
       e.view(view.name)
       return
     }
     const s = useStore.getState()
     if (s.sketch) {
-      e.view('normal', s.sketch.plane)
+      e.view(view.name, s.sketch.plane)
+      return
+    }
+    if (s.assembly) {
+      const g = s.asmSelection[0]?.geometry
+      if (g?.type === 'plane') e.view(view.name, facingPlane(g.center, g.normal))
       return
     }
     const sel = s.selection[0]?.ref
     if (sel) {
       void call<PlaneData | null>('select.plane', { ref: sel }).then((p) => {
-        if (p) e.view('normal', p)
+        if (p) e.view(view.name, p)
       })
     }
   }, [view])
@@ -298,6 +316,7 @@ export function Viewport() {
     const engine = engineRef.current!
     const sketcher = sketcherRef.current!
     const spatial = spatialRef.current!
+    const navTools = navRef.current!
     const canvas = engine.canvas
     let nav: { mode: 'rotate' | 'pan'; x: number; y: number; pivot?: THREE.Vector3 } | null = null
     let down: { x: number; y: number; button: number } | null = null
@@ -474,6 +493,7 @@ export function Viewport() {
       canvas.setPointerCapture(e.pointerId)
       down = { x: e.clientX, y: e.clientY, button: e.button }
       sketchOwns = false
+      if (navTools.onDown(e)) return
       const st = useStore.getState()
       if (e.button === 0 && st.facets?.painting && engine.pickFacet(e.clientX, e.clientY)) {
         painting = true
@@ -506,11 +526,13 @@ export function Viewport() {
         if (sketchOwns) return
       }
       const pan = e.button === 2 || e.shiftKey
-      const hit = engine.hitFace(e.clientX, e.clientY)
-      nav = { mode: pan ? 'pan' : 'rotate', x: e.clientX, y: e.clientY, pivot: hit?.point }
+      const pivot = engine.surfaceAt(e.clientX, e.clientY) ?? undefined
+      nav = { mode: pan ? 'pan' : 'rotate', x: e.clientX, y: e.clientY, pivot }
+      engine.viewCamera.beginGesture()
     }
 
     const onMove = (e: PointerEvent) => {
+      if (navTools.onMove(e)) return
       if (noteDrag) {
         const at = engine.annotationDragPoint(noteDrag.id, e.clientX, e.clientY)
         if (at) {
@@ -590,6 +612,10 @@ export function Viewport() {
 
     const onUp = (e: PointerEvent) => {
       canvas.releasePointerCapture(e.pointerId)
+      if (navTools.onUp()) {
+        down = null
+        return
+      }
       if (noteDrag) {
         const { id, at } = noteDrag
         noteDrag = null
@@ -709,6 +735,12 @@ export function Viewport() {
     canvas.addEventListener('contextmenu', onContext)
     const onKey = (e: KeyboardEvent) => {
       if (['INPUT', 'TEXTAREA', 'SELECT'].includes((e.target as HTMLElement).tagName)) return
+      if (navTools.onKey(e)) {
+        // Escape that ends a tool must not also cancel an open panel.
+        e.preventDefault()
+        e.stopImmediatePropagation()
+        return
+      }
       if (spatial.onKey(e)) return
       void sketcher.onKey(e).then((handled) => {
         if (handled) return
@@ -798,6 +830,7 @@ export function Viewport() {
           {l.text}
         </div>
       ))}
+      {viewCamera && <ViewCube view={viewCamera} />}
       {prompt && <ValuePrompt prompt={prompt} onDone={() => setPrompt(null)} sketch={sketch} />}
     </div>
   )
