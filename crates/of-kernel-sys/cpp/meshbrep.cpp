@@ -30,8 +30,10 @@
 #include <gp_Ax3.hxx>
 #include <gp_Pln.hxx>
 
+#include <algorithm>
 #include <map>
 #include <stdexcept>
+#include <utility>
 #include <vector>
 
 namespace ofk {

@@ -30,6 +30,7 @@
 #include <TopoDS.hxx>
 #include <gp_Pnt2d.hxx>
 
+#include <algorithm>
 #include <cmath>
 #include <limits>
 #include <stdexcept>

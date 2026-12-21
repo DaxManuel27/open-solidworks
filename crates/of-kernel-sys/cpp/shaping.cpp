@@ -144,7 +144,7 @@ std::unique_ptr<Shape> ruled_strip(const Shape &s, uint32_t edge_index, int32_t 
     if (ref.Magnitude() < 1e-12) throw std::invalid_argument("select a direction for the ruled surface");
     ref.Normalize();
   }
-  std::vector<gp_Pnt> far;
+  std::vector<gp_Pnt> offset_pts;
   for (size_t i = 0; i < pts.size(); ++i) {
     const gp_Vec &t = tans[i];
     gp_Vec nrm;
@@ -172,10 +172,10 @@ std::unique_ptr<Shape> ruled_strip(const Shape &s, uint32_t edge_index, int32_t 
         !leaves(face, pts[i], d, 1e-3 * std::max(1.0, distance)))
       d.Reverse();
     if (alternate) d.Reverse();
-    far.push_back(pts[i].Translated(d * distance));
+    offset_pts.push_back(pts[i].Translated(d * distance));
   }
   TopoDS_Face out;
-  const gp_Vec d0(pts.front(), far.front()), d1(pts.back(), far.back());
+  const gp_Vec d0(pts.front(), offset_pts.front()), d1(pts.back(), offset_pts.back());
   if (c.GetType() == GeomAbs_Line && d0.IsParallel(d1, 1e-9) && std::abs(d0.Magnitude() - d1.Magnitude()) < 1e-9) {
     // A straight edge moved along one direction: an exact flat strip.
     BRepPrimAPI_MakePrism prism(edge, d0);
@@ -183,7 +183,7 @@ std::unique_ptr<Shape> ruled_strip(const Shape &s, uint32_t edge_index, int32_t 
     if (!fx.More()) throw std::runtime_error("the ruled surface is empty");
     out = TopoDS::Face(fx.Current());
   } else {
-    Handle(Geom_BSplineCurve) a = fit(pts), b = fit(far);
+    Handle(Geom_BSplineCurve) a = fit(pts), b = fit(offset_pts);
     Handle(Geom_Surface) surf = GeomFill::Surface(a, b);
     out = BRepBuilderAPI_MakeFace(surf, Precision::Confusion()).Face();
   }
