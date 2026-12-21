@@ -18,6 +18,11 @@ pub fn mesh(shape: &Shape) -> Result<MeshPayload, String> {
         .filter_map(|i| shape.vertex_point(i).ok())
         .flat_map(|p| [p.x as f32, p.y as f32, p.z as f32])
         .collect();
+    // Without flags every edge draws as sharp.
+    let edge_flags: Vec<u32> = match shape.edge_smoothness() {
+        Ok(flags) => flags.into_iter().map(u32::from).collect(),
+        Err(_) => vec![0; shape.count(Kind::Edge) as usize],
+    };
     Ok(MeshPayload {
         positions: b64_f32(&m.positions),
         normals: b64_f32(&m.normals),
@@ -25,6 +30,7 @@ pub fn mesh(shape: &Shape) -> Result<MeshPayload, String> {
         face_ranges: b64_u32(&m.face_tri_start),
         edge_points: b64_f32(&m.edge_points),
         edge_ranges: b64_u32(&m.edge_start),
+        edge_flags: b64_u32(&edge_flags),
         vertices: b64_f32(&vertices),
         face_count: shape.count(Kind::Face),
         edge_count: shape.count(Kind::Edge),
@@ -477,7 +483,7 @@ pub fn snapshot(model: &Model) -> Value {
         "sensors": sensors_view(model),
         "mass_override": model.doc.mass_override,
         "body_materials": model.doc.body_materials,
-        "display": model.doc.display,
+        "display": crate::display::view(&model.doc.display),
         "appearances": appearance_summary(&model.doc.appearances),
     })
 }

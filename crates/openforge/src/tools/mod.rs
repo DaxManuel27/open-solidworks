@@ -150,6 +150,90 @@ pub const TOOLS: &[Tool] = &[
     tool!("reorder_3d_views", "display.view3d.reorder", crate::display::ReorderViews3d, read_only: false, draft: true,
         "Put 3D views in a new order, listing every view's ID once. The order is the 3D Views tab's and a 3D PDF's.",
         [{"ids": [1]}]),
+    tool!("get_display", "display.get", crate::display::query::GetDisplay, read_only: true, draft: true,
+        "Every display setting of the open part or assembly: scene, lights in use, cameras, named views, 3D views, snapshots, walks, section view, hidden types, tangent edges, body or component styles, render settings, viewports and model break. Read it before changing one.",
+        [{}]),
+    tool!("scene_library", "display.scene.library", Empty, read_only: true, draft: true,
+        "The built-in scenes, the environment names a scene can light the model with, and the default lights.",
+        [{}]),
+    tool!("set_scene", "display.scene.set", crate::display::edits::SetScene, read_only: false, draft: true,
+        "Set the scene: background, environment lighting and floor. Give a built-in scene's name, a whole scene, or `scene: null` for the app's own background. An image background uses a stored or built-in texture. Never rebuilds.",
+        [{"library": "Outdoor"}, {"scene": {"name": "Mine", "background": {"type": "color", "color": [0.9, 0.9, 0.95]}, "environment": "soft_box", "floor_reflectivity": 0.3}}, {"scene": null}]),
+    tool!("add_light", "display.light.add", crate::display::edits::AddLight, read_only: false, draft: true,
+        "Add an ambient, directional, point, spot or sun light. `display` and `render` switch it on in the viewport and in renders. A sun light takes a place (degrees), local time and UTC offset; model up is +Y and north is -Z. Returns its ID as `created`. The first change keeps the three default lights as the document's own.",
+        [{"kind": {"type": "point", "position": [50, 100, 50]}, "intensity": 2, "shadows": true}, {"kind": {"type": "sun", "latitude": 40, "longitude": -105, "time": "2026-06-21T15:00", "utc_offset": -6}, "name": "Sun"}]),
+    tool!("update_light", "display.light.update", crate::display::edits::UpdateLight, read_only: false, draft: true,
+        "Change a light: name, type and placement, colour, intensity, shadows, or where it is on. Omitted fields stay. IDs are in get_display `lights`.",
+        [{"id": 2, "intensity": 0.5, "color": [1, 0.9, 0.8]}]),
+    tool!("delete_lights", "display.light.delete", crate::display::DisplayIds, read_only: false, draft: true,
+        "Delete lights by ID. The default lights can be deleted too.",
+        [{"ids": [3]}]),
+    tool!("add_camera", "display.camera.add", crate::display::edits::AddCamera, read_only: false, draft: true,
+        "Add a camera with a position, target, up direction, field of view (radians) and roll, to view or render through. Returns its ID as `created`.",
+        [{"name": "Hero", "pose": {"position": [0, 0, 200], "target": [0, 0, 0], "up": [0, 1, 0], "fov": 0.8}}]),
+    tool!("update_camera", "display.camera.update", crate::display::edits::UpdateCamera, read_only: false, draft: true,
+        "Move, roll, rename, lock or unlock a camera. A locked camera only moves in a call that sets `locked: false`.",
+        [{"id": 1, "roll": 0.1, "locked": true}]),
+    tool!("delete_cameras", "display.camera.delete", crate::display::DisplayIds, read_only: false, draft: true,
+        "Delete cameras by ID. Renders through a deleted camera go back to the current view.",
+        [{"ids": [1]}]),
+    tool!("add_named_view", "display.named_view.add", crate::display::edits::AddNamedView, read_only: false, draft: true,
+        "Save an orientation, with an optional section view, under a name not in use, for the orientation dialog.",
+        [{"name": "Underside", "pose": {"position": [150, -150, 150], "target": [0, 0, 0], "up": [0, 0, 1], "height": 120}}]),
+    tool!("update_named_view", "display.named_view.update", crate::display::edits::UpdateNamedView, read_only: false, draft: true,
+        "Rename a named view, or replace its orientation or section (null removes the section).",
+        [{"name": "Saved", "new_name": "Underside"}]),
+    tool!("delete_named_views", "display.named_view.delete", crate::display::edits::DisplayNames, read_only: false, draft: true,
+        "Delete named views.",
+        [{"names": ["Saved"]}]),
+    tool!("add_snapshot", "display.snapshot.add", crate::display::edits::AddSnapshot, read_only: false, draft: true,
+        "Save a display state: orientation, display style, hidden bodies and section view. Returns its ID as `created`. For model-based definition use add_3d_view.",
+        [{"pose": {"position": [150, -150, 150], "target": [0, 0, 0], "up": [0, 0, 1], "height": 120}, "style": "shaded"}]),
+    tool!("update_snapshot", "display.snapshot.update", crate::display::edits::UpdateSnapshot, read_only: false, draft: true,
+        "Rename a snapshot or replace what it shows. Omitted fields stay; null removes the section.",
+        [{"id": 1, "name": "Before"}]),
+    tool!("delete_snapshots", "display.snapshot.delete", crate::display::DisplayIds, read_only: false, draft: true,
+        "Delete snapshots by ID.",
+        [{"ids": [1]}]),
+    tool!("add_walk", "display.walk.add", crate::display::edits::AddWalk, read_only: false, draft: true,
+        "Save a walk-through path: camera poses at increasing times in seconds, played back in the viewport.",
+        [{"name": "Around", "keys": [{"time": 0, "pose": {"position": [0, 0, 200], "target": [0, 0, 0], "up": [0, 1, 0], "fov": 0.8}}, {"time": 4, "pose": {"position": [200, 0, 0], "target": [0, 0, 0], "up": [0, 1, 0], "fov": 0.8}}]}]),
+    tool!("update_walk", "display.walk.update", crate::display::edits::UpdateWalk, read_only: false, draft: true,
+        "Rename a walk or replace its poses.",
+        [{"name": "Walk 1", "new_name": "Around"}]),
+    tool!("delete_walks", "display.walk.delete", crate::display::edits::DisplayNames, read_only: false, draft: true,
+        "Delete walks by name.",
+        [{"names": ["Walk 1"]}]),
+    tool!("set_section_view", "display.section.set", crate::display::edits::SetSection, read_only: false, draft: true,
+        "Cut the displayed model open with up to three planes (a plane or planar face reference, or an origin and normal, each with offset, rotations and flip) or a box zone. Display only: the model keeps its geometry. `exclude` leaves bodies uncut.",
+        [{"section": {"planes": [{"reference": {"type": "front_plane"}, "offset": 2}]}}, {"section": {"zonal": [[0, 0, 0], [30, 20, 5]], "cap_color": [0.8, 0.2, 0.2]}}]),
+    tool!("clear_section_view", "display.section.clear", Empty, read_only: false, draft: true,
+        "Stop showing the section view.",
+        [{}]),
+    tool!("set_display_options", "display.options.set", crate::display::edits::SetOptions, read_only: false, draft: true,
+        "Change display options: which entity types are hidden (or `all`), tangent edges (visible, phantom, removed), realistic or cartoon display, perspective, and the viewport layout. Omitted options stay.",
+        [{"hidden_types": {"planes": true, "sketches": true}, "tangent_edges": "phantom"}, {"realistic": true, "perspective": true, "viewports": {"layout": "four", "linked": true}}]),
+    tool!("set_model_break", "display.model_break.set", crate::display::edits::SetModelBreak, read_only: false, draft: true,
+        "Show a long model with the band between two parallel planes hidden and the rest closed up to a gap. `start` and `end` are mm along `normal` from the origin. null removes it. Display only.",
+        [{"model_break": {"normal": [1, 0, 0], "start": 15, "end": 45, "gap": 4, "line": "zigzag"}}, {"model_break": null}]),
+    tool!("set_front_view", "display.front.set", crate::display::edits::SetFront, read_only: false, draft: true,
+        "Redefine the front view; the other standard views follow it. null goes back to the model's own axes.",
+        [{"pose": {"position": [200, 0, 0], "target": [0, 0, 0], "up": [0, 1, 0]}}, {"pose": null}]),
+    tool!("set_body_style", "display.body_style.set", crate::display::edits::SetBodyStyle, read_only: false, draft: true,
+        "Give bodies of a part their own display style, over the view's; null follows the view again.",
+        [{"bodies": [EXAMPLE_BODY], "style": "wireframe"}]),
+    tool!("set_component_style", "display.component_style.set", crate::display::SetComponentStyle, read_only: false, draft: true,
+        "Give a component of an assembly its own display style, over the view's; null follows the view again. A subassembly's style applies to its components without one.",
+        [{"component": ["2"], "style": "wireframe"}]),
+    tool!("set_render", "display.render.set", crate::display::edits::SetRender, read_only: false, draft: true,
+        "Change the render settings the desktop renders with: size, samples, time limit, denoise, bounces, DPI, camera and format (png, jpeg, tiff, bmp). Omitted settings stay. The core stores them; only the desktop produces images.",
+        [{"width": 1280, "height": 720, "samples": 128, "format": "jpeg"}]),
+    tool!("sun_position", "display.sun", crate::display::query::SunAt, read_only: true, draft: true,
+        "Where the sun is at a place and local time: elevation and azimuth (clockwise from north) in radians, and the direction toward it in model axes (+Y up, -Z north, +X east), null below the horizon.",
+        [{"latitude": 40, "longitude": -105, "time": "2026-06-21T13:00", "utc_offset": -6}]),
+    tool!("sun_path", "display.sun.path", crate::display::query::SunPath, read_only: true, draft: true,
+        "The sun through one day at a place, for solar access studies: samples every `step` minutes, sunrise, sunset and minutes of daylight.",
+        [{"latitude": 40, "longitude": -105, "date": "2026-06-21", "utc_offset": -6, "from": "05:00", "to": "21:00", "step": 60}]),
     tool!("publish_3d_pdf", "publish.pdf", crate::publish::PublishPdf, read_only: false, draft: false,
         "Publish the open part or assembly as a 3D PDF: the model with its appearances, its PMI as 3D markup and one named view per 3D view (those marked for publishing, or front, top and isometric when there are none), laid out by a template with view buttons, the BOM, notes, properties and title fields. Optionally attaches the model as STEP AP242. Readers without 3D show a picture of the opening view. `skipped` lists what the PDF can't carry.",
         [{"path": "part.pdf", "notes": ["BREAK ALL SHARP EDGES"]}, {"path": "part.pdf", "template": "Model, views and notes", "attach_step": true}]),
@@ -876,7 +960,7 @@ pub fn assistant_catalog() -> Value {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::session::Session;
 
@@ -1049,6 +1133,28 @@ mod tests {
         ) {
             let mut s = example_part();
             s.handle("display.view3d.add", json!({ "pose": {"position": [150, -150, 150], "target": [0, 0, 0], "up": [0, 0, 1], "height": 120} })).unwrap();
+            s
+        } else if method == "display.component_style.set" {
+            example_assembly(dir)
+        } else if let Some(kind) = [
+            "display.camera.",
+            "display.named_view.",
+            "display.snapshot.",
+            "display.walk.",
+        ]
+        .into_iter()
+        .find(|k| method.starts_with(k) && !method.ends_with(".add"))
+        {
+            let mut s = example_part();
+            let pose = json!({ "position": [0, 0, 200], "target": [0, 0, 0], "up": [0, 1, 0] });
+            let params = match kind {
+                "display.named_view." => json!({ "name": "Saved", "pose": pose }),
+                "display.walk." => {
+                    json!({ "keys": [{ "time": 0, "pose": pose }, { "time": 1, "pose": pose }] })
+                }
+                _ => json!({ "pose": pose }),
+            };
+            s.handle(&format!("{kind}add"), params).unwrap();
             s
         } else if method == "pmi.update_view" {
             let mut s = example_part();

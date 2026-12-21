@@ -28,10 +28,37 @@ pub fn parse_time(s: &str) -> Result<LocalTime, String> {
         hour: c[0].parse().map_err(|_| bad())?,
         minute: c[1].parse().map_err(|_| bad())?,
     };
-    if !(1..=12).contains(&t.month) || !(1..=31).contains(&t.day) || t.hour > 23 || t.minute > 59 {
+    if !(1..=12).contains(&t.month)
+        || !(1..=days_in(t.year, t.month)).contains(&t.day)
+        || t.hour > 23
+        || t.minute > 59
+    {
         return Err(bad());
     }
     Ok(t)
+}
+
+fn days_in(year: i32, month: u32) -> u32 {
+    match month {
+        2 if (year % 4 == 0 && year % 100 != 0) || year % 400 == 0 => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    }
+}
+
+/// Check a latitude and longitude (degrees) and offset from UTC (hours).
+pub fn check_place(latitude: f64, longitude: f64, utc_offset: f64) -> Result<(), String> {
+    if !(-90.0..=90.0).contains(&latitude) {
+        return Err("latitude must be between -90 and 90 degrees".into());
+    }
+    if !(-180.0..=180.0).contains(&longitude) {
+        return Err("longitude must be between -180 and 180 degrees".into());
+    }
+    if !(-14.0..=14.0).contains(&utc_offset) {
+        return Err("the UTC offset must be between -14 and 14 hours".into());
+    }
+    Ok(())
 }
 
 /// Julian day of a UTC date and time.
@@ -142,5 +169,7 @@ mod tests {
         assert!(direction(40.0, -105.0, t, -6.0).is_none());
         assert!(parse_time("2010-13-01T10:00").is_err());
         assert!(parse_time("noon").is_err());
+        assert!(parse_time("2023-02-29T10:00").is_err());
+        assert!(parse_time("2024-02-29T10:00").is_ok());
     }
 }

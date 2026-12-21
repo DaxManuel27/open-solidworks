@@ -33,7 +33,9 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <memory>
 #include <stdexcept>
+#include <vector>
 
 namespace ofk {
 
@@ -274,6 +276,67 @@ rust::Vec<int8_t> edge_convexity(const Shape &s) {
       else if (concave > 0) kind = -1;
     }
     out.push_back(kind);
+  }
+  return out;
+}
+
+// How each edge should be drawn, in index order: 0 sharp or free, 1 between
+// two faces tangent along its whole length (G1), 2 a smooth seam, where a
+// closed face meets itself. Runs with every tessellation, so it only samples
+// normals and most sharp edges take one sample.
+rust::Vec<uint8_t> edge_smoothness(const Shape &s) {
+  // Fillets on imported faces are tangent to about 0.01 degrees; the
+  // smallest useful draft is well above this.
+  constexpr double tolerance = 0.1 * M_PI / 180.0;
+  constexpr int samples = 3;
+  auto edges = s.map(TopAbs_EDGE);
+  auto faces = s.map(TopAbs_FACE);
+  TopTools_IndexedDataMapOfShapeListOfShape ancestors;
+  TopExp::MapShapesAndUniqueAncestors(s.shape, TopAbs_EDGE, TopAbs_FACE, ancestors);
+  std::vector<std::unique_ptr<BRepAdaptor_Surface>> surfaces(faces->Extent());
+  auto surface = [&](const TopoDS_Face &f) -> const BRepAdaptor_Surface & {
+    auto &a = surfaces[faces->FindIndex(f) - 1];
+    if (!a) a = std::make_unique<BRepAdaptor_Surface>(f, false);
+    return *a;
+  };
+  rust::Vec<uint8_t> out;
+  out.reserve(edges->Extent());
+  for (int i = 1; i <= edges->Extent(); ++i) {
+    const TopoDS_Edge &e = TopoDS::Edge((*edges)(i));
+    const int k = BRep_Tool::Degenerated(e) ? 0 : ancestors.FindIndex(e);
+    if (k == 0) {
+      out.push_back(0);
+      continue;
+    }
+    const TopTools_ListOfShape &list = ancestors.FindFromIndex(k);
+    const TopoDS_Face f1 = TopoDS::Face(list.First());
+    const bool seam = list.Extent() == 1 && BRep_Tool::IsClosed(e, f1);
+    if (!seam && list.Extent() != 2) {
+      out.push_back(0);
+      continue;
+    }
+    const TopoDS_Face f2 = TopoDS::Face(list.Last());
+    double a1, b1, a2, b2;
+    // A seam has one curve on the face for each of its orientations.
+    Handle(Geom2d_Curve) c1 = BRep_Tool::CurveOnSurface(e, f1, a1, b1);
+    Handle(Geom2d_Curve) c2 =
+        BRep_Tool::CurveOnSurface(seam ? TopoDS::Edge(e.Reversed()) : e, f2, a2, b2);
+    int smooth = 0;
+    if (!c1.IsNull() && !c2.IsNull()) {
+      const BRepAdaptor_Surface &s1 = surface(f1), &s2 = surface(f2);
+      for (int j = 0; j < samples; ++j) {
+        // Keep off the very ends, where a neighbouring face may pinch.
+        const double t = (j + 0.5) / samples;
+        const gp_Pnt2d uv1 = c1->Value(a1 + t * (b1 - a1));
+        const gp_Pnt2d uv2 = c2->Value(a2 + t * (b2 - a2));
+        gp_Dir n1, n2;
+        if (!outward_normal(s1, f1, uv1.X(), uv1.Y(), n1) ||
+            !outward_normal(s2, f2, uv2.X(), uv2.Y(), n2) || n1.Angle(n2) > tolerance)
+          break;
+        ++smooth;
+      }
+    }
+    out.push_back(smooth < samples ? 0 : seam ? 2 : 1);
   }
   return out;
 }

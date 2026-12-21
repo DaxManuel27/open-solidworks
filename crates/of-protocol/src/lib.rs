@@ -305,6 +305,10 @@ pub struct MeshPayload {
     pub edge_points: String,
     /// Edge i owns points `edge_ranges[i]..edge_ranges[i + 1]`.
     pub edge_ranges: String,
+    /// One uint32 per edge: 0 sharp or free, 1 between tangent faces, 2 the
+    /// smooth seam of a closed face.
+    #[serde(default)]
+    pub edge_flags: String,
     /// Vertex positions, for picking vertices.
     pub vertices: String,
     pub face_count: u32,

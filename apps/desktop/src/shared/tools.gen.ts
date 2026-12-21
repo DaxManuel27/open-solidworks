@@ -3665,6 +3665,26 @@ export type HemKind =
 /** Where a hem sits relative to its edge. */
 export type HemPosition = 'material_inside' | 'bend_outside'
 
+/** Types to hide (true) or show (false); omitted ones stay. */
+export type HiddenTypesPatch = {
+  /** Hide every type at once, keeping the other choices. */
+  all?: boolean | null
+  annotations?: boolean | null
+  axes?: boolean | null
+  cameras?: boolean | null
+  coordinate_systems?: boolean | null
+  curves?: boolean | null
+  decals?: boolean | null
+  dimension_names?: boolean | null
+  lights?: boolean | null
+  origins?: boolean | null
+  planes?: boolean | null
+  points?: boolean | null
+  sketch_relations?: boolean | null
+  sketches?: boolean | null
+  temporary_axes?: boolean | null
+}
+
 export type HingeLimit = {
   faces: [CompRef, CompRef]
   min: number
@@ -3740,6 +3760,37 @@ export type Kind = 'face' | 'edge' | 'vertex' | 'solid'
 
 /** What a flange's length is measured from. */
 export type LengthMeasure = 'outer_virtual_sharp' | 'inner_virtual_sharp' | 'tangent_to_bend'
+
+export type LightKind =
+  | {
+    type: 'ambient'
+  }
+  | {
+    type: 'directional'
+    direction: [number, number, number]
+  }
+  | {
+    type: 'point'
+    position: [number, number, number]
+  }
+  | {
+    type: 'spot'
+    position: [number, number, number]
+    target: [number, number, number]
+    /** Cone half-angle, radians. */
+    angle: number
+    /** Edge softness 0–1. */
+    penumbra?: number
+  }
+  | {
+    type: 'sun'
+    latitude: number
+    longitude: number
+    /** Local date and time, `YYYY-MM-DDTHH:MM`. */
+    time: string
+    /** Hours from UTC. */
+    utc_offset?: number
+  }
 
 /** A range for limit mates, in mm or radians. */
 export type Limit = {
@@ -4020,6 +4071,25 @@ export type MirrorItem = {
 
 export type MirrorPosition = 'center_of_mass' | 'bounding_box' | 'origin'
 
+/**
+ * A model break view: hides the band of a long model between two parallel
+ * planes and closes the rest up to a gap.
+ */
+export type ModelBreak = {
+  /** Direction the model is shortened along: the planes' normal. */
+  normal: [number, number, number]
+  /** Where the hidden band starts, mm along `normal` from the origin. */
+  start: number
+  /** Where the hidden band ends, mm along `normal` from the origin. */
+  end: number
+  /** Gap drawn between the two sides, mm. */
+  gap?: number
+  line?: ModelBreakLine
+}
+
+/** Shape of the lines at a model break. */
+export type ModelBreakLine = 'straight' | 'zigzag' | 'curved' | 'jagged'
+
 /** Model display styles. */
 export type ModelDisplayStyle = 'shaded_with_edges' | 'shaded' | 'hidden_lines_removed' | 'hidden_lines_visible' | 'wireframe'
 
@@ -4057,6 +4127,9 @@ export type ModelSource = {
   /** Content hash of the file when it was last loaded. */
   hash?: string | null
 }
+
+/** How smooth edges between tangent faces are drawn. */
+export type ModelTangentEdges = 'visible' | 'phantom' | 'removed'
 
 /** Material condition and other modifiers. */
 export type Modifier =
@@ -4732,6 +4805,45 @@ export type ScaleAbout =
     coordinate_system: Ref
   }
 
+/** A scene: background, environment lighting and floor. */
+export type Scene = {
+  name: string
+  background: SceneBackground
+  /** Built-in environment by name (`studio`, `warehouse`, `outdoor`, ...). */
+  environment: string
+  environment_intensity?: number
+  /** Radians about the up axis. */
+  environment_rotation?: number
+  floor?: boolean
+  /** Gap below the model, mm. */
+  floor_offset?: number
+  /** Floor reflectivity 0–1. */
+  floor_reflectivity?: number
+  floor_shadows?: boolean
+}
+
+/** What fills the view behind the model. */
+export type SceneBackground =
+  | {
+    type: 'none'
+  }
+  | {
+    type: 'color'
+    color: [number, number, number]
+  }
+  | {
+    type: 'gradient'
+    top: [number, number, number]
+    bottom: [number, number, number]
+  }
+  | {
+    type: 'image'
+    image: TextureRef
+  }
+  | {
+    type: 'environment'
+  }
+
 export type SectionKind = 'full' | 'half' | 'aligned'
 
 /** One section plane, by reference or explicit. */
@@ -5097,6 +5209,20 @@ export type Template3d = {
   regions?: Region[]
 }
 
+/**
+ * A texture image: one stored in the document by content hash, or one the
+ * app generates (brushed, knurled, checker, ...), which costs no file size.
+ */
+export type TextureRef =
+  | {
+    type: 'stored'
+    id: string
+  }
+  | {
+    type: 'builtin'
+    name: string
+  }
+
 /** Which side of a surface a thickness or cut goes. */
 export type ThickenSide = 'side1' | 'side2' | 'both'
 
@@ -5275,6 +5401,23 @@ export type ViewKind =
 export type ViewRef = {
   view: number
   entity: CompRef
+}
+
+/** How the graphics area is divided. */
+export type ViewportLayout = 'single' | 'four' | 'two_horizontal' | 'two_vertical'
+
+/** The document's viewports. */
+export type Viewports = {
+  layout?: ViewportLayout
+  /** Orthographic viewports of the four-view layout pan and zoom together. */
+  linked?: boolean
+}
+
+/** A camera pose at a time in a walk-through. */
+export type WalkKey = {
+  /** Seconds from the start. */
+  time: number
+  pose: CameraPose
 }
 
 export type Warning = {
@@ -5596,6 +5739,287 @@ export interface ToolArgs {
     ids: number[]
     /** `full` returns the untrimmed result; the default `summary` omits bulky snapshot fields. */
     detail?: 'summary' | 'full'
+  }
+  /** Every display setting of the open part or assembly: scene, lights in use, cameras, named views, 3D views, snapshots, walks, section view, hidden types, tangent edges, body or component styles, render settings, viewports and model break. Read it before changing one. */
+  get_display: {
+    /** `full` returns the untrimmed result; the default `summary` omits bulky snapshot fields. */
+    detail?: 'summary' | 'full'
+    /** Include the PNG thumbnails of 3D views and snapshots. */
+    thumbnails?: boolean
+  }
+  /** The built-in scenes, the environment names a scene can light the model with, and the default lights. */
+  scene_library: {
+    /** `full` returns the untrimmed result; the default `summary` omits bulky snapshot fields. */
+    detail?: 'summary' | 'full'
+  }
+  /** Set the scene: background, environment lighting and floor. Give a built-in scene's name, a whole scene, or `scene: null` for the app's own background. An image background uses a stored or built-in texture. Never rebuilds. */
+  set_scene: {
+    /** `full` returns the untrimmed result; the default `summary` omits bulky snapshot fields. */
+    detail?: 'summary' | 'full'
+    /** A built-in scene's name, from `display.scene.library`. */
+    library?: string | null
+    /** The whole scene, or null to go back to the app's own background. */
+    scene?: Scene | null
+  }
+  /** Add an ambient, directional, point, spot or sun light. `display` and `render` switch it on in the viewport and in renders. A sun light takes a place (degrees), local time and UTC offset; model up is +Y and north is -Z. Returns its ID as `created`. The first change keeps the three default lights as the document's own. */
+  add_light: {
+    kind: LightKind
+    /** Red, green and blue, 0–1; white when omitted. */
+    color?: [number, number, number] | null
+    /** `full` returns the untrimmed result; the default `summary` omits bulky snapshot fields. */
+    detail?: 'summary' | 'full'
+    /** On in the viewport; on when omitted. */
+    display?: boolean | null
+    /** 1 when omitted. */
+    intensity?: number | null
+    /** Defaults to the light's type and a number. */
+    name?: string | null
+    /** On in renders; on when omitted. */
+    render?: boolean | null
+    shadows?: boolean | null
+  }
+  /** Change a light: name, type and placement, colour, intensity, shadows, or where it is on. Omitted fields stay. IDs are in get_display `lights`. */
+  update_light: {
+    id: number
+    color?: [number, number, number] | null
+    /** `full` returns the untrimmed result; the default `summary` omits bulky snapshot fields. */
+    detail?: 'summary' | 'full'
+    display?: boolean | null
+    intensity?: number | null
+    /** Replaces the type with its position, direction or place. */
+    kind?: LightKind | null
+    name?: string | null
+    render?: boolean | null
+    shadows?: boolean | null
+  }
+  /** Delete lights by ID. The default lights can be deleted too. */
+  delete_lights: {
+    ids: number[]
+    /** `full` returns the untrimmed result; the default `summary` omits bulky snapshot fields. */
+    detail?: 'summary' | 'full'
+  }
+  /** Add a camera with a position, target, up direction, field of view (radians) and roll, to view or render through. Returns its ID as `created`. */
+  add_camera: {
+    pose: CameraPose
+    /** `full` returns the untrimmed result; the default `summary` omits bulky snapshot fields. */
+    detail?: 'summary' | 'full'
+    /** Locked cameras can't be moved. */
+    locked?: boolean
+    /** Defaults to "Camera N". */
+    name?: string | null
+    /** Roll about the line of sight, radians. */
+    roll?: number
+  }
+  /** Move, roll, rename, lock or unlock a camera. A locked camera only moves in a call that sets `locked: false`. */
+  update_camera: {
+    id: number
+    /** `full` returns the untrimmed result; the default `summary` omits bulky snapshot fields. */
+    detail?: 'summary' | 'full'
+    locked?: boolean | null
+    name?: string | null
+    pose?: CameraPose | null
+    roll?: number | null
+  }
+  /** Delete cameras by ID. Renders through a deleted camera go back to the current view. */
+  delete_cameras: {
+    ids: number[]
+    /** `full` returns the untrimmed result; the default `summary` omits bulky snapshot fields. */
+    detail?: 'summary' | 'full'
+  }
+  /** Save an orientation, with an optional section view, under a name not in use, for the orientation dialog. */
+  add_named_view: {
+    /** Must not be taken by another named view. */
+    name: string
+    pose: CameraPose
+    /** `full` returns the untrimmed result; the default `summary` omits bulky snapshot fields. */
+    detail?: 'summary' | 'full'
+    section?: SectionView | null
+  }
+  /** Rename a named view, or replace its orientation or section (null removes the section). */
+  update_named_view: {
+    /** The view to change. */
+    name: string
+    /** `full` returns the untrimmed result; the default `summary` omits bulky snapshot fields. */
+    detail?: 'summary' | 'full'
+    new_name?: string | null
+    pose?: CameraPose | null
+    /** null removes the section. */
+    section?: SectionView | null
+  }
+  /** Delete named views. */
+  delete_named_views: {
+    names: string[]
+    /** `full` returns the untrimmed result; the default `summary` omits bulky snapshot fields. */
+    detail?: 'summary' | 'full'
+  }
+  /** Save a display state: orientation, display style, hidden bodies and section view. Returns its ID as `created`. For model-based definition use add_3d_view. */
+  add_snapshot: {
+    pose: CameraPose
+    /** `full` returns the untrimmed result; the default `summary` omits bulky snapshot fields. */
+    detail?: 'summary' | 'full'
+    /** Bodies hidden in it. */
+    hidden?: string[]
+    /** Defaults to "Snapshot N". */
+    name?: string | null
+    section?: SectionView | null
+    style?: ModelDisplayStyle
+    /** PNG thumbnail, base64. */
+    thumbnail?: string | null
+  }
+  /** Rename a snapshot or replace what it shows. Omitted fields stay; null removes the section. */
+  update_snapshot: {
+    id: number
+    /** `full` returns the untrimmed result; the default `summary` omits bulky snapshot fields. */
+    detail?: 'summary' | 'full'
+    hidden?: string[] | null
+    name?: string | null
+    pose?: CameraPose | null
+    /** null removes the section. */
+    section?: SectionView | null
+    style?: ModelDisplayStyle | null
+    thumbnail?: string | null
+  }
+  /** Delete snapshots by ID. */
+  delete_snapshots: {
+    ids: number[]
+    /** `full` returns the untrimmed result; the default `summary` omits bulky snapshot fields. */
+    detail?: 'summary' | 'full'
+  }
+  /** Save a walk-through path: camera poses at increasing times in seconds, played back in the viewport. */
+  add_walk: {
+    /** At least two, in increasing time order. */
+    keys: WalkKey[]
+    /** `full` returns the untrimmed result; the default `summary` omits bulky snapshot fields. */
+    detail?: 'summary' | 'full'
+    /** Must not be taken by another walk; defaults to "Walk N". */
+    name?: string | null
+  }
+  /** Rename a walk or replace its poses. */
+  update_walk: {
+    /** The walk to change. */
+    name: string
+    /** `full` returns the untrimmed result; the default `summary` omits bulky snapshot fields. */
+    detail?: 'summary' | 'full'
+    keys?: WalkKey[] | null
+    new_name?: string | null
+  }
+  /** Delete walks by name. */
+  delete_walks: {
+    names: string[]
+    /** `full` returns the untrimmed result; the default `summary` omits bulky snapshot fields. */
+    detail?: 'summary' | 'full'
+  }
+  /** Cut the displayed model open with up to three planes (a plane or planar face reference, or an origin and normal, each with offset, rotations and flip) or a box zone. Display only: the model keeps its geometry. `exclude` leaves bodies uncut. */
+  set_section_view: {
+    section: SectionView
+    /** `full` returns the untrimmed result; the default `summary` omits bulky snapshot fields. */
+    detail?: 'summary' | 'full'
+  }
+  /** Stop showing the section view. */
+  clear_section_view: {
+    /** `full` returns the untrimmed result; the default `summary` omits bulky snapshot fields. */
+    detail?: 'summary' | 'full'
+  }
+  /** Change display options: which entity types are hidden (or `all`), tangent edges (visible, phantom, removed), realistic or cartoon display, perspective, and the viewport layout. Omitted options stay. */
+  set_display_options: {
+    /** Banded shading with outlines. Turning it on turns realistic off. */
+    cartoon?: boolean | null
+    /** `full` returns the untrimmed result; the default `summary` omits bulky snapshot fields. */
+    detail?: 'summary' | 'full'
+    hidden_types?: HiddenTypesPatch | null
+    /** Perspective instead of orthographic projection. */
+    perspective?: boolean | null
+    /** Shadows and ambient occlusion. Turning it on turns cartoon off. */
+    realistic?: boolean | null
+    tangent_edges?: ModelTangentEdges | null
+    viewports?: Viewports | null
+  }
+  /** Show a long model with the band between two parallel planes hidden and the rest closed up to a gap. `start` and `end` are mm along `normal` from the origin. null removes it. Display only. */
+  set_model_break: {
+    /** `full` returns the untrimmed result; the default `summary` omits bulky snapshot fields. */
+    detail?: 'summary' | 'full'
+    /** The break, or null to remove it. */
+    model_break?: ModelBreak | null
+  }
+  /** Redefine the front view; the other standard views follow it. null goes back to the model's own axes. */
+  set_front_view: {
+    /** `full` returns the untrimmed result; the default `summary` omits bulky snapshot fields. */
+    detail?: 'summary' | 'full'
+    /**
+     * The orientation that becomes the front view, or null for the model's
+     * own axes.
+     */
+    pose?: CameraPose | null
+  }
+  /** Give bodies of a part their own display style, over the view's; null follows the view again. */
+  set_body_style: {
+    bodies: string[]
+    /** `full` returns the untrimmed result; the default `summary` omits bulky snapshot fields. */
+    detail?: 'summary' | 'full'
+    /** null follows the view's style again. */
+    style?: ModelDisplayStyle | null
+  }
+  /** Give a component of an assembly its own display style, over the view's; null follows the view again. A subassembly's style applies to its components without one. */
+  set_component_style: {
+    /** Instance keys from the top, as in the component tree's `key`. */
+    component: string[]
+    /** `full` returns the untrimmed result; the default `summary` omits bulky snapshot fields. */
+    detail?: 'summary' | 'full'
+    /** null follows the view's style again. */
+    style?: ModelDisplayStyle | null
+  }
+  /** Change the render settings the desktop renders with: size, samples, time limit, denoise, bounces, DPI, camera and format (png, jpeg, tiff, bmp). Omitted settings stay. The core stores them; only the desktop produces images. */
+  set_render: {
+    /** Light bounces, 1 to 64. */
+    bounces?: number | null
+    /** Camera ID to render through; null for the current view. */
+    camera?: number | null
+    denoise?: boolean | null
+    /** `full` returns the untrimmed result; the default `summary` omits bulky snapshot fields. */
+    detail?: 'summary' | 'full'
+    dpi?: number | null
+    /** `png`, `jpeg`, `tiff` or `bmp`. */
+    format?: string | null
+    /** Pixels. */
+    height?: number | null
+    /** Path-tracing samples per pixel. */
+    samples?: number | null
+    /** Seconds, 0 for no limit. */
+    time_limit?: number | null
+    /** Pixels. */
+    width?: number | null
+  }
+  /** Where the sun is at a place and local time: elevation and azimuth (clockwise from north) in radians, and the direction toward it in model axes (+Y up, -Z north, +X east), null below the horizon. */
+  sun_position: {
+    /** Degrees, north positive. */
+    latitude: number
+    /** Degrees, east positive. */
+    longitude: number
+    /** Local date and time, `YYYY-MM-DDTHH:MM`. */
+    time: string
+    /** `full` returns the untrimmed result; the default `summary` omits bulky snapshot fields. */
+    detail?: 'summary' | 'full'
+    /** Hours from UTC, daylight saving included. */
+    utc_offset?: number
+  }
+  /** The sun through one day at a place, for solar access studies: samples every `step` minutes, sunrise, sunset and minutes of daylight. */
+  sun_path: {
+    /** Degrees, north positive. */
+    latitude: number
+    /** Degrees, east positive. */
+    longitude: number
+    /** Local date, `YYYY-MM-DD`. */
+    date: string
+    /** `full` returns the untrimmed result; the default `summary` omits bulky snapshot fields. */
+    detail?: 'summary' | 'full'
+    /** First sample's local time, `HH:MM`; midnight when omitted. */
+    from?: string | null
+    /** Minutes between samples, 1 to 240; 30 when omitted. */
+    step?: number | null
+    /** Samples stop at this local time, `HH:MM`; 23:59 when omitted. */
+    to?: string | null
+    /** Hours from UTC, daylight saving included. */
+    utc_offset?: number
   }
   /** Publish the open part or assembly as a 3D PDF: the model with its appearances, its PMI as 3D markup and one named view per 3D view (those marked for publishing, or front, top and isometric when there are none), laid out by a template with view buttons, the BOM, notes, properties and title fields. Optionally attaches the model as STEP AP242. Readers without 3D show a picture of the opening view. `skipped` lists what the PDF can't carry. */
   publish_3d_pdf: {
@@ -6617,6 +7041,34 @@ export const TOOL_METHODS = {
   update_3d_view: 'display.view3d.update',
   delete_3d_views: 'display.view3d.delete',
   reorder_3d_views: 'display.view3d.reorder',
+  get_display: 'display.get',
+  scene_library: 'display.scene.library',
+  set_scene: 'display.scene.set',
+  add_light: 'display.light.add',
+  update_light: 'display.light.update',
+  delete_lights: 'display.light.delete',
+  add_camera: 'display.camera.add',
+  update_camera: 'display.camera.update',
+  delete_cameras: 'display.camera.delete',
+  add_named_view: 'display.named_view.add',
+  update_named_view: 'display.named_view.update',
+  delete_named_views: 'display.named_view.delete',
+  add_snapshot: 'display.snapshot.add',
+  update_snapshot: 'display.snapshot.update',
+  delete_snapshots: 'display.snapshot.delete',
+  add_walk: 'display.walk.add',
+  update_walk: 'display.walk.update',
+  delete_walks: 'display.walk.delete',
+  set_section_view: 'display.section.set',
+  clear_section_view: 'display.section.clear',
+  set_display_options: 'display.options.set',
+  set_model_break: 'display.model_break.set',
+  set_front_view: 'display.front.set',
+  set_body_style: 'display.body_style.set',
+  set_component_style: 'display.component_style.set',
+  set_render: 'display.render.set',
+  sun_position: 'display.sun',
+  sun_path: 'display.sun.path',
   publish_3d_pdf: 'publish.pdf',
   pdf_templates: 'publish.templates',
   read_pdf_template: 'publish.template.read',
@@ -6744,6 +7196,34 @@ export const TOOL_EXAMPLES: { [K in ToolName]: ToolArgs[K][] } = {
   update_3d_view: [{"id":1,"name":"Datums"}, {"annotation_view":null,"annotations":[5],"id":1}],
   delete_3d_views: [{"ids":[1]}],
   reorder_3d_views: [{"ids":[1]}],
+  get_display: [{}],
+  scene_library: [{}],
+  set_scene: [{"library":"Outdoor"}, {"scene":{"background":{"color":[0.9,0.9,0.95],"type":"color"},"environment":"soft_box","floor_reflectivity":0.3,"name":"Mine"}}, {"scene":null}],
+  add_light: [{"intensity":2,"kind":{"position":[50,100,50],"type":"point"},"shadows":true}, {"kind":{"latitude":40,"longitude":-105,"time":"2026-06-21T15:00","type":"sun","utc_offset":-6},"name":"Sun"}],
+  update_light: [{"color":[1,0.9,0.8],"id":2,"intensity":0.5}],
+  delete_lights: [{"ids":[3]}],
+  add_camera: [{"name":"Hero","pose":{"fov":0.8,"position":[0,0,200],"target":[0,0,0],"up":[0,1,0]}}],
+  update_camera: [{"id":1,"locked":true,"roll":0.1}],
+  delete_cameras: [{"ids":[1]}],
+  add_named_view: [{"name":"Underside","pose":{"height":120,"position":[150,-150,150],"target":[0,0,0],"up":[0,0,1]}}],
+  update_named_view: [{"name":"Saved","new_name":"Underside"}],
+  delete_named_views: [{"names":["Saved"]}],
+  add_snapshot: [{"pose":{"height":120,"position":[150,-150,150],"target":[0,0,0],"up":[0,0,1]},"style":"shaded"}],
+  update_snapshot: [{"id":1,"name":"Before"}],
+  delete_snapshots: [{"ids":[1]}],
+  add_walk: [{"keys":[{"pose":{"fov":0.8,"position":[0,0,200],"target":[0,0,0],"up":[0,1,0]},"time":0},{"pose":{"fov":0.8,"position":[200,0,0],"target":[0,0,0],"up":[0,1,0]},"time":4}],"name":"Around"}],
+  update_walk: [{"name":"Walk 1","new_name":"Around"}],
+  delete_walks: [{"names":["Walk 1"]}],
+  set_section_view: [{"section":{"planes":[{"offset":2,"reference":{"type":"front_plane"}}]}}, {"section":{"cap_color":[0.8,0.2,0.2],"zonal":[[0,0,0],[30,20,5]]}}],
+  clear_section_view: [{}],
+  set_display_options: [{"hidden_types":{"planes":true,"sketches":true},"tangent_edges":"phantom"}, {"perspective":true,"realistic":true,"viewports":{"layout":"four","linked":true}}],
+  set_model_break: [{"model_break":{"end":45,"gap":4,"line":"zigzag","normal":[1,0,0],"start":15}}, {"model_break":null}],
+  set_front_view: [{"pose":{"position":[200,0,0],"target":[0,0,0],"up":[0,1,0]}}, {"pose":null}],
+  set_body_style: [{"bodies":["b2:17a163b7910805aa"],"style":"wireframe"}],
+  set_component_style: [{"component":["2"],"style":"wireframe"}],
+  set_render: [{"format":"jpeg","height":720,"samples":128,"width":1280}],
+  sun_position: [{"latitude":40,"longitude":-105,"time":"2026-06-21T13:00","utc_offset":-6}],
+  sun_path: [{"date":"2026-06-21","from":"05:00","latitude":40,"longitude":-105,"step":60,"to":"21:00","utc_offset":-6}],
   publish_3d_pdf: [{"notes":["BREAK ALL SHARP EDGES"],"path":"part.pdf"}, {"attach_step":true,"path":"part.pdf","template":"Model, views and notes"}],
   pdf_templates: [{}],
   read_pdf_template: [{"path":"template.oft3d"}],

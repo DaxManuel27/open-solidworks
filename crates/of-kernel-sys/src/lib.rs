@@ -522,6 +522,8 @@ pub mod ffi {
         fn entity_report(s: &Shape) -> Result<Vec<f64>>;
         /// Per edge: 1 convex, -1 concave, 0 tangent or free.
         fn edge_convexity(s: &Shape) -> Result<Vec<i8>>;
+        /// Per edge: 0 sharp or free, 1 between tangent faces, 2 a smooth seam.
+        fn edge_smoothness(s: &Shape) -> Result<Vec<u8>>;
         /// Repair faces, wires and edges at a precision.
         fn fix_shape(s: &Shape, precision: f64) -> Result<UniquePtr<Shape>>;
         fn mass_props(s: &Shape) -> Result<MassProps>;

@@ -143,7 +143,7 @@ impl AsmSession {
         &self.asm.doc
     }
 
-    fn checkpoint(&mut self) {
+    pub(crate) fn checkpoint(&mut self) {
         self.undo.push(self.asm.doc.clone());
         if self.undo.len() > UNDO_LIMIT {
             self.undo.remove(0);
@@ -187,14 +187,7 @@ impl AsmSession {
 
     fn handle_inner(&mut self, method: &str, params: Value) -> R {
         if method.starts_with("display.") {
-            let (display, created) = crate::display::apply(&self.asm.doc.display, method, params)?;
-            self.checkpoint();
-            self.asm.doc.display = display;
-            let mut v = self.snapshot();
-            if let Some(id) = created {
-                v["created"] = json!(id);
-            }
-            return Ok(v);
+            return self.display_request(method, params);
         }
         match method {
             "doc.info" | "asm.info" => self.full(),
@@ -219,9 +212,14 @@ impl AsmSession {
                     (&mut self.redo, &mut self.undo)
                 };
                 if let Some(doc) = from.pop() {
+                    let display =
+                        crate::display::only_assembly_display_differs(&self.asm.doc, &doc);
                     to.push(self.asm.doc.clone());
                     self.asm.doc = doc;
                     self.dirty = true;
+                    if display {
+                        return Ok(self.snapshot());
+                    }
                     self.asm.solve(&[], true);
                 }
                 self.full()
@@ -1496,7 +1494,7 @@ impl AsmSession {
         Value::Array(out)
     }
 
-    fn snapshot(&mut self) -> Value {
+    pub(crate) fn snapshot(&mut self) -> Value {
         let d = self.asm.diagnostics.clone();
         let doc = self.asm.doc.clone();
         let mates: Vec<Value> = doc
@@ -1554,7 +1552,7 @@ impl AsmSession {
                     "text_height": doc.pmi.settings.text_height.unwrap_or(3.0),
                 })
             },
-            "display": doc.display,
+            "display": crate::display::assembly_view(&doc),
             "diagnostics": {
                 "solved": d.solved,
                 "free": d.free,
