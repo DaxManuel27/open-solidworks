@@ -4,9 +4,11 @@ import { appearances, componentLooks, textureMapping } from './visuals/appearanc
 import { appearanceExport } from './visuals/export.mjs'
 import { navigation } from './visuals/navigation.mjs'
 import { coveredLines, displayStyles } from './visuals/styles.mjs'
+import { viewTools } from './visuals/view-tools.mjs'
 
 const SCENARIOS = {
   navigation,
+  viewTools,
   displayStyles,
   coveredLines,
   appearanceExport,

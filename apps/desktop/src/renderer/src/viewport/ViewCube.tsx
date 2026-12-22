@@ -21,15 +21,19 @@ function textMatrix(r: CubeRegion, turn: THREE.Quaternion): string {
   return `matrix(${[x.x, -x.y, y.x, -y.y, o.x, -o.y].map((v) => (v * SCALE).toFixed(3)).join(' ')})`
 }
 
+const relative = (view: ViewCamera) => view.standardFrame.clone().invert().multiply(view.quaternion)
+
 export function ViewCube({ view }: { view: ViewCamera }) {
-  const [orientation, setOrientation] = useState(() => view.quaternion.clone())
+  // The view as it is turned from the front view, which the document may redefine.
+  const [orientation, setOrientation] = useState(() => relative(view))
   useEffect(() => {
     let frame = 0
     const update = () => {
       if (frame) return
       frame = requestAnimationFrame(() => {
         frame = 0
-        setOrientation((q) => (q.equals(view.quaternion) ? q : view.quaternion.clone()))
+        const now = relative(view)
+        setOrientation((q) => (q.equals(now) ? q : now))
       })
     }
     update()
