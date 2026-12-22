@@ -188,11 +188,11 @@ export const isColor = (name, c, what) => {
   const others = [0, 1, 2].filter((i) => i !== k).map((i) => c[i])
   assert.ok(c[k] > 60 && c[k] > 1.6 * Math.max(...others), `${what} is ${name}: ${c}`)
 }
-const isGrey = (c, what) =>
+export const isGrey = (c, what) =>
   assert.ok(Math.max(...c.slice(0, 3)) - Math.min(...c.slice(0, 3)) < 30, `${what} is grey: ${c}`)
 
 /** Off the model, so that nothing is highlighted under the cursor. */
-const leave = async ({ canvas, input, frame }) => {
+export const leave = async ({ canvas, input, frame }) => {
   input('mouseMove', canvas.x + 4, canvas.y + canvas.h / 2)
   await frame()
 }

@@ -1,6 +1,7 @@
 // Phase 7 desktop smoke: how the model is viewed. Each scenario lives in
 // scripts/visuals; OPENFORGE_SMOKE_VISUALS picks some of them by name.
 import { appearances, componentLooks, textureMapping } from './visuals/appearances.mjs'
+import { displayTab, displayTabAssembly } from './visuals/display-tab.mjs'
 import { appearanceExport } from './visuals/export.mjs'
 import { materialLifetime } from './visuals/lifetime.mjs'
 import { navigation } from './visuals/navigation.mjs'
@@ -15,6 +16,8 @@ const SCENARIOS = {
   appearances,
   componentLooks,
   materialLifetime,
+  displayTab,
+  displayTabAssembly,
 }
 
 export async function visualsSmoke(context) {

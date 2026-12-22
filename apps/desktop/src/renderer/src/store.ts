@@ -85,6 +85,8 @@ export type PanelType =
   | 'annotation_view'
   | 'publish_3d_pdf'
   | 'pdf_template'
+  | 'appearance'
+  | 'decal'
   | 'undercut_analysis'
   | 'deviation_analysis'
   | 'compare_bodies'
@@ -363,8 +365,11 @@ export interface FacetSelection {
 interface Actions {
   init(): Promise<void>
   run(method: string, params?: unknown): Promise<Snapshot | null>
-  /** Run a `display.*` edit. Unlike `run`, an open panel keeps its preview. */
-  editDisplay(method: string, params: unknown): Promise<void>
+  /**
+   * Run a `display.*` or `appearance.*` edit. Unlike `run`, an open panel keeps its preview.
+   * Null when it failed, which has been said.
+   */
+  editDisplay(method: string, params: unknown): Promise<Snapshot | AsmSnapshot | null>
   toast(text: string, kind?: Toast['kind']): void
   dismiss(id: number): void
   setView(name: ViewName): void
@@ -618,15 +623,17 @@ export const useStore = create<State & Actions>((set, get) => ({
   async editDisplay(method, params) {
     try {
       const r = await call<Snapshot | AsmSnapshot>(method, params)
-      if (r.revision < (get().snapshot?.revision ?? -1)) return
+      if (r.revision < (get().snapshot?.revision ?? -1)) return r
       if ((r as AsmSnapshot).kind === 'assembly') get().adoptAssembly(r as AsmSnapshot)
       else {
         set({ snapshot: r as Snapshot })
         const title = `${fileName(r.path)}${r.dirty ? ' •' : ''} — OpenForge`
         window.openforge.setDocState(title, r.dirty, r.path)
       }
+      return r
     } catch (e) {
       get().toast((e as Error).message)
+      return null
     }
   },
 
@@ -829,7 +836,7 @@ export const useStore = create<State & Actions>((set, get) => ({
     ++previewSequence
     const editing = get().panel?.editing
     set({ panel: null, previewScene: null, previewError: null, highlights: [], pickTarget: null })
-    if (!get().drawing) await call('feature.preview', { feature: null })
+    if (!get().drawing && !get().assembly) await call('feature.preview', { feature: null })
     if (editing !== undefined && !get().drawing) await get().run('edit.end')
   },
 

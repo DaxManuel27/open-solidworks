@@ -4,6 +4,8 @@ import { AssemblyTree } from './AssemblyTree'
 import { CommandManager, SKETCH_KEYS, beginSketch } from './CommandManager'
 import { CoreProgress } from './CoreProgress'
 import { ViewsStrip } from './ViewsStrip'
+import { AppearanceDrop } from './display/AppearanceDrop'
+import { DisplayTab } from './display/DisplayTab'
 import { DrawingTree } from './drawing/DrawingTree'
 import { SheetCanvas } from './drawing/SheetCanvas'
 import { SheetTabs } from './drawing/SheetTabs'
@@ -94,22 +96,37 @@ function isTyping(e: KeyboardEvent): boolean {
   return t.tagName === 'INPUT' || t.tagName === 'SELECT' || t.tagName === 'TEXTAREA'
 }
 
-/** The part sidebar's manager tabs: the feature tree and the PMI tree. */
-function PartManager() {
-  const tab = useStore((s) => s.sidebar)
+/** The sidebar's manager tabs: the model's tree, a part's PMI tree, and what it looks like. */
+function Manager() {
+  const assembly = useStore((s) => !!s.assembly)
+  const chosen = useStore((s) => s.sidebar)
+  const tab = assembly && chosen === 'pmi' ? 'features' : chosen
   const setTab = useStore((s) => s.setSidebar)
   const count = useStore((s) => s.snapshot?.pmi?.annotations.length ?? 0)
   return (
     <div className="manager">
       <div className="manager-tabs" role="tablist">
         <button role="tab" aria-selected={tab === 'features'} onClick={() => setTab('features')}>
-          Features
+          {assembly ? 'Components' : 'Features'}
         </button>
-        <button role="tab" aria-selected={tab === 'pmi'} onClick={() => setTab('pmi')}>
-          PMI{count ? ` (${count})` : ''}
+        {!assembly && (
+          <button role="tab" aria-selected={tab === 'pmi'} onClick={() => setTab('pmi')}>
+            PMI{count ? ` (${count})` : ''}
+          </button>
+        )}
+        <button role="tab" aria-selected={tab === 'display'} onClick={() => setTab('display')}>
+          Display
         </button>
       </div>
-      {tab === 'pmi' ? <PmiTree /> : <FeatureTree />}
+      {tab === 'display' ? (
+        <DisplayTab />
+      ) : tab === 'pmi' ? (
+        <PmiTree />
+      ) : assembly ? (
+        <AssemblyTree />
+      ) : (
+        <FeatureTree />
+      )}
     </div>
   )
 }
@@ -216,10 +233,8 @@ export function App() {
             <PanelHost panel={panel} />
           ) : drawing ? (
             <DrawingTree />
-          ) : assembly ? (
-            <AssemblyTree />
           ) : (
-            <PartManager />
+            <Manager />
           )}
         </aside>
         {drawing ? (
@@ -232,6 +247,7 @@ export function App() {
             <Viewport />
             <HeadsUpToolbar />
             <ViewsStrip />
+            <AppearanceDrop />
           </div>
         )}
         <Assistant />
