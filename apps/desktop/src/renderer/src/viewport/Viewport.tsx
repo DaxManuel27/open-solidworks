@@ -84,6 +84,8 @@ interface ComponentDrag {
   /** Axis parameter or angle at start. */
   t0: number
   moved: boolean
+  /** The motion last asked for. */
+  last?: Record<string, unknown>
 }
 
 export function Viewport() {
@@ -148,7 +150,7 @@ export function Viewport() {
       askValue,
       convertAt: (x, y) => {
         // A picked face converts all of its boundary loops; edges win near a boundary.
-        const p = engine.pick(x, y, ['edge', 'face'])
+        const p = engine.pick(x, y, ['edge', 'face'], true)
         if (p?.kind !== 'edge' && p?.kind !== 'face') return
         void call<{ ref: Ref }>('select.ref', { kind: p.kind, index: p.index }).then((r) =>
           useStore.getState().sketchEdit({ op: 'convert', refs: [r.ref] }),
@@ -587,10 +589,12 @@ export function Viewport() {
         const s = useStore.getState()
         if (!drag.moved) {
           drag.moved = true
-          void s.asmMove(drag.key, dragMotion(drag, e), 'start', collision())
+          drag.last = dragMotion(drag, e)
+          void s.asmMove(drag.key, drag.last, 'start', collision())
           return
         }
-        void s.asmMove(drag.key, dragMotion(drag, e), 'move', collision())
+        drag.last = dragMotion(drag, e)
+        void s.asmMove(drag.key, drag.last, 'move', collision())
         return
       }
       if (spatialOwns) {
@@ -624,14 +628,15 @@ export function Viewport() {
             'edge',
             'face',
           ]) as ('vertex' | 'edge' | 'face')[]
-          const p = asmRef.current?.pick(x, y, kinds.length ? kinds : ['face']) ?? null
+          const p = asmRef.current?.pick(x, y, kinds.length ? kinds : ['face'], !!target) ?? null
           setAsmHover((h) => (JSON.stringify(h) === JSON.stringify(p) ? h : p))
           return
         }
         const kinds = sketcher.active
           ? (['edge'] as PickKind[])
           : (useStore.getState().pickTarget?.kinds ?? DEFAULT_KINDS)
-        const p = engine.pick(x, y, kinds)
+        const asked = sketcher.active || !!useStore.getState().pickTarget
+        const p = engine.pick(x, y, kinds, asked)
         setHover((h) => (JSON.stringify(h) === JSON.stringify(p) ? h : p))
       })
     }
@@ -703,7 +708,12 @@ export function Viewport() {
           'edge',
           'face',
         ]) as ('vertex' | 'edge' | 'face')[]
-        const p = asmRef.current?.pick(e.clientX, e.clientY, kinds.length ? kinds : ['face'])
+        const p = asmRef.current?.pick(
+          e.clientX,
+          e.clientY,
+          kinds.length ? kinds : ['face'],
+          !!target,
+        )
         if (p) {
           void s.asmPick(p, additive)
           return
@@ -732,15 +742,23 @@ export function Viewport() {
           return
         }
       }
-      const kinds = useStore.getState().pickTarget?.kinds ?? DEFAULT_KINDS
-      const p = engine.pick(e.clientX, e.clientY, kinds)
+      const target = useStore.getState().pickTarget
+      const p = engine.pick(e.clientX, e.clientY, target?.kinds ?? DEFAULT_KINDS, !!target)
       if (p) void useStore.getState().pick(p, additive)
       else if (!useStore.getState().pickTarget) useStore.getState().clearSelection()
     }
 
-    // The release will never come: let go of the view.
+    // The release will never come: let go of everything. A component stays
+    // where it was last dragged to, as one step to undo.
     const onCancel = () => {
       navTools.endDrag()
+      if (noteDrag) engine.moveAnnotation(noteDrag.id, null)
+      if (handle) void useStore.getState().preview(null)
+      if (drag?.last) void useStore.getState().asmMove(drag.key, drag.last, 'end', collision())
+      if (spatialOwns) spatial.onCancel()
+      if (sketchOwns) sketcher.release()
+      noteDrag = handle = drag = null
+      painting = spatialOwns = sketchOwns = false
       nav = null
       down = null
     }

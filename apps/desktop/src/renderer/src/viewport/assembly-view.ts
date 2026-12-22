@@ -7,7 +7,7 @@ import type { AsmInstance, AsmScene, DisplaySettings, Kind, MeshPayload } from '
 import { decodeF32, decodeU32 } from '../protocol'
 import type { AsmMarks, AsmPick } from '../store'
 import { DEFAULT_STYLE, typeShown } from './display-state'
-import { componentStyle, isLineStyle, seesThrough } from './edge-lines'
+import { componentStyle, everDrawn, isLineStyle, lineOfSight } from './edge-lines'
 import { BEHIND, COLORS, type Engine, axisLines } from './engine'
 import type { Topology } from './entity-geometry'
 import {
@@ -42,9 +42,18 @@ interface Placed {
   mesh: THREE.Mesh
   /** Lines and hiding faces, in the component's style. */
   lines: THREE.Group
+  /** Temporary axes, while shown. */
+  axes: THREE.Object3D | null
   style: ModelDisplayStyle
   material: THREE.MeshStandardMaterial
   derived: boolean
+}
+
+interface SurfaceHit {
+  placed: Placed
+  face: number
+  point: THREE.Vector3
+  local: THREE.Vector3
 }
 
 export interface AsmHighlights {
@@ -144,7 +153,9 @@ export class AssemblyView {
 
   private disposeGroup(g: THREE.Group): void {
     g.traverse((o) => {
-      ;(o as THREE.Mesh).geometry?.dispose()
+      const { geometry, material } = o as Partial<THREE.Mesh>
+      geometry?.dispose()
+      for (const m of [material ?? []].flat()) m.dispose()
     })
     g.clear()
   }
@@ -198,6 +209,7 @@ export class AssemblyView {
         matrix,
         mesh,
         lines,
+        axes: null,
         style: componentStyle(inst.key, this.componentStyles, this.style),
         material,
         derived: inst.derived !== null,
@@ -205,6 +217,7 @@ export class AssemblyView {
       this.placed.push(placed)
       this.drawLines(placed)
     }
+    this.evictStyles()
     this.placeAxes()
     this.disposeGroup(this.lines)
     for (const [a, b] of scene.explode_lines) {
@@ -238,6 +251,7 @@ export class AssemblyView {
       this.drawLines(p)
       changed = true
     }
+    if (changed) this.evictStyles()
     const showAxes = typeShown(display, 'temporary_axes')
     if (showAxes !== this.showAxes) {
       this.showAxes = showAxes
@@ -263,12 +277,29 @@ export class AssemblyView {
     p.lines.add(...passObjects(g, this.engine.lineMaterials))
   }
 
+  /** Free the lines of styles no component is shown in any more. */
+  private evictStyles(): void {
+    const used = new Map<PartGeometry, Set<ModelDisplayStyle>>()
+    for (const p of this.placed) used.set(p.part, (used.get(p.part) ?? new Set()).add(p.style))
+    for (const part of this.parts.values())
+      for (const [style, g] of part.passes)
+        if (!used.get(part)?.has(style)) {
+          disposePasses(g)
+          part.passes.delete(style)
+        }
+  }
+
   private placeAxes(): void {
     this.disposeGroup(this.axes)
+    for (const p of this.placed) p.axes = null
     if (!this.showAxes) return
     for (const p of this.placed) {
       p.part.axes ??= temporaryAxes(p.part.source)
-      if (p.part.axes.length) this.axes.add(axisLines(p.part.axes, this.engine.size, p.matrix))
+      if (!p.part.axes.length) continue
+      p.axes = axisLines(p.part.axes, this.engine.size)
+      p.axes.matrixAutoUpdate = false
+      p.axes.matrix.copy(p.matrix)
+      this.axes.add(p.axes)
     }
   }
 
@@ -283,8 +314,11 @@ export class AssemblyView {
       p.lines.matrix.copy(p.matrix)
       p.mesh.matrixWorldNeedsUpdate = true
       p.lines.matrixWorldNeedsUpdate = true
+      if (p.axes) {
+        p.axes.matrix.copy(p.matrix)
+        p.axes.matrixWorldNeedsUpdate = true
+      }
     }
-    this.placeAxes()
     this.applyHighlights()
   }
 
@@ -399,16 +433,15 @@ export class AssemblyView {
     this.engine.requestRender()
   }
 
-  /** What's under the cursor, preferring vertices, then edges, then faces. */
-  pick(clientX: number, clientY: number, kinds: Kind[]): AsmPick | null {
-    const hit = this.hit(clientX, clientY)
+  /**
+   * What's under the cursor, preferring vertices, then edges, then faces.
+   * Edges that are never drawn, as seams, count only with `undrawn`.
+   */
+  pick(clientX: number, clientY: number, kinds: Kind[], undrawn = false): AsmPick | null {
+    const { hit, see } = this.sightAt(clientX, clientY)
     const rect = this.engine.canvas.getBoundingClientRect()
     const mx = clientX - rect.left
     const my = clientY - rect.top
-    const camDir = this.engine.camera.getWorldDirection(new THREE.Vector3())
-    const depth = (p: THREE.Vector3) => p.clone().sub(this.engine.camera.position).dot(camDir)
-    const tol = this.engine.size * 2e-3 + this.engine.pixel * 2
-    const faceDepth = hit ? depth(hit.point) : Infinity
     // Only the hit component and its neighbours on screen are scanned.
     const candidates = hit
       ? [hit.placed, ...this.placed.filter((p) => p !== hit.placed)]
@@ -422,10 +455,10 @@ export class AssemblyView {
           const v = new THREE.Vector3(vs[3 * i], vs[3 * i + 1], vs[3 * i + 2]).applyMatrix4(
             p.matrix,
           )
-          const behind = depth(v) > faceDepth + tol
-          if (behind && !seesThrough(p.style)) continue
+          const seen = see(p.style, this.engine.depthOf(v))
+          if (!seen) continue
           const s = this.engine.toScreen(v)
-          const d = Math.hypot(s.x - mx, s.y - my) + (behind ? BEHIND : 0)
+          const d = Math.hypot(s.x - mx, s.y - my) + (seen === 'through' ? BEHIND : 0)
           if (d < bestD) {
             bestD = d
             best = { component: p.key, kind: 'vertex', index: i }
@@ -443,14 +476,15 @@ export class AssemblyView {
         const r = p.part.edgeRanges
         const pts = p.part.edgePoints
         for (let e = 0; e + 1 < r.length; e++) {
+          if (!undrawn && !everDrawn(p.part.source.edgeFlags[e] ?? 0, this.tangentEdges)) continue
           for (let i = r[e]!; i + 1 < r[e + 1]!; i++) {
             a.set(pts[3 * i]!, pts[3 * i + 1]!, pts[3 * i + 2]!).applyMatrix4(p.matrix)
             b.set(pts[3 * i + 3]!, pts[3 * i + 4]!, pts[3 * i + 5]!).applyMatrix4(p.matrix)
             const near = this.engine.nearSegment(mx, my, a, b)
             if (!near) continue
-            const behind = near.depth > faceDepth + tol
-            if (behind && !seesThrough(p.style)) continue
-            const d = near.distance + (behind ? BEHIND : 0)
+            const seen = see(p.style, near.depth)
+            if (!seen) continue
+            const d = near.distance + (seen === 'through' ? BEHIND : 0)
             if (d < bestD) {
               bestD = d
               best = { component: p.key, kind: 'edge', index: e }
@@ -465,26 +499,39 @@ export class AssemblyView {
     return null
   }
 
-  /** The nearest component surface under the cursor. */
-  hit(
-    clientX: number,
-    clientY: number,
-  ): { placed: Placed; face: number; point: THREE.Vector3; local: THREE.Vector3 } | null {
+  /** The component surface to pick under the cursor: the nearest, but drawn ones first. */
+  hit(clientX: number, clientY: number): SurfaceHit | null {
+    return this.sightAt(clientX, clientY).hit
+  }
+
+  /** The surface under the cursor, and what can be seen past those there. */
+  private sightAt(clientX: number, clientY: number) {
     const ray = this.engine.raycastFrom(clientX, clientY)
     for (const p of this.placed) p.mesh.updateMatrixWorld()
     const hits = ray.intersectObjects(
       this.placed.map((p) => p.mesh),
       false,
     )
-    const h = hits[0]
-    if (!h || h.faceIndex == null) return null
-    const placed = this.placed.find((p) => p.mesh === h.object)!
+    const owner = new Map<THREE.Object3D, Placed>(this.placed.map((p) => [p.mesh, p]))
+    const sight = lineOfSight(
+      hits.map((h) => ({
+        style: owner.get(h.object)!.style,
+        depth: this.engine.depthOf(h.point),
+      })),
+      this.engine.depthTolerance,
+    )
+    const h = sight.face === null ? null : hits[sight.face]!
+    return { hit: h && this.surfaceHit(owner.get(h.object)!, h), see: sight.see }
+  }
+
+  private surfaceHit(placed: Placed, h: THREE.Intersection): SurfaceHit {
+    const triangle = h.faceIndex!
     const r = placed.part.faceRanges
     let lo = 0
     let hi = r.length - 2
     while (lo < hi) {
       const mid = (lo + hi + 1) >> 1
-      if (r[mid]! <= h.faceIndex) lo = mid
+      if (r[mid]! <= triangle) lo = mid
       else hi = mid - 1
     }
     const local = h.point.clone().applyMatrix4(placed.matrix.clone().invert())

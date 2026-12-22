@@ -297,6 +297,11 @@ export class SpatialSketcher {
     if (d?.moved && s.sketch) void s.change(s.sketch, { point: d.id, to: d.to })
     this.draw()
   }
+  /** Drop a drag that will never be released. */
+  onCancel() {
+    this.drag = null
+    this.draw()
+  }
   onKey(e: KeyboardEvent): boolean {
     if (!this.active) return false
     if (e.key === 'Escape') {

@@ -19,6 +19,7 @@ const load = (name) => {
 }
 const lines = await load('edge-lines')
 const { faceAxis, temporaryAxes } = await load('temporary-axes')
+const { LINE_MATH, LINE_MATH_GLSL } = await load('line-math')
 const { SHARP, TANGENT, SEAM } = lines
 const near = (a, b, tolerance, what) =>
   assert.ok(Math.abs(a - b) <= tolerance, `${what}: ${a} is not ${b} ± ${tolerance}`)
@@ -185,6 +186,141 @@ assert.equal(lines.silhouettes(fillet, { back: [0, -1, 0] }).length, 0, 'not fro
 const flat = grid((u, v) => ({ p: [u, v, 0], n: [0, 0, 1] }), 4, 4)
 assert.equal(lines.curvedTriangles(flat, () => true).length, 0)
 assert.equal(lines.curvedTriangles(round, () => true).length, 48)
+
+// ---- The shader's arithmetic ----
+
+/** GLSL's built-in functions that LINE_MATH uses. */
+const glsl = {
+  dot: (a, b) => a.reduce((sum, x, i) => sum + x * b[i], 0),
+  length: (a) => Math.hypot(...a),
+  mix: (a, b, t) => a.map((x, i) => x + (b[i] - x) * t),
+  max: Math.max,
+  abs: Math.abs,
+  TURN: lines.TURN,
+}
+/** The functions the shader is built from, run as JavaScript. */
+const math = Object.fromEntries(
+  Object.entries(LINE_MATH).map(([name, f]) => {
+    assert.ok(LINE_MATH_GLSL.includes(f.body), `the shader has ${name} as tested`)
+    const body = f.body.replace(/\b(float|vec3) (?=\w+ =)/g, 'const ')
+    const run = new Function(...Object.keys(glsl), ...f.params.map((p) => p[1]), body)
+    return [name, (...args) => run(...Object.values(glsl), ...args)]
+  }),
+)
+assert.ok(
+  readFileSync(join(viewport, 'line-passes.ts'), 'utf8').includes('${LINE_MATH_GLSL}'),
+  'the shader uses them',
+)
+
+const minus = (a, b) => a.map((x, i) => x - b[i])
+/** What the shader draws for each triangle of a mesh, seen along `back`. */
+const shaded = (mesh, back) => {
+  const at = (list, v) => [...list.slice(3 * v, 3 * v + 3)]
+  const drawn = []
+  for (let t = 0; t < mesh.indices.length; t += 3) {
+    const v = mesh.indices.slice(t, t + 3)
+    const p = v.map((i) => at(mesh.positions, i))
+    const n = v.map((i) => at(mesh.normals, i))
+    const g = n.map((x) => math.facing(x, back))
+    const ends = []
+    const lifts = []
+    for (let i = 0; i < 3; i++) {
+      const j = (i + 1) % 3
+      if (g[i] > 0 !== g[j] > 0) ends.push(math.crossing(p[i], g[i], p[j], g[j]))
+      lifts.push(math.lift(minus(p[j], p[i]), minus(n[j], n[i]), back))
+    }
+    if (ends.length) drawn.push({ ends, lift: Math.max(...lifts) })
+  }
+  return drawn
+}
+for (const view of [[0, -1, 0], back]) {
+  // The same lines as on the CPU, in either direction along each.
+  const cpu = lines.silhouettes(round, { back: view })
+  const gpu = shaded(round, view).flatMap((d) => d.ends.flat())
+  assert.equal(gpu.length, cpu.length)
+  gpu.forEach((x, i) => near(x, cpu[i], 1e-9, 'the outline'))
+}
+
+/** How deep a point inside a polygonal cylinder is under its facets, toward `back`. */
+const buried = (p, back, from, n) => {
+  let out = 0
+  for (let i = 0; i < n; i++) {
+    const [a, b] = [i, i + 1].map((k) => from + (2 * Math.PI * k) / n)
+    const middle = [Math.cos((a + b) / 2), Math.sin((a + b) / 2)]
+    const facing = middle[0] * back[0] + middle[1] * back[1]
+    const gap = R * Math.cos(Math.PI / n) - p[0] * middle[0] - p[1] * middle[1]
+    if (facing <= 1e-12) continue
+    const t = gap / facing
+    const q = Math.atan2(p[1] + t * back[1], p[0] + t * back[0])
+    // The facet that the line of sight leaves by.
+    const off = Math.abs(((q - (a + b) / 2 + 3 * Math.PI) % (2 * Math.PI)) - Math.PI)
+    if (off <= Math.PI / n + 1e-9) out = Math.max(out, t)
+  }
+  return out
+}
+for (const n of [12, 24, 36])
+  for (let k = 0; k < 40; k++) {
+    // Every way the facets can lie to a view that is square on or oblique.
+    const from = (2 * Math.PI * k) / (40 * n)
+    for (const tilt of [0, 0.5, 1]) {
+      const eye = [0, -Math.cos(tilt), Math.sin(tilt)]
+      for (const { ends, lift } of shaded(cylinder(from, 2 * Math.PI, 30, n), eye)) {
+        for (const p of ends)
+          assert.ok(
+            lift >= buried(p, eye, from, n) - 1e-6,
+            `an outline clears its facets: ${lift} < ${buried(p, eye, from, n)}`,
+          )
+        near(lift, 0, 2 * R * Math.sin(Math.PI / n), 'by no more than one of them')
+      }
+    }
+  }
+// However long: the axial part of a side is no part of the bend.
+const most = (mesh, eye) => Math.max(...shaded(mesh, eye).map((d) => d.lift))
+for (const eye of [[0, -1, 0], back])
+  near(
+    most(cylinder(0.05, 2 * Math.PI, 6000), eye),
+    most(cylinder(0.05, 2 * Math.PI, 10), eye),
+    1e-6,
+    'the lift does not grow with length',
+  )
+// A bore's normals close in, and it is never raised out of the solid.
+const bore = cylinder(0.05, 2 * Math.PI, 300)
+bore.normals = bore.normals.map((x) => -x)
+assert.ok(shaded(bore, [0, -1, 0]).length > 0)
+assert.equal(most(bore, [0, -1, 0]), 0, 'a bore stays where it is')
+
+// ---- What can be seen past faces ----
+
+const sight = (...hits) =>
+  lines.lineOfSight(
+    hits.map(([style, depth]) => ({ style, depth })),
+    1,
+  )
+const removed = 'hidden_lines_removed'
+const visible = 'hidden_lines_visible'
+let see = sight()
+assert.equal(see.face, null)
+assert.equal(see.see('shaded', 1e9), 'sight', 'nothing covers')
+see = sight(['shaded', 10], ['wireframe', 20])
+assert.equal(see.face, 0)
+for (const style of ['wireframe', visible, removed, 'shaded'])
+  assert.equal(see.see(style, 20), null, `${style} behind a shaded face`)
+assert.equal(see.see('shaded', 10.9), 'sight', 'on the face')
+see = sight(['wireframe', 10], ['shaded', 20], ['wireframe', 30])
+assert.equal(see.face, 1, 'the first face that is drawn')
+assert.equal(see.see('shaded', 20), 'sight', 'inside a wireframe body')
+assert.equal(see.see('wireframe', 15), 'through')
+assert.equal(see.see('wireframe', 30), null, 'but not behind what is in it')
+see = sight(['wireframe', 10], ['wireframe', 30])
+assert.equal(see.face, 0, 'the nearest when none is drawn')
+assert.equal(see.see('wireframe', 30), 'through')
+see = sight([removed, 10], [visible, 20], ['shaded', 30])
+assert.equal(see.face, 0)
+assert.equal(see.see(visible, 20), 'through', 'dashes show through unshaded faces')
+assert.equal(see.see('wireframe', 20), null, 'plain lines do not')
+assert.equal(see.see(visible, 40), null, 'and nothing through shaded ones')
+assert.ok(lines.everDrawn(SHARP, 'removed') && lines.everDrawn(TANGENT, 'phantom'))
+assert.ok(!lines.everDrawn(SEAM, 'visible') && !lines.everDrawn(TANGENT, 'removed'))
 
 // ---- Temporary axes ----
 
