@@ -228,7 +228,8 @@ export function disposePasses(p: PassGeometry): void {
 export function passObjects(p: PassGeometry, materials: LineMaterials): THREE.Object3D[] {
   const objects: THREE.Object3D[] = p.lines.map((l) => lineObject(l.geometry, materials, l.look))
   if (p.hiding) {
-    const hiding = new THREE.Mesh(p.hiding, HIDING)
+    // An array, or three.js would draw every face rather than the groups.
+    const hiding = new THREE.Mesh(p.hiding, [HIDING])
     hiding.renderOrder = ORDER.hidingFaces
     hiding.raycast = () => {}
     hiding.userData.hiding = true

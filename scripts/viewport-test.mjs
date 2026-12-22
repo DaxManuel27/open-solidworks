@@ -403,4 +403,98 @@ const axes = temporaryAxes(join2(round, above))
 assert.equal(axes.length, 1, 'faces on one line share an axis')
 isAxis(axes[0], [0, 0, 0], [0, 0, 50], 'over both faces')
 
+// ---- Sections and breaks ----
+
+const cut = await load('cut-math')
+const nearAll = (a, b, what) => a.forEach((v, i) => near(v, b[i], 1e-9, `${what} [${i}]`))
+const base = { origin: [1, 2, 3], x_dir: [1, 0, 0], normal: [0, 0, 1] }
+const quarter = Math.PI / 2
+{
+  const p = cut.placePlane(base, { offset: 5, rotation: [quarter, 0] })
+  nearAll(p.normal, [0, -1, 0], 'turned about x')
+  nearAll(p.origin, [1, -3, 3], 'moved along the turned normal')
+  // About x first, then about the starting y.
+  nearAll(cut.placePlane(base, { rotation: [0, quarter] }).normal, [1, 0, 0], 'turned about y')
+  nearAll(cut.placePlane(base, { rotation: [quarter, quarter] }).normal, [0, -1, 0], 'both')
+  const f = cut.placePlane(base, { offset: 5, flip: true })
+  nearAll(f.origin, [1, 2, 8], 'a flip leaves the plane in place')
+  nearAll(f.normal, [0, 0, -1], 'and hides the other side')
+}
+const zone = cut.zonePlanes([
+  [0, 1, 2],
+  [10, 20, 30],
+])
+nearAll(zone[2].normal, [0, -1, 0], 'low y faces out')
+near(zone[5].origin[2], 30, 0, 'high z')
+
+const gap = cut.readBreak({ normal: [2, 0, 0], start: 10, end: 60, gap: 5 })
+for (const [t, drawn] of [
+  [0, 0],
+  [10, 10],
+  [35, 12.5],
+  [60, 15],
+  [100, 55],
+])
+  near(cut.brokenAt(gap, t), drawn, 1e-9, `${t} along a break`)
+for (const line of ['straight', 'zigzag', 'curved', 'jagged']) {
+  const points = cut.breakProfile(line, 100, 4)
+  near(points[0][0], -50, 1e-9, `${line} starts at one end`)
+  near(points.at(-1)[0], 50, 1e-9, `${line} ends at the other`)
+  assert.ok(
+    points.every(([, off]) => Math.abs(off) <= 4 + 1e-9),
+    `${line} stays within reach`,
+  )
+}
+
+// A tube from 0 to 10 with its bore from 4 to 6.
+const tube = [
+  { distance: 0, leaving: false },
+  { distance: 4, leaving: true },
+  { distance: 6, leaving: false },
+  { distance: 10, leaving: true },
+]
+for (const [t, inside] of [
+  [-1, false],
+  [2, true],
+  [5, false],
+  [8, true],
+  [11, false],
+])
+  assert.equal(cut.insideAt(tube, t), inside, `inside a tube at ${t}`)
+assert.equal(
+  cut.insideAt([...tube, { distance: 10, leaving: true }], 5),
+  false,
+  'a ray along a shared side counts once',
+)
+
+// A closed tetrahedron, each face with its own points, and a lone triangle.
+const corners = [
+  [0, 0, 0],
+  [10, 0, 0],
+  [0, 10, 0],
+  [0, 0, 10],
+]
+const triangles = [
+  [0, 2, 1],
+  [0, 1, 3],
+  [0, 3, 2],
+  [1, 2, 3],
+]
+const lone = [
+  [50, 0, 0],
+  [60, 0, 0],
+  [50, 10, 0],
+]
+assert.deepEqual(
+  cut.closedFaces({
+    positions: [...triangles.flatMap((t) => t.flatMap((i) => corners[i])), ...lone.flat()],
+    indices: Array.from({ length: 15 }, (_, i) => i),
+    faceRanges: [0, 1, 2, 3, 4, 5],
+  }),
+  [true, true, true, true, false],
+  'only the solid can be capped',
+)
+assert.ok(cut.within(['1', '4'], [['1']]), 'inside a subassembly')
+assert.ok(!cut.within(['1'], [['1', '4']]), 'not the whole for a part of it')
+
 console.log('Viewport display rules passed')

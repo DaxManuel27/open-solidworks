@@ -152,7 +152,7 @@ export class SectionTools {
     const eye = this.engine.camera.getWorldDirection(new THREE.Vector3())
     if (Math.abs(eye.dot(axis)) > 0.25) return null
     // The near side of the ring moves this way for a positive turn.
-    const reach = this.engine.size * RING
+    const reach = this.shownSize * RING
     const near = vec(h.at).addScaledVector(eye, -reach)
     const step = axis.clone().cross(eye.clone().negate()).normalize()
     const a = this.engine.toScreen(near)
@@ -163,6 +163,13 @@ export class SectionTools {
   }
 
   // ---- Handles ----
+
+  /** The size of the model as drawn: a break makes it shorter. */
+  private get shownSize(): number {
+    const { cutting, modelBounds, size } = this.engine
+    const { min, max } = cutting.shownBox(modelBounds, new THREE.Box3())
+    return Math.min(size, min.distanceTo(max) || size)
+  }
 
   private clear(): void {
     this.group.traverse((o) => {
@@ -178,7 +185,8 @@ export class SectionTools {
     const dragged = this.active?.handle.name
     this.clear()
     const { draft, breakDraft, bases } = useSection.getState()
-    const { size, modelBounds } = this.engine
+    const { modelBounds } = this.engine
+    const size = this.shownSize
     const centre = modelBounds.isEmpty()
       ? new THREE.Vector3()
       : modelBounds.getCenter(new THREE.Vector3())
@@ -287,7 +295,7 @@ export class SectionTools {
     axis: V3,
     color: number,
     drag: Handle['drag'],
-    object = arrow(at, axis, this.engine.size, color),
+    object = arrow(at, axis, this.shownSize, color),
   ): void {
     object.userData.handle = name
     this.group.add(object)

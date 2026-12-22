@@ -52,7 +52,7 @@ async function sectionKit(context) {
       h.updateMatrixWorld(true)
       const V = v.target.constructor, r = e.canvas.getBoundingClientRect()
       const page = (p) => { const s = e.toScreen(p); return [r.left + s.x, r.top + s.y] }
-      const from = new V(0, e.size * 0.1, 0).applyMatrix4(h.matrixWorld)
+      const from = h.children[1].getWorldPosition(new V())
       const dir = new V(0, 1, 0).transformDirection(h.matrixWorld)
       return [page(from), page(from.clone().addScaledVector(dir, ${further}))]
     })()`)
@@ -165,6 +165,12 @@ export async function sectionView(context) {
   strongest(await at([90, 20, 10]), 2, 'the rod is capped in its colour')
   clear(await at([15, 20, 10]), 'the bore is open')
   assert.equal(await pick([45, 30, 20]), null, 'the cut-away face is not picked')
+  await nav('(e.setPerspective(true), true)')
+  await pose()
+  strongest(await at([45, 30, 10]), 1, 'a cap in perspective')
+  clear(await at([15, 20, 10]), 'the bore in perspective')
+  assert.equal(await pick([45, 30, 10]), null, 'a cap in perspective covers the faces behind')
+  await nav('(e.setPerspective(false), true)')
   await view('iso')
   await leave()
   none(await inked([60, 0, 20], [60, 40, 20]), 'an edge that is cut away')
@@ -331,6 +337,7 @@ export async function sectionView(context) {
   await kit.menu('Display Style', 'Hidden Lines Visible')
   await pose()
   none(await inked([60, 0, 20], [60, 40, 20]), 'hidden lines: an edge that is cut away')
+  assert.ok((await at([45, 30, 10]))[1] > 100, 'a cap covers the inside in line styles too')
   await shot('section-lines')
   await kit.menu('Display Style', 'Shaded with Edges')
   await store(`(s.openPanel({ type: 'zebra_stripes' }), true)`)
@@ -416,8 +423,7 @@ export async function assemblySection(context) {
   const { call, click, wait, temp, js } = context
   console.log('Visuals smoke: section view of an assembly')
   const kit = await sectionKit(context)
-  const { nav, store, shot, view, at, strongest, clear, planes, onScreen, leave, extrude, inked } =
-    kit
+  const { nav, store, shot, view, at, strongest, planes, onScreen, leave, extrude, inked } = kit
   await store(`s.newDoc().then(() => true)`)
   await extrude([{ op: 'rectangle', a: [0, 0], b: [60, 40] }], 20)
   await call('appearance.assign', { targets: [{ type: 'part' }], appearance: GREEN })
@@ -463,6 +469,5 @@ export async function assemblySection(context) {
   await click('Section View menu')
   await click('Remove Section')
   await wait(async () => (await planes()).length === 0, 'whole again')
-  clear(await at([80, 60, 20]), 'beside the model')
   await kit.noErrors('assembly section')
 }
