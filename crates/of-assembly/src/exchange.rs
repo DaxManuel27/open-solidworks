@@ -1,15 +1,17 @@
 //! Assembly export (STEP with product structure, or assembled geometry for
-//! IGES and STL) and STEP assembly import.
+//! IGES and STL) and STEP assembly import, with colours.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use of_mate::Pose;
-use of_model::geom::{STEP_ROOT, Shape, StepAssemblyWriter, read_step_assembly};
-use of_model::{Document, FeatureKind, Import, ImportFormat};
+use of_model::geom::{FaceColor, Kind, STEP_ROOT, Shape, StepAssemblyWriter, read_step_assembly};
+use of_model::{Document, FeatureKind, Import, ImportFormat, Model, colors};
 
 use crate::analysis::world_shape;
 use crate::assembly::{Assembly, Instance, Loaded};
+use crate::cache::Part;
+use crate::document::ComponentOverride;
 
 fn definition_name(i: &Instance) -> String {
     let stem = i
@@ -26,8 +28,26 @@ fn definition_name(i: &Instance) -> String {
     }
 }
 
+/// The colour all faces share, if they do (`Some(None)`: none has one).
+fn uniform(colors: &[FaceColor]) -> Option<FaceColor> {
+    let first = colors.first().copied().flatten();
+    colors.iter().all(|c| *c == first).then_some(first)
+}
+
+/// Tells definitions with different colours apart.
+fn fingerprint(colors: &[FaceColor]) -> u64 {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut h = DefaultHasher::new();
+    for c in colors {
+        c.map(|c| c.map(f64::to_bits)).hash(&mut h);
+    }
+    h.finish()
+}
+
 /// Write a STEP file in which each part is defined once and placed as named
-/// instances, nested like the assembly's subassemblies.
+/// instances, nested like the assembly's subassemblies. A component's own
+/// appearance colours its instance; where the part has several colours, which
+/// would show through, the instance gets a definition in the one colour.
 pub fn export_step(asm: &mut Assembly, path: &Path) -> Result<(), String> {
     let instances = asm.instances();
     if !instances.iter().any(|i| i.part().is_some()) {
@@ -40,7 +60,10 @@ pub fn export_step(asm: &mut Assembly, path: &Path) -> Result<(), String> {
         .unwrap_or("Assembly")
         .to_string();
     let mut w = StepAssemblyWriter::new(&name).map_err(|e| e.0)?;
-    let mut parts: HashMap<(PathBuf, Option<u32>), u32> = HashMap::new();
+    type Definition = (PathBuf, Option<u32>, Option<[u64; 4]>);
+    let mut parts: HashMap<Definition, u32> = HashMap::new();
+    let mut looks: HashMap<(PathBuf, Option<u32>), Vec<FaceColor>> = HashMap::new();
+    let overrides = crate::appearance::overrides(&asm.doc, &instances);
     let mut nodes: HashMap<Vec<String>, (u32, Pose)> = HashMap::new();
     for i in &instances {
         let (parent, parent_pose) = match i.key.len() {
@@ -51,14 +74,26 @@ pub fn export_step(asm: &mut Assembly, path: &Path) -> Result<(), String> {
             },
         };
         let local = parent_pose.inverse().then(&i.pose);
+        let over = overrides.get(&i.key).map(colors::exchanged);
+        let mut color = None;
         let label = match &i.loaded {
             Loaded::Part(p) => {
                 let Some(shape) = p.shape() else { continue };
-                let key = (crate::cache::canonical(&i.file), i.configuration);
+                let file = crate::cache::canonical(&i.file);
+                let look = looks
+                    .entry((file.clone(), i.configuration))
+                    .or_insert_with(|| part_colors(p, shape));
+                let baked = over.filter(|_| uniform(look).is_none());
+                color = over.filter(|_| baked.is_none());
+                let key = (file, i.configuration, baked.map(|c| c.map(f64::to_bits)));
                 match parts.get(&key) {
                     Some(l) => *l,
                     None => {
-                        let l = w.part(&definition_name(i), shape).map_err(|e| e.0)?;
+                        let own = match baked {
+                            Some(c) => vec![Some(c); look.len()],
+                            None => look.clone(),
+                        };
+                        let l = w.part(&definition_name(i), shape, &own).map_err(|e| e.0)?;
                         parts.insert(key, l);
                         l
                     }
@@ -71,19 +106,49 @@ pub fn export_step(asm: &mut Assembly, path: &Path) -> Result<(), String> {
             }
             Loaded::Missing(_) => continue,
         };
-        w.place(parent, label, &i.name, &local.affine())
+        w.place(parent, label, &i.name, &local.affine(), color)
             .map_err(|e| e.0)?;
     }
     w.write(&path.to_string_lossy()).map_err(|e| e.0)
 }
 
-/// Every part instance's solid in the assembly frame, as one compound.
-pub fn assembled_shape(asm: &mut Assembly) -> Result<Shape, String> {
-    let shapes: Vec<Shape> = asm.instances().iter().filter_map(world_shape).collect();
+/// The colours a part's solids show in its own file, per face.
+fn part_colors(part: &Part, shape: &Shape) -> Vec<FaceColor> {
+    let mut colors = colors::face_colors(part.doc(), part.state());
+    // Faces of surface bodies come after the solids'.
+    colors.truncate(shape.count(Kind::Face) as usize);
+    colors
+}
+
+/// Every part instance's solid in the assembly frame, as one compound, with
+/// the colour each face shows.
+pub fn assembled_shape(asm: &mut Assembly) -> Result<(Shape, Vec<FaceColor>), String> {
+    let instances = asm.instances();
+    let overrides = crate::appearance::overrides(&asm.doc, &instances);
+    let mut shapes = Vec::new();
+    let mut looks = Vec::new();
+    for i in &instances {
+        let (Some(shape), Some(part)) = (world_shape(i), i.part()) else {
+            continue;
+        };
+        looks.push(match overrides.get(&i.key) {
+            Some(a) => vec![Some(colors::exchanged(a)); shape.count(Kind::Face) as usize],
+            None => part_colors(part, &shape),
+        });
+        shapes.push(shape);
+    }
     if shapes.is_empty() {
         return Err("the assembly has no parts to export".into());
     }
-    Ok(Shape::compound(shapes.iter()))
+    let all = Shape::compound(shapes.iter());
+    let mut out = vec![None; all.count(Kind::Face) as usize];
+    for (shape, look) in shapes.iter().zip(looks) {
+        let faces = shape.indices_in(&all, Kind::Face).map_err(|e| e.0)?;
+        for (f, c) in faces.into_iter().zip(look) {
+            out[f as usize] = c;
+        }
+    }
+    Ok((all, out))
 }
 
 /// How Defeature simplifies each component.
@@ -103,8 +168,7 @@ pub enum Silhouette {
 pub fn defeatured_part(asm: &mut Assembly, mode: Silhouette) -> Result<Document, String> {
     use base64::Engine;
     let shape = silhouette(asm, mode)?;
-    let tmp =
-        std::env::temp_dir().join(format!("openforge-silhouette-{}.step", std::process::id()));
+    let tmp = of_model::file::scratch("step");
     shape.write_step(&tmp.to_string_lossy()).map_err(|e| e.0)?;
     let bytes = std::fs::read(&tmp).map_err(|e| e.to_string())?;
     let _ = std::fs::remove_file(&tmp);
@@ -194,7 +258,9 @@ fn safe_name(s: &str) -> String {
 
 /// Read a STEP assembly, write one `.ofp` per distinct part into `dir` and
 /// return an assembly (unsaved) placing every instance where the file had
-/// it. Components start fixed so they keep those positions.
+/// it. Components start fixed so they keep those positions. Colours of a part
+/// become its appearances, and one colour over a whole instance a component
+/// appearance.
 pub fn import_step(step: &Path, dir: &Path) -> Result<Assembly, String> {
     use base64::Engine;
     let nodes = read_step_assembly(&step.to_string_lossy()).map_err(|e| e.0)?;
@@ -211,7 +277,7 @@ pub fn import_step(step: &Path, dir: &Path) -> Result<Assembly, String> {
     let mut asm = Assembly::default();
     let mut files: HashMap<String, PathBuf> = HashMap::new();
     let mut used: Vec<String> = Vec::new();
-    let tmp = std::env::temp_dir().join(format!("openforge-import-{}.step", std::process::id()));
+    let tmp = of_model::file::scratch("step");
     for (n, pose) in nodes.iter().zip(&world) {
         let Some(shape) = &n.shape else { continue };
         let definition = if n.definition.is_empty() {
@@ -219,12 +285,19 @@ pub fn import_step(step: &Path, dir: &Path) -> Result<Assembly, String> {
         } else {
             n.definition.clone()
         };
-        // Same definition name with different geometry gets its own file.
+        let over = n.instance_colors.as_deref().and_then(uniform).flatten();
+        // An instance with several colours of its own needs its own part.
+        let look = match &n.instance_colors {
+            Some(c) if over.is_none() => c,
+            _ => &n.colors,
+        };
+        // Same definition name with different geometry or colours gets its own
+        // file.
         let size = shape
             .mass_props()
             .map(|m| (m.volume * 1e3).round() as i64)
             .unwrap_or(0);
-        let key = format!("{definition}#{size}");
+        let key = format!("{definition}#{size}#{}", fingerprint(look));
         let file = match files.get(&key) {
             Some(f) => f.clone(),
             None => {
@@ -248,6 +321,13 @@ pub fn import_step(step: &Path, dir: &Path) -> Result<Assembly, String> {
                 if let Some(f) = doc.feature_mut(id) {
                     f.name = definition.clone();
                 }
+                if look.iter().any(Option::is_some) {
+                    let mut model = Model::new(doc);
+                    model.rebuild();
+                    let (found, _) = colors::assignments(model.state(), id, shape, look)?;
+                    doc = model.doc;
+                    doc.appearances.assignments = found;
+                }
                 let file = dir.join(format!("{stem}.ofp"));
                 of_model::file::save(&doc, &file)?;
                 files.insert(key, file.clone());
@@ -260,6 +340,13 @@ pub fn import_step(step: &Path, dir: &Path) -> Result<Assembly, String> {
             if !n.name.is_empty() {
                 c.name = n.name.clone();
             }
+        }
+        if let Some(c) = over {
+            asm.doc.overrides.push(ComponentOverride {
+                component: vec![k],
+                appearance: Some(colors::appearance(c)),
+                style: None,
+            });
         }
     }
     std::fs::remove_file(&tmp).ok();

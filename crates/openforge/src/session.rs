@@ -1445,6 +1445,7 @@ impl Session {
                 if body.is_none() && meshes.is_empty() {
                     return Err(fail("there's nothing to export"));
                 }
+                let colors = of_model::colors::face_colors(&model.doc, state);
                 if p.pmi
                     && matches!(format, of_io::ExportFormat::Step)
                     && (!model.doc.pmi.annotations.is_empty()
@@ -1466,8 +1467,15 @@ impl Session {
                         .path
                         .to_str()
                         .ok_or_else(|| fail("the file path isn't valid UTF-8"))?;
-                    of_model::geom::write_step_pmi(&body.shape, name, &out.items, &views, path)
-                        .map_err(|e| fail(e.0))?;
+                    of_model::geom::write_step_pmi(
+                        &body.shape,
+                        name,
+                        &out.items,
+                        &views,
+                        &colors,
+                        path,
+                    )
+                    .map_err(|e| fail(e.0))?;
                     return Ok(json!({
                         "path": p.path,
                         "pmi": {
@@ -1477,7 +1485,7 @@ impl Session {
                         },
                     }));
                 }
-                of_io::export_all(body.map(|b| &b.shape), &meshes, &p.path, format)
+                of_io::export_all(body.map(|b| &b.shape), &meshes, &p.path, format, &colors)
                     .map_err(fail)?;
                 Ok(json!({ "path": p.path }))
             }
@@ -1570,8 +1578,12 @@ impl Session {
                         Err(e) => report = json!({ "added": 0, "error": e }),
                     }
                 }
+                let colors = self.import_colors(id, format, &p.path);
                 let mut v = self.full()?;
                 v["id"] = json!(id);
+                if !colors.is_null() {
+                    v["color_import"] = colors;
+                }
                 if !report.is_null() {
                     v["pmi_import"] = report;
                 }
@@ -1615,6 +1627,25 @@ impl Session {
                 RpcError::METHOD_NOT_FOUND,
                 format!("unknown method {method}"),
             )),
+        }
+    }
+
+    /// Turn the colours of a file just imported as `id` into appearance
+    /// assignments; null when it has none.
+    fn import_colors(&mut self, id: FeatureId, format: ImportFormat, path: &Path) -> Value {
+        if !matches!(format, ImportFormat::Step | ImportFormat::Iges) {
+            return Value::Null;
+        }
+        self.model.rebuild();
+        match crate::exchange_colors::read(self.model.state(), id, format, path) {
+            Ok(None) => Value::Null,
+            Ok(Some((assignments, report))) => {
+                for a in assignments {
+                    self.model.doc.appearances.assign(a.target, a.appearance);
+                }
+                json!(report)
+            }
+            Err(e) => json!({ "error": e }),
         }
     }
 

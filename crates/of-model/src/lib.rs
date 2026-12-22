@@ -13,6 +13,7 @@
 pub mod bodies;
 pub mod body_tools;
 mod build;
+pub mod colors;
 pub mod configurations;
 pub mod cosmetic_thread;
 pub use cosmetic_thread::{CosmeticThread, Thread};

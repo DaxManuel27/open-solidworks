@@ -64,6 +64,12 @@ pub mod ffi {
         part: String,
         assembly: bool,
         matrix: Vec<f64>,
+        /// A part definition's own colours, four numbers per face as in
+        /// `write_step_colored`.
+        colors: Vec<f64>,
+        /// The colours this instance shows, when they aren't the
+        /// definition's.
+        instance_colors: Vec<f64>,
     }
 
     /// One PMI item in a STEP AP242 file. `kind`: 0 dimension, 1 geometric
@@ -759,6 +765,21 @@ pub mod ffi {
         fn read_step(path: &str) -> Result<UniquePtr<Shape>>;
         fn write_iges(s: &Shape, path: &str) -> Result<()>;
         fn read_iges(path: &str) -> Result<UniquePtr<Shape>>;
+        /// Write a part with its colours: per face red, green, blue (sRGB)
+        /// and opacity, 0-1, with red below 0 for a face without a colour;
+        /// or no numbers when no face has one.
+        fn write_step_colored(s: &Shape, name: &str, colors: &[f64], path: &str) -> Result<()>;
+        fn write_iges_colored(s: &Shape, name: &str, colors: &[f64], path: &str) -> Result<()>;
+        /// Everything in a STEP or IGES file as one shape, with its colours.
+        fn read_colored(path: &str, iges: bool, colors: &mut Vec<f64>) -> Result<UniquePtr<Shape>>;
+        /// For each of `faces` of `target`, the face of `source` it is, or
+        /// `u32::MAX`. `hints` are the ones to try first.
+        fn match_faces(
+            source: &Shape,
+            target: &Shape,
+            faces: &[u32],
+            hints: &[u32],
+        ) -> Result<Vec<u32>>;
         fn write_stl(s: &Shape, path: &str, linear: f64, angular: f64, ascii: bool) -> Result<()>;
 
         /// The shape placed by a row-major 3x4 rigid transform, sharing its
@@ -774,16 +795,23 @@ pub mod ffi {
         type Deformable;
         fn step_assembly_new(name: &str) -> Result<UniquePtr<StepAssembly>>;
         /// Add a part definition; returns its label.
-        fn step_assembly_part(a: Pin<&mut StepAssembly>, name: &str, s: &Shape) -> Result<u32>;
+        fn step_assembly_part(
+            a: Pin<&mut StepAssembly>,
+            name: &str,
+            s: &Shape,
+            colors: &[f64],
+        ) -> Result<u32>;
         /// Add an (empty) subassembly definition; returns its label.
         fn step_assembly_node(a: Pin<&mut StepAssembly>, name: &str) -> Result<u32>;
-        /// Place `child` inside `parent` by a row-major 3x4 transform.
+        /// Place `child` inside `parent` by a row-major 3x4 transform, with a
+        /// colour over its own when `color` has four numbers.
         fn step_assembly_place(
             a: Pin<&mut StepAssembly>,
             parent: u32,
             child: u32,
             name: &str,
             matrix: &[f64],
+            color: &[f64],
         ) -> Result<()>;
         fn step_assembly_write(a: Pin<&mut StepAssembly>, path: &str) -> Result<()>;
 
@@ -801,6 +829,7 @@ pub mod ffi {
             name: &str,
             items: &[StepPmi],
             views: &[StepView],
+            colors: &[f64],
             path: &str,
         ) -> Result<()>;
         /// Read a STEP file's PMI, with faces as indices into `target`

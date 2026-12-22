@@ -496,6 +496,102 @@ fn step_export_keeps_structure_and_import_rebuilds_it() {
 }
 
 #[test]
+fn step_carries_part_and_component_colours() {
+    use of_assembly::document::ComponentOverride;
+    use of_model::appearance::{Appearance, AppearanceTarget};
+    use of_model::colors;
+    use of_model::geom::Kind;
+    let paint = |c: [f64; 3]| Appearance {
+        color: c,
+        ..Default::default()
+    };
+    let (blue, red, green) = ([0.1, 0.25, 0.8], [0.8, 0.2, 0.1], [0.2, 0.7, 0.3]);
+    let dir = Scratch::new("stepcolours");
+    // A blue block with one red face, and a pin showing its material.
+    let mut block = block_doc(20.0, 20.0, 20.0);
+    let face = plane_face(&block, DVec3::Z, 20.0);
+    block
+        .appearances
+        .assign(AppearanceTarget::Part, paint(blue));
+    block
+        .appearances
+        .assign(AppearanceTarget::Face { face }, paint(red));
+    let mut pin = shaft_doc(3.0, 20.0);
+    pin.material = of_model::materials::by_name("Copper");
+    let copper = colors::exchanged(
+        &of_model::look::material_appearance(pin.material.as_ref().unwrap()).unwrap(),
+    );
+    let block = save(&block, &dir.path("block.ofp"));
+    let pin = save(&pin, &dir.path("pin.ofp"));
+    let mut a = Assembly::default();
+    let mut keys = Vec::new();
+    for (i, file) in [&block, &block, &pin, &pin].into_iter().enumerate() {
+        let at = Pose::from_translation(DVec3::new(50.0 * i as f64, 0.0, 0.0));
+        keys.push(a.insert(file, Some(at), None).unwrap());
+    }
+    // One of each green in this assembly.
+    for k in [&keys[1], &keys[3]] {
+        a.doc.overrides.push(ComponentOverride {
+            component: vec![k.clone()],
+            appearance: Some(paint(green)),
+            style: None,
+        });
+    }
+    let step = dir.path("colours.step");
+    exchange::export_step(&mut a, &step).unwrap();
+
+    // What each component shows, by its place along X: how many of its faces
+    // have each colour.
+    let shown = |a: &mut Assembly| -> Vec<Vec<([i64; 4], usize)>> {
+        let instances = a.instances();
+        let over = of_assembly::appearance::overrides(&a.doc, &instances);
+        let key = |c: [f64; 4]| c.map(|v| (v * 1e4).round() as i64);
+        instances
+            .iter()
+            .map(|i| {
+                let p = i.part().unwrap();
+                let mut n = std::collections::BTreeMap::new();
+                for c in colors::face_colors(p.doc(), p.state()) {
+                    let c = over.get(&i.key).map(colors::exchanged).or(c);
+                    *n.entry(key(c.unwrap())).or_insert(0) += 1;
+                }
+                n.into_iter().collect()
+            })
+            .collect()
+    };
+    let k = |c: [f64; 3]| [c[0], c[1], c[2], 1.0].map(|v| (v * 1e4).round() as i64);
+    let before = shown(&mut a);
+    assert_eq!(before[0], [(k(blue), 5), (k(red), 1)]);
+    assert_eq!(before[1], [(k(green), 6)]);
+    assert_eq!(before[2], [(copper.map(|v| (v * 1e4).round() as i64), 3)]);
+    assert_eq!(before[3], [(k(green), 3)]);
+
+    let mut b = exchange::import_step(&step, &dir.path("imported")).unwrap();
+    assert_eq!(shown(&mut b), before);
+    // The pins still share a file, one with a component appearance; no body
+    // is coloured face by face.
+    let files: Vec<&String> = b.doc.components.iter().map(|c| &c.path).collect();
+    assert_eq!(files[2], files[3]);
+    assert_eq!(b.doc.overrides.len(), 1, "{:?}", b.doc.overrides);
+    let counts: Vec<usize> = b
+        .instances()
+        .iter()
+        .map(|i| i.part().unwrap().doc().appearances.assignments.len())
+        .collect();
+    assert_eq!(counts, [2, 1, 1, 1]);
+
+    // Exports without product structure show the same colours.
+    let (shape, flat) = exchange::assembled_shape(&mut a).unwrap();
+    assert_eq!(flat.len(), shape.count(Kind::Face) as usize);
+    let n = |c: [f64; 3]| {
+        flat.iter()
+            .filter(|f| **f == Some([c[0], c[1], c[2], 1.0]))
+            .count()
+    };
+    assert_eq!((n(blue), n(red), n(green)), (5, 1, 9));
+}
+
+#[test]
 fn sketch_driven_pattern_follows_part_sketch_points() {
     let dir = Scratch::new("sketchpattern");
     let mut plate = plate_doc(100.0, 60.0, 10.0, &[]);

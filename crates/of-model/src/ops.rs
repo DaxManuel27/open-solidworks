@@ -2332,10 +2332,7 @@ fn import(fid: FeatureId, i: &Import, state: &mut State) -> RResult<()> {
         ImportFormat::Step => "step",
         _ => "igs",
     };
-    let path = std::env::temp_dir().join(format!(
-        "openforge-import-{}-{fid}.{ext}",
-        std::process::id()
-    ));
+    let path = crate::file::scratch(ext);
     std::fs::write(&path, bytes).map_err(geo)?;
     let p = path.to_string_lossy().to_string();
     let shape = match i.format {
