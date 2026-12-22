@@ -28,11 +28,13 @@ const BACKGROUNDS: { value: SceneBackground['type']; label: string }[] = [
 const sameTexture = (a: TextureRef, b: TextureRef) => JSON.stringify(a) === JSON.stringify(b)
 
 function BackgroundFields({
+  open,
   scene,
   images,
   change,
   preview,
 }: {
+  open: boolean
   scene: DisplayScene
   /** Built-in images. */
   images: string[]
@@ -82,7 +84,7 @@ function BackgroundFields({
           ]
         : []
   return (
-    <Section title="Background">
+    <Section title="Background" open={open}>
       <Choice
         label="Show"
         value={b.type}
@@ -113,8 +115,11 @@ function BackgroundFields({
   )
 }
 
-/** All of the scene's settings, for a panel or a tab. */
-export function SceneSettings() {
+/**
+ * All of the scene's settings, for a panel or, with the finer ones folded, the
+ * Display tab, which has its own heading.
+ */
+export function SceneSettings({ inTab = false }: { inTab?: boolean }) {
   const display = useStore(documentDisplay)
   const [library, setLibrary] = useState<SceneLibrary | null>(null)
   const [images, setImages] = useState<string[]>([])
@@ -141,39 +146,48 @@ export function SceneSettings() {
     library.scenes.some(
       (s) => s.name === scene.name && JSON.stringify(s) === JSON.stringify({ ...s, ...scene }),
     )
+  const main = (
+    <>
+      <Choice
+        label="Scene"
+        value={!scene ? NONE : known ? scene.name : CUSTOM}
+        options={[
+          { value: NONE, label: 'None (app default)' },
+          ...(scene && !known ? [{ value: CUSTOM, label: `${scene.name} (changed)` }] : []),
+          ...library.scenes.map((s) => ({ value: s.name, label: s.name })),
+        ]}
+        onChange={(name) =>
+          void storeDisplay(
+            'display.scene.set',
+            name === NONE ? { scene: null } : { library: name },
+          )
+        }
+      />
+      <Check
+        label="Realistic display"
+        value={display.realistic}
+        onChange={(realistic) => void storeDisplay('display.options.set', { realistic })}
+      />
+      <Check
+        label="Cartoon display"
+        value={display.cartoon}
+        onChange={(cartoon) => void storeDisplay('display.options.set', { cartoon })}
+      />
+    </>
+  )
   return (
     <>
-      <Section title="Scene">
-        <Choice
-          label="Scene"
-          value={!scene ? NONE : known ? scene.name : CUSTOM}
-          options={[
-            { value: NONE, label: 'None (app default)' },
-            ...(scene && !known ? [{ value: CUSTOM, label: `${scene.name} (changed)` }] : []),
-            ...library.scenes.map((s) => ({ value: s.name, label: s.name })),
-          ]}
-          onChange={(name) =>
-            void storeDisplay(
-              'display.scene.set',
-              name === NONE ? { scene: null } : { library: name },
-            )
-          }
-        />
-        <Check
-          label="Realistic display"
-          value={display.realistic}
-          onChange={(realistic) => void storeDisplay('display.options.set', { realistic })}
-        />
-        <Check
-          label="Cartoon display"
-          value={display.cartoon}
-          onChange={(cartoon) => void storeDisplay('display.options.set', { cartoon })}
-        />
-      </Section>
+      {inTab ? <div className="section-body">{main}</div> : <Section title="Scene">{main}</Section>}
       {scene && (
         <>
-          <BackgroundFields scene={scene} images={images} change={change} preview={preview} />
-          <Section title="Environment">
+          <BackgroundFields
+            open={!inTab}
+            scene={scene}
+            images={images}
+            change={change}
+            preview={preview}
+          />
+          <Section title="Environment" open={!inTab}>
             <Choice
               label="Surroundings"
               value={scene.environment}
@@ -199,7 +213,7 @@ export function SceneSettings() {
               {...live((environment_intensity) => ({ environment_intensity }))}
             />
           </Section>
-          <Section title="Floor">
+          <Section title="Floor" open={!inTab}>
             <Check label="Floor" value={scene.floor} onChange={(floor) => change({ floor })} />
             {scene.floor && (
               <>

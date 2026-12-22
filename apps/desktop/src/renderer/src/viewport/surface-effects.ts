@@ -18,6 +18,11 @@ export const SELF_SHADOWS = 'selfShadows'
 export function asSurface<T extends THREE.Mesh>(mesh: T): T {
   mesh.layers.enable(SURFACE_LAYER)
   mesh.castShadow = true
+  return showShadows(mesh)
+}
+
+/** Let a mesh show the shadows that fall on the model, when the scene asks for it. */
+export function showShadows<T extends THREE.Mesh>(mesh: T): T {
   mesh.onBeforeRender = (_renderer, scene) => {
     mesh.receiveShadow = !!scene.userData[SELF_SHADOWS]
   }

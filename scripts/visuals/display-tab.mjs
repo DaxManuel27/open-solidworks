@@ -174,7 +174,13 @@ export async function displayTab(context) {
   // The toolbar's Appearance opens the tab. Empty sections say so; scene, lights and cameras show.
   await click('Appearance')
   await wait(() => js(`!!document.querySelector('.display-tab')`), 'the Display tab')
-  await ui.hasRows('scene', ['Default'])
+  await wait(() => js(`!!document.querySelector('[data-section=scene] select')`), 'the scene')
+  assert.equal(
+    await js(
+      `document.querySelector('[data-section=scene] select').selectedOptions[0].textContent`,
+    ),
+    'None (app default)',
+  )
   await ui.hasRows('lights', ['Ambient', 'Key', 'Fill'])
   await ui.hasRows('cameras', [])
   await ui.thumbnails()

@@ -252,6 +252,8 @@ export class Engine {
   private previewShown = false
   /** Called after the camera moves, for HTML overlays. */
   onCamera: () => void = () => {}
+  /** Called while the frame just drawn can still be copied from the canvas. */
+  onDrawn: (() => void) | null = null
 
   constructor(private readonly container: HTMLElement) {
     this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true })
@@ -264,9 +266,11 @@ export class Engine {
     this.looks = new LookMaterials(this.textures)
     this.decals = new DecalSet(this.textures)
     // Most light comes from the surroundings; the headlight shapes what faces the viewer.
-    const key = new THREE.DirectionalLight(0xffffff, 1.1)
+    // It comes from over the shoulder, so that flat faces don't mirror it, but a
+    // face square to the view is as bright as with lights of 1.1 and 0.3 from the eye.
+    const key = new THREE.DirectionalLight(0xffffff, 1.41)
     key.position.set(0.4, 0.7, 1)
-    const fill = new THREE.DirectionalLight(0xffffff, 0.3)
+    const fill = new THREE.DirectionalLight(0xffffff, 0.5)
     fill.position.set(-0.6, -0.3, 0.5)
     this.headlight.add(key, fill)
     this.scene.add(this.headlight)
@@ -410,6 +414,7 @@ export class Engine {
     this.stage.frame(now, this.moved)
     this.moved = false
     this.draw()
+    this.onDrawn?.()
     this.onCamera()
   }
 
@@ -417,7 +422,6 @@ export class Engine {
     // The model box may have changed since the camera last moved.
     this.viewCamera.place()
     this.headlight.quaternion.copy(this.viewCamera.quaternion)
-    this.headlight.position.set(0, 0, 1000).applyQuaternion(this.viewCamera.quaternion)
     this.stage.render(this.camera, this.pixel)
   }
 

@@ -20,7 +20,12 @@ async function inSmallWindow(context) {
   const { js, call, click, wait, temp } = context
   console.log('Visuals smoke: scenes, lights, realistic and cartoon displays')
   const kit = await viewportKit(context)
-  const { frame, nav, noErrors, pose, shot, store, view } = kit
+  const { frame, nav, noErrors, pose, shot, store } = kit
+  /** Turn the view, and wait for the shadows and reflections a slow turn leaves out. */
+  const view = async (name) => {
+    await kit.view(name)
+    await wait(() => nav('e.stage.quality.full'), 'all effects')
+  }
   const edit = async (method, params) => {
     await store(
       `s.editDisplay(${JSON.stringify(method)}, ${JSON.stringify(params)}).then(() => true)`,

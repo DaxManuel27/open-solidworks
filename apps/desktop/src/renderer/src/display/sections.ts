@@ -7,7 +7,8 @@ import type { ComponentType } from 'react'
 import type { DisplaySettings } from '../protocol'
 import { AppearanceRows } from './appearances'
 import { DecalRows, addDecal } from './decals'
-import { CameraRows, LightRows, SceneRows } from './read-only'
+import { LightRows, SceneRows } from './lighting'
+import { CameraRows } from './read-only'
 
 export interface DisplaySection {
   id: string

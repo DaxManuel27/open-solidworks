@@ -37,7 +37,9 @@ export class Stage {
   private settings: StageSettings | undefined
   private key = ''
   /** An analysis's colours are shown: they need plain, even light. */
-  private plain = false
+  private analysed = false
+  /** How bright a solar study's sky is, or null without one. */
+  private sky: number | null = null
   private readonly placedFor = new THREE.Box3()
   private still = 0
 
@@ -47,7 +49,7 @@ export class Stage {
     /** The app's own light. */
     private readonly headlight: THREE.Object3D,
     /** The model box, live. */
-    private readonly bounds: THREE.Box3,
+    readonly bounds: THREE.Box3,
     textures: TextureStore,
     /** Ask for another frame, though nothing in it has moved. */
     private readonly redraw: () => void,
@@ -70,9 +72,22 @@ export class Stage {
 
   /** Light the model plainly while an analysis colours it. */
   setPlain(plain: boolean): void {
-    if (plain === this.plain) return
-    this.plain = plain
+    this.analysed = plain
     this.apply()
+  }
+
+  /**
+   * Leave the light to a solar study's sun, which the study puts in the scene
+   * itself, under a sky of this brightness; null ends it.
+   */
+  setSolar(sky: number | null): void {
+    this.sky = sky
+    this.apply()
+  }
+
+  /** None of the document's own lighting shows. */
+  private get plain(): boolean {
+    return this.analysed || this.sky !== null
   }
 
   /** Ink that shows on the background, or null for the theme's. */
@@ -101,7 +116,15 @@ export class Stage {
 
   private apply(): void {
     const { scene, lights, lights_edited, realistic, cartoon } = this.settings ?? {}
-    const key = JSON.stringify([scene, lights, lights_edited, realistic, cartoon, this.plain])
+    const key = JSON.stringify([
+      scene,
+      lights,
+      lights_edited,
+      realistic,
+      cartoon,
+      this.plain,
+      this.sky,
+    ])
     if (key === this.key) return
     this.key = key
     this.quality.forget()
@@ -129,7 +152,7 @@ export class Stage {
       this.environment = { name, target }
       this.scene.environment = target.texture
     }
-    this.scene.environmentIntensity = scene?.environment_intensity ?? 1
+    this.scene.environmentIntensity = this.sky ?? scene?.environment_intensity ?? 1
     this.scene.environmentRotation.y = scene?.environment_rotation ?? 0
   }
 
@@ -137,11 +160,12 @@ export class Stage {
   private place(): void {
     this.placedFor.copy(this.bounds)
     const { scene, lights = [], lights_edited } = this.settings ?? {}
-    this.floor.set(scene ?? null, this.bounds)
+    // A solar study draws its own ground.
+    this.floor.set((this.sky === null && scene) || null, this.bounds)
     for (const l of this.lights.children) if (l instanceof THREE.Light) l.dispose()
     this.lights.clear()
     const own = !this.plain && (!!scene || !!lights_edited || this.realistic)
-    this.headlight.visible = !own
+    this.headlight.visible = !own && this.sky === null
     if (own) {
       const floor = scene?.floor ? floorHeight(scene, this.bounds) : this.bounds.min.y
       const wanted = this.floor.shadows || this.realistic
@@ -193,7 +217,7 @@ export class Stage {
   render(camera: THREE.OrthographicCamera | THREE.PerspectiveCamera, pixel: number): void {
     if (!this.placedFor.equals(this.bounds)) this.place()
     const { full } = this.quality
-    this.scene.userData[SELF_SHADOWS] = this.realistic && full
+    this.scene.userData[SELF_SHADOWS] = this.sky !== null || (this.realistic && full)
     this.floor.effects(full)
     if (full && this.floor.reflects) this.floor.reflect(this.renderer, this.scene, camera)
     this.background.look(camera)

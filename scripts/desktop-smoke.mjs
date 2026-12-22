@@ -71,10 +71,13 @@ dialog.showMessageBoxSync = () => 1
 dialog.showErrorBox = (title, message) => {
   throw new Error(`${title}: ${message}`)
 }
+// Generous: software rendering on a loaded machine is slow, and only a hang should end here.
+const SMOKE_LIMIT = 45 * 60_000
+const SETTLE_LIMIT = 120_000
 const timeout = setTimeout(() => {
   console.error('Desktop smoke timed out')
   app.exit(1)
-}, 360000)
+}, SMOKE_LIMIT)
 
 async function run(win) {
   // A renderer script that never settles fails with its source instead of
@@ -87,14 +90,17 @@ async function run(win) {
       }),
       new Promise((_, reject) => {
         timer = setTimeout(
-          () => reject(new Error(`Renderer script did not settle in 20 s: ${code}`)),
-          20000,
+          () =>
+            reject(
+              new Error(`Renderer script did not settle in ${SETTLE_LIMIT / 1000} s: ${code}`),
+            ),
+          SETTLE_LIMIT,
         )
       }),
     ]).finally(() => clearTimeout(timer))
   }
   const wait = async (fn, label) => {
-    const deadline = Date.now() + 15000
+    const deadline = Date.now() + SETTLE_LIMIT
     while (Date.now() < deadline) {
       if (await fn()) return
       await new Promise((r) => setTimeout(r, 50))

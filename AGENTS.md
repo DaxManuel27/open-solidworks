@@ -67,6 +67,7 @@ pnpm perf:phase6:check  # surfacing, mould and mesh
 pnpm perf:phase7:check  # MBD, analysis and 3D PDF
 pnpm bench              # benchmark replay: recorded transcripts, no model calls
 pnpm test:viewport       # display rules: styles, silhouettes, axes
+pnpm test:render         # image files, baked textures and decals, recordings
 pnpm lint
 pnpm format:check
 pnpm typecheck

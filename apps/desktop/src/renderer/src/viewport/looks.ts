@@ -10,6 +10,7 @@ import { AppearanceMaterial, DEFAULT_LOOK, DecalMaterial } from './appearance-ma
 import { withCartoon } from './cartoon'
 import { faceRuns } from './edge-lines'
 import { freeShared, sharedGeometry } from './overlay-materials'
+import { showShadows } from './surface-effects'
 import type { TextureStore } from './textures'
 
 /** One material per entry of an appearance table, kept while entries change. */
@@ -123,7 +124,9 @@ export class DecalSet {
   /** Meshes to put in a group placed like the part; `faint` shows all of it faint. */
   objects(faint = false): THREE.Object3D[] {
     return this.decals.map((d, i) => {
-      const mesh = new THREE.Mesh(d.geometry, faint ? [d.materials[1]] : [...d.materials])
+      const mesh = showShadows(
+        new THREE.Mesh(d.geometry, faint ? [d.materials[1]] : [...d.materials]),
+      )
       // After the model's see-through faces, in the document's order.
       mesh.renderOrder = 0.1 + i * 1e-4
       mesh.raycast = () => {}

@@ -4,7 +4,9 @@ import { appearances, componentLooks, textureMapping } from './visuals/appearanc
 import { displayTab, displayTabAssembly } from './visuals/display-tab.mjs'
 import { appearanceExport } from './visuals/export.mjs'
 import { materialLifetime } from './visuals/lifetime.mjs'
+import { lighting } from './visuals/lighting.mjs'
 import { navigation } from './visuals/navigation.mjs'
+import { recordVideo, renderWindow, solarAccess } from './visuals/render.mjs'
 import { scenes } from './visuals/scenes.mjs'
 import { coveredLines, displayStyles } from './visuals/styles.mjs'
 
@@ -17,9 +19,13 @@ const SCENARIOS = {
   appearances,
   componentLooks,
   scenes,
+  lighting,
   materialLifetime,
   displayTab,
   displayTabAssembly,
+  renderWindow,
+  recordVideo,
+  solarAccess,
 }
 
 export async function visualsSmoke(context) {

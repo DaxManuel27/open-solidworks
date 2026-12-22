@@ -1,5 +1,6 @@
 import type { Tab } from '../store'
 import type { Control } from './controls'
+import { renderGroup } from './render'
 
 export interface CommandGroup {
   label: string
@@ -316,6 +317,7 @@ export const evaluateGroups: CommandGroup[] = [
       [{ command: 'makeDrawing', variant: 'large' }],
     ],
   },
+  renderGroup,
 ]
 export const pmiGroups: CommandGroup[] = [
   {
@@ -440,6 +442,7 @@ export const assemblyEvaluateGroups: CommandGroup[] = [
       [{ command: 'publish3dPdf', variant: 'large' }],
     ],
   },
+  renderGroup,
 ]
 export const drawingGroups: CommandGroup[] = [
   {

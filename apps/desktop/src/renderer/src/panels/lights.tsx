@@ -1,6 +1,7 @@
 /** The document's lights. */
-import { useEffect, useState } from 'react'
+import { useEffect } from 'react'
 import type { LightKind } from '../../../shared/tools.gen'
+import { selectRow, unselectRow, useTab } from '../display/tab-state'
 import type { DisplayLight, Vec3 } from '../protocol'
 import { useStore } from '../store'
 import { activeEngine } from '../viewport/active'
@@ -211,141 +212,186 @@ function KindFields({
   }
 }
 
-/** All of the lights and their settings, for a panel or a tab. */
-export function LightSettings() {
+const update = (id: number, part: object) =>
+  void storeDisplay('display.light.update', { id, ...part })
+
+/** What a light row is called in `useTab`. */
+export const lightRow = (id: number): string => `light ${id}`
+
+/** Turns a light on and off in the view. */
+export function LightSwitch({ light }: { light: DisplayLight }) {
+  return (
+    <input
+      type="checkbox"
+      aria-label={`${light.name} on`}
+      checked={light.display}
+      onClick={(e) => e.stopPropagation()}
+      onChange={(e) => update(light.id, { display: e.target.checked })}
+    />
+  )
+}
+
+/** Remove a light, and forget that it was selected. */
+export function deleteLight(id: number): void {
+  if (useTab.getState().row === lightRow(id)) unselectRow()
+  void storeDisplay('display.light.delete', { ids: [id] })
+}
+
+/** Adds a light of the kind chosen, and selects it. */
+export function AddLight() {
+  const add = async (type: LightKind['type']) => {
+    const ids = () => documentDisplay(useStore.getState())?.lights.map((l) => l.id) ?? []
+    const before = new Set(ids())
+    await storeDisplay('display.light.add', { kind: newKind(type), shadows: type !== 'ambient' })
+    const added = ids().find((id) => !before.has(id))
+    if (added !== undefined) selectRow(lightRow(added))
+  }
+  return (
+    <label className="field">
+      <span>Add a light</span>
+      <select
+        aria-label="Add a light"
+        value=""
+        onChange={(e) => void add(e.target.value as LightKind['type'])}
+      >
+        <option value="" disabled>
+          Type…
+        </option>
+        {KINDS.map((k) => (
+          <option key={k.value} value={k.value}>
+            {k.label}
+          </option>
+        ))}
+      </select>
+    </label>
+  )
+}
+
+/** While the app's own light is in place of the document's. */
+export function AppLightHint() {
   const display = useStore(documentDisplay)
-  const [chosen, setChosen] = useState<number | null>(null)
+  if (!display || display.scene || display.lights_edited || display.realistic) return null
+  return (
+    <p className="hint">
+      The app lights the model until you choose a scene, turn on the realistic display or change a
+      light.
+    </p>
+  )
+}
+
+/** The settings of one light. Key it by the light, so that half-typed values stay with theirs. */
+export function LightFields({ light }: { light: DisplayLight }) {
   // A drag that was never let go.
   useEffect(() => () => previewDisplay({}), [])
-  if (!display) return null
-  const { lights } = display
-  const light = lights.find((l) => l.id === chosen) ?? lights[0]
-
-  const update = (id: number, part: object) =>
-    void storeDisplay('display.light.update', { id, ...part })
   const preview = (part: object) =>
     previewDisplay({
       // Shown as if they had been changed already.
       lights_edited: true,
-      lights: lights.map((l) => (l === light ? { ...l, ...part } : l)),
+      lights: documentDisplay(useStore.getState())!.lights.map((l) =>
+        l.id === light.id ? { ...l, ...part } : l,
+      ),
     })
-  const add = async (type: LightKind['type']) => {
-    const before = new Set(lights.map((l) => l.id))
-    await storeDisplay('display.light.add', { kind: newKind(type), shadows: type !== 'ambient' })
-    const added = documentDisplay(useStore.getState())?.lights.find((l) => !before.has(l.id))
-    if (added) setChosen(added.id)
-  }
+  return (
+    <>
+      <label className="field">
+        <span>Name</span>
+        <input
+          key={light.name}
+          defaultValue={light.name}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') e.currentTarget.blur()
+            e.stopPropagation()
+          }}
+          onBlur={(e) => {
+            const name = e.target.value.trim()
+            if (name && name !== light.name) update(light.id, { name })
+          }}
+        />
+      </label>
+      <Choice
+        label="Type"
+        value={light.type}
+        options={KINDS}
+        onChange={(type) => update(light.id, { kind: newKind(type) })}
+      />
+      <ColorField
+        label="Colour"
+        value={light.color}
+        onPreview={(color) => preview({ color })}
+        onCommit={(color) => update(light.id, { color })}
+      />
+      <Slider
+        label="Brightness"
+        min={0}
+        max={3}
+        step={0.05}
+        value={light.intensity}
+        show={(v) => `${Math.round(v * 100)} %`}
+        onPreview={(intensity) => preview({ intensity })}
+        onCommit={(intensity) => update(light.id, { intensity })}
+      />
+      {light.type !== 'ambient' && (
+        <Check
+          label="Shadows"
+          value={light.shadows}
+          onChange={(shadows) => update(light.id, { shadows })}
+        />
+      )}
+      <Check
+        label="On in the view"
+        value={light.display}
+        onChange={(on) => update(light.id, { display: on })}
+      />
+      <Check
+        label="On in renders"
+        value={light.render}
+        onChange={(render) => update(light.id, { render })}
+      />
+      <KindFields
+        light={light}
+        change={(kind) => update(light.id, { kind })}
+        preview={(kind) => preview(kind)}
+      />
+    </>
+  )
+}
+
+/** All of the lights and their settings, for a panel. */
+export function LightSettings() {
+  const lights = useStore((s) => documentDisplay(s)?.lights)
+  const row = useTab((s) => s.row)
+  if (!lights) return null
+  const light = lights.find((l) => lightRow(l.id) === row) ?? lights[0]
   return (
     <>
       <Section title="Lights">
-        {!display.scene && !display.lights_edited && !display.realistic && (
-          <p className="hint">
-            The app lights the model until you choose a scene, turn on the realistic display or
-            change a light.
-          </p>
-        )}
+        <AppLightHint />
         <div className="light-list" role="listbox" aria-label="Lights">
           {lights.map((l) => (
             <div key={l.id} className={l === light ? 'light-row chosen' : 'light-row'}>
-              <input
-                type="checkbox"
-                aria-label={`${l.name} on`}
-                checked={l.display}
-                onChange={(e) => update(l.id, { display: e.target.checked })}
-              />
-              <button role="option" aria-selected={l === light} onClick={() => setChosen(l.id)}>
+              <LightSwitch light={l} />
+              <button
+                role="option"
+                aria-selected={l === light}
+                onClick={() => selectRow(lightRow(l.id))}
+              >
                 {l.name}
               </button>
               <button
                 title={`Delete ${l.name}`}
                 aria-label={`Delete ${l.name}`}
-                onClick={() => void storeDisplay('display.light.delete', { ids: [l.id] })}
+                onClick={() => deleteLight(l.id)}
               >
                 ✕
               </button>
             </div>
           ))}
         </div>
-        <label className="field">
-          <span>Add a light</span>
-          <select
-            aria-label="Add a light"
-            value=""
-            onChange={(e) => void add(e.target.value as LightKind['type'])}
-          >
-            <option value="" disabled>
-              Type…
-            </option>
-            {KINDS.map((k) => (
-              <option key={k.value} value={k.value}>
-                {k.label}
-              </option>
-            ))}
-          </select>
-        </label>
+        <AddLight />
       </Section>
       {light && (
-        // Keyed, so that half-typed values stay with their light.
         <Section key={light.id} title={light.name}>
-          <label className="field">
-            <span>Name</span>
-            <input
-              key={light.name}
-              defaultValue={light.name}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') e.currentTarget.blur()
-                e.stopPropagation()
-              }}
-              onBlur={(e) => {
-                const name = e.target.value.trim()
-                if (name && name !== light.name) update(light.id, { name })
-              }}
-            />
-          </label>
-          <Choice
-            label="Type"
-            value={light.type}
-            options={KINDS}
-            onChange={(type) => update(light.id, { kind: newKind(type) })}
-          />
-          <ColorField
-            label="Colour"
-            value={light.color}
-            onPreview={(color) => preview({ color })}
-            onCommit={(color) => update(light.id, { color })}
-          />
-          <Slider
-            label="Brightness"
-            min={0}
-            max={3}
-            step={0.05}
-            value={light.intensity}
-            show={(v) => `${Math.round(v * 100)} %`}
-            onPreview={(intensity) => preview({ intensity })}
-            onCommit={(intensity) => update(light.id, { intensity })}
-          />
-          {light.type !== 'ambient' && (
-            <Check
-              label="Shadows"
-              value={light.shadows}
-              onChange={(shadows) => update(light.id, { shadows })}
-            />
-          )}
-          <Check
-            label="On in the view"
-            value={light.display}
-            onChange={(on) => update(light.id, { display: on })}
-          />
-          <Check
-            label="On in renders"
-            value={light.render}
-            onChange={(render) => update(light.id, { render })}
-          />
-          <KindFields
-            light={light}
-            change={(kind) => update(light.id, { kind })}
-            preview={(kind) => preview(kind)}
-          />
+          <LightFields light={light} />
         </Section>
       )}
     </>
