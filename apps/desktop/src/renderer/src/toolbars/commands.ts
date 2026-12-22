@@ -12,6 +12,7 @@ import { type NavTool, toggleNavTool, useNavigation } from '../viewport/navigati
 import { activeEngine } from '../viewport/active'
 import { useViewStyle } from '../viewport/display-state'
 import { displayCommands } from './display'
+import { sectionCommands } from './section'
 import type { IconId } from './icons'
 import { FORM_FEATURES, type Needs } from './phase6'
 
@@ -632,7 +633,7 @@ export const commands = {
     active: () => useNavigation.getState().perspective,
     unavailable: noModel,
   },
-  section: placeholder('Section View', 'section'),
+  ...sectionCommands,
   ...displayCommands,
   appearance: placeholder('Appearance', 'appearance'),
   scene: placeholder('Scene', 'scene'),

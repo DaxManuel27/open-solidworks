@@ -206,6 +206,17 @@ export class Cutting {
     this.engine.requestRender()
   }
 
+  /** Do something with the whole model on screen. */
+  without<T>(work: () => T): T {
+    const { input } = this
+    this.set(UNCUT)
+    try {
+      return work()
+    } finally {
+      this.set(input)
+    }
+  }
+
   // ---- Drawing ----
 
   /** Draw a frame with what is hidden left out; `render` draws the scene as the engine would. */

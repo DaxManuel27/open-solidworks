@@ -20,7 +20,7 @@ const controls: Control[] = [
     ],
   },
   { command: 'normal' },
-  { command: 'section' },
+  { command: 'section', menu: ['section', 'removeSection', 'modelBreak', 'removeBreak'] },
   {
     label: 'Display Style',
     icon: 'styleShaded',

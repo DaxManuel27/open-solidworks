@@ -372,7 +372,7 @@ async function run(win) {
   assert.equal(await js(`document.activeElement.getAttribute('data-command')`), 'open')
   await key('End')
   assert.equal(await js(`document.activeElement.getAttribute('data-command')`), 'options')
-  for (const id of ['direct', 'section', 'appearance', 'scene', 'viewSettings']) {
+  for (const id of ['direct', 'appearance', 'scene', 'viewSettings']) {
     assert.equal(await js(`document.querySelector('[data-command="${id}"]').disabled`), true, id)
     assert.match(
       await js(`document.querySelector('[data-command="${id}"]').title`),

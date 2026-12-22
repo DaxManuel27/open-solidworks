@@ -39,8 +39,8 @@ export function ViewsStrip() {
   }
   const show = (v: View3dData) => {
     if (active === v.id) {
+      // The document's own section shows again.
       useStore.setState({ activeView3d: null })
-      applySection(null)
       return
     }
     activeEngine()?.goToPose(v.pose)

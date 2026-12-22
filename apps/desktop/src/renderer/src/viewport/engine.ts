@@ -1193,7 +1193,7 @@ export class Engine {
   }
 
   /** Objects under the cursor; thin ones count within `slack` pixels of it. */
-  private hitsNear(
+  hitsNear(
     objects: THREE.Object3D[],
     clientX: number,
     clientY: number,
@@ -1870,7 +1870,10 @@ export class Engine {
   /** A PNG of the model seen from `p`, base64, for a 3D PDF's poster. The
    * camera is put back afterwards, so the view the user sees never moves. */
   posterAt(p: CameraPose, width: number, height: number): string {
-    const image = this.viewCamera.withPose(p, () => this.thumbnail(width, height))
+    // The model in a 3D PDF is whole.
+    const image = this.cutting.without(() =>
+      this.viewCamera.withPose(p, () => this.thumbnail(width, height)),
+    )
     this.requestRender()
     return image
   }

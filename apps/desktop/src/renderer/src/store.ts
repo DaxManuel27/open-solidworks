@@ -73,6 +73,8 @@ export type PanelType =
   | 'curvature_combs'
   | 'symmetry_check'
   | 'section_properties'
+  | 'model_section'
+  | 'model_break'
   | 'sensors'
   | 'performance'
   | 'check_entity'

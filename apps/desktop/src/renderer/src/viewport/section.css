@@ -1,0 +1,31 @@
+.cut-face-card {
+  position: absolute;
+  left: 12px;
+  bottom: 40px;
+  display: grid;
+  grid-template-columns: auto auto;
+  gap: 2px 12px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel);
+  font-size: 12px;
+}
+
+.cut-face-card button {
+  justify-self: end;
+  border: none;
+  background: none;
+  padding: 0 4px;
+}
+
+.cut-row {
+  width: 100%;
+  border: none;
+  background: none;
+  text-align: left;
+}
+
+.cut-row.picked {
+  background: var(--accent-soft);
+}

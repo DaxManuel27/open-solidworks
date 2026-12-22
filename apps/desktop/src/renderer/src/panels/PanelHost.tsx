@@ -74,6 +74,7 @@ import { AdvancedDressupPanel, BoundaryPanel, CurvePanel, SweepLoftPanel } from 
 import { ConfigurationsPanel } from './configurations'
 import { EquationsPanel } from './equations'
 import { BodiesPanel } from './bodies'
+import { ModelBreakPanel, ModelSectionPanel } from './section'
 import type { Panel } from '../store'
 import {
   ChamferPanel,
@@ -322,6 +323,10 @@ export function PanelHost({ panel }: { panel: Panel }) {
       return <SymmetryPanel key={key} />
     case 'section_properties':
       return <SectionPropertiesPanel key={key} />
+    case 'model_section':
+      return <ModelSectionPanel key={key} />
+    case 'model_break':
+      return <ModelBreakPanel key={key} />
     case 'sensors':
       return <SensorsPanel key={key} />
     case 'performance':
