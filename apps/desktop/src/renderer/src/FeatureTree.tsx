@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
+import { DisplayStyleMenu } from './DisplayStyleMenu'
 import { sensorValue } from './panels/evaluate'
 import type { FeatureView, Ref } from './protocol'
 import { useCutList } from './panels/weldment/cutlist'
@@ -161,6 +162,8 @@ export function FeatureTree() {
   const selection = useStore((s) => s.selection)
   const run = useStore((s) => s.run)
   const [menu, setMenu] = useState<Menu | null>(null)
+  const [bodyMenu, setBodyMenu] = useState<{ x: number; y: number; id: string } | null>(null)
+  const closeBodyMenu = useCallback(() => setBodyMenu(null), [])
   const [renaming, setRenaming] = useState<number | null>(null)
   const [drop, setDrop] = useState<number | null>(null)
 
@@ -494,7 +497,15 @@ export function FeatureTree() {
               {title} ({list.length})
             </div>
             {list.map((body) => (
-              <div className="tree-item" key={body.id}>
+              <div
+                className="tree-item"
+                key={body.id}
+                data-body={body.id}
+                onContextMenu={(e) => {
+                  e.preventDefault()
+                  setBodyMenu({ x: e.clientX, y: e.clientY, id: body.id })
+                }}
+              >
                 <input
                   type="checkbox"
                   aria-label={`Show ${body.name}`}
@@ -514,8 +525,8 @@ export function FeatureTree() {
                   }}
                   title={
                     body.kind === 'mesh'
-                      ? `${body.triangles ?? 0} triangles; double-click to rename`
-                      : 'Select; double-click to rename'
+                      ? `${body.triangles ?? 0} triangles; double-click to rename, right-click for its display style`
+                      : 'Select; double-click to rename, right-click for its display style'
                   }
                 >
                   {body.name}
@@ -549,6 +560,18 @@ export function FeatureTree() {
       )}
       {rows}
       <div className="tree-tail" {...dropZone(features.length)} />
+      {bodyMenu && (
+        <DisplayStyleMenu
+          at={bodyMenu}
+          onClose={closeBodyMenu}
+          value={snapshot.display?.body_styles[bodyMenu.id] ?? null}
+          onChange={(style) =>
+            void useStore
+              .getState()
+              .editDisplay('display.body_style.set', { bodies: [bodyMenu.id], style })
+          }
+        />
+      )}
       {menu && (
         <div
           className="context-menu"

@@ -62,6 +62,11 @@ const paths = {
   roll: 'M3 14a9 9 0 0 1 18 0 M18 11l3 3 3-3 M8 18h8',
   perspective: 'M3 4h18l-5 7H8z M8 11v6h8v-6 M3 4v17l5-4 M21 4v17l-5-4 M3 21h18',
   orientation: 'm3 7 9-5 9 5v10l-9 5-9-5z M3 7l9 5 9-5 M12 12v10',
+  styleShaded: 'm3 7 9-5 9 5v10l-9 5-9-5z M12 12v10 M14 13v7 M16 12v7 M18 11v7',
+  styleHiddenRemoved: 'm3 7 9-5 9 5v10l-9 5-9-5z M3 7l9 5 9-5 M12 12v10',
+  styleHiddenVisible:
+    'm3 7 9-5 9 5v10l-9 5-9-5z M3 7l9 5 9-5 M12 12v10 M12 2v2 M12 6v2 M3 17l2-1 M7 15l2-1 M21 17l-2-1 M17 15l-2-1',
+  styleWireframe: 'm3 7 9-5 9 5v10l-9 5-9-5z M3 7l9 5 9-5 M12 12v10 M12 2v10 M3 17l9-5 9 5',
   normal: 'M3 19h18 M12 19V3 M7 8l5-5 5 5 M12 15h4v4',
   section: 'M3 3h18v18H3z M3 21 21 3 M7 21 21 7 M12 21l9-9',
   visibility: 'M2 12c5-10 15-10 20 0-5 10-15 10-20 0 M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0',

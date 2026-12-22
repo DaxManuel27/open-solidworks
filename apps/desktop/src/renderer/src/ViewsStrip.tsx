@@ -8,6 +8,7 @@ import { useState } from 'react'
 import type { View3dData } from './protocol'
 import { useStore } from './store'
 import { activeEngine } from './viewport/active'
+import { DEFAULT_STYLE, showStyle, useViewStyle } from './viewport/display-state'
 import { applySection, currentSection } from './viewport/view-section'
 
 const EMPTY: View3dData[] = []
@@ -30,6 +31,7 @@ export function ViewsStrip() {
     const r = await run('display.view3d.add', {
       pose: e.pose(),
       thumbnail: e.thumbnail(),
+      style: useViewStyle.getState().style,
       section: currentSection(),
     })
     const added = r?.display?.views3d?.at(-1)
@@ -42,6 +44,7 @@ export function ViewsStrip() {
       return
     }
     activeEngine()?.goToPose(v.pose)
+    showStyle(v.style ?? DEFAULT_STYLE)
     applySection(v.section)
     useStore.setState({ activeView3d: v.id })
   }
@@ -52,6 +55,7 @@ export function ViewsStrip() {
       id: v.id,
       pose: e.pose(),
       thumbnail: e.thumbnail(),
+      style: useViewStyle.getState().style,
       section: currentSection(),
     })
   }

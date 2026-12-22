@@ -250,12 +250,14 @@ export function ToolbarControl({ control }: { control: Control }) {
               return (
                 <button
                   key={id}
-                  role="menuitem"
+                  role={c.keepOpen ? 'menuitemcheckbox' : 'menuitem'}
+                  aria-checked={c.keepOpen ? c.active : undefined}
                   aria-label={c.label}
                   data-command={id}
                   disabled={!!c.reason}
                   title={`${c.label}${c.shortcut ? ` (${c.shortcut})` : ''}${c.reason ? ` — ${c.reason}` : ''}`}
                   onClick={() => {
+                    if (c.keepOpen) return void executeCommand(id)
                     close(!c.view)
                     // Arrow keys turn the view next, rather than move along the toolbar.
                     if (c.view) activeEngine()?.canvas.focus({ preventScroll: true })

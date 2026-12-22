@@ -2,7 +2,17 @@ import * as THREE from 'three'
 import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js'
 import { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js'
 import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeometry.js'
-import type { DatumGeometry, Kind, MeshBodyView, PlaneData, Ref, Scene, Vec3 } from '../protocol'
+import type {
+  BodyView,
+  DatumGeometry,
+  DisplaySettings,
+  Kind,
+  MeshBodyView,
+  PlaneData,
+  Ref,
+  Scene,
+  Vec3,
+} from '../protocol'
 import { decodeF32, decodeU32 } from '../protocol'
 import type { AnalysisOverlay, FacetSelection, Pick, PickKind, ViewName } from '../store'
 import { type FieldOverlay, fieldMesh, lineMesh, recolor, updateZebra, zebraMesh } from './fields'
@@ -12,12 +22,23 @@ import { loadDraftingFont } from '../fonts'
 import { type Topology, entityPoints, faceFrame } from './entity-geometry'
 import { STANDARD_VIEWS, boxCorners } from './orientation'
 import { type Nearness, segmentNearness } from './segment'
+import { type TopologyStyles, bodyStyles, faceRuns, isLineStyle, seesThrough } from './edge-lines'
+import { LineMaterials } from './line-passes'
+import {
+  type PassGeometry,
+  disposePasses,
+  facetGeometry,
+  passGeometry,
+  passObjects,
+} from './style-passes'
+import { DEFAULT_STYLE, type EntityType, typeShown } from './display-state'
+import { temporaryAxes } from './temporary-axes'
+import { cameraGlyphs, lightGlyphs } from './type-glyphs'
 import { ViewCamera } from './view-camera'
-import type { CameraPose } from '../../../shared/tools.gen'
+import type { CameraPose, ModelDisplayStyle } from '../../../shared/tools.gen'
 
 export const COLORS = {
   body: 0xb9c3cd,
-  edge: 0x1f262e,
   hover: 0xf59e0b,
   selected: 0x2563eb,
   aux: 0x0ea5e9,
@@ -25,16 +46,33 @@ export const COLORS = {
   plane: 0x5b8def,
   sketch: 0x1d4ed8,
   datum: 0x64748b,
-  /** Edges of surface bodies, so open boundaries stand out. */
-  surfaceEdge: 0x7c3aed,
   mesh: 0xa9b7a4,
   handle: 0xdc2626,
+}
+
+/** The body's materials: one per way of showing a face, then an analysis's colours. */
+const SLOT = {
+  base: 0,
+  hover: 1,
+  selected: 2,
+  aux: 3,
+  /** Not drawn, but still there to pick. */
+  unshaded: 4,
+  /** Added to a highlight for faces without shading: lines show through it. */
+  glass: 4,
+}
+
+/** Lines and hiding faces of a body, in its display styles. */
+interface Passes {
+  geometry: PassGeometry
+  group: THREE.Group
 }
 
 /** A graphics mesh body in the viewport. */
 interface MeshBody {
   id: string
   mesh: THREE.Mesh
+  passes: Passes | null
   positions: Float32Array
   indices: Uint32Array
 }
@@ -43,10 +81,12 @@ interface MeshBody {
 interface BodyMesh {
   hidden: Record<Kind, Set<number>>
   mesh: THREE.Mesh
-  edges: THREE.LineSegments
+  passes: Passes | null
+  styles: TopologyStyles
   faceRanges: Uint32Array
   edgePoints: Float32Array
   edgeRanges: Uint32Array
+  edgeFlags: Uint32Array
   vertices: Float32Array
   faceCount: number
   materials: THREE.Material[]
@@ -65,6 +105,24 @@ function hiddenTopology(scene: Scene): Record<Kind, Set<number>> {
       if (!body.hidden) for (const index of body[key]) result[kind].delete(index)
   }
   return result
+}
+
+/** Pixels an entity in sight wins by over one seen through the model. */
+export const BEHIND = 2
+
+/** A body as the line passes and measurements take it. */
+function passMesh(b: BodyMesh) {
+  const g = b.mesh.geometry
+  return {
+    geometry: g,
+    positions: g.getAttribute('position').array,
+    normals: g.getAttribute('normal').array,
+    indices: g.getIndex()!.array,
+    faceRanges: b.faceRanges,
+    edgePoints: b.edgePoints,
+    edgeRanges: b.edgeRanges,
+    edgeFlags: b.edgeFlags,
+  }
 }
 
 export interface HighlightSet {
@@ -125,6 +183,17 @@ export class Engine {
   private facetGroup = new THREE.Group()
   private handleGroup = new THREE.Group()
   private surfaceEdges = new Set<number>()
+  private bodies: BodyView[] = []
+  /** How the model is shown: the view's style and the document's display settings. */
+  private style: ModelDisplayStyle = DEFAULT_STYLE
+  private display: DisplaySettings | undefined
+  /** Shared by everything drawn in lines. */
+  readonly lineMaterials = new LineMaterials()
+  private readonly darkTheme = window.matchMedia('(prefers-color-scheme: dark)')
+  private originGroup = new THREE.Group()
+  private temporaryGroup = new THREE.Group()
+  /** Cameras and lights. */
+  private glyphGroup = new THREE.Group()
   private analysis: AnalysisOverlay | null = null
   /** Field or zebra mesh drawn in place of the body while an analysis is open. */
   private fieldGroup = new THREE.Group()
@@ -147,6 +216,7 @@ export class Engine {
   private frame = 0
   private highlights: HighlightSet = { hover: null, selected: [], aux: [] }
   private showStdPlanes = false
+  private previewShown = false
   /** Called after the camera moves, for HTML overlays. */
   onCamera: () => void = () => {}
 
@@ -175,16 +245,29 @@ export class Engine {
       this.fieldGroup,
       this.analysisLines,
       this.annotations.group,
+      this.originGroup,
+      this.temporaryGroup,
+      this.glyphGroup,
     ]) {
       this.scene.add(g)
     }
+    this.themeChanged()
+    this.darkTheme.addEventListener('change', this.themeChanged)
     this.buildStdPlanes()
     this.resize()
     this.viewCamera.subscribe(() => this.requestRender())
     new ResizeObserver(() => this.resize()).observe(container)
   }
 
+  private readonly themeChanged = () => {
+    const ink = getComputedStyle(this.container).getPropertyValue('--fg').trim()
+    this.lineMaterials.setLineColor(ink || '#1f262e')
+    this.requestRender()
+  }
+
   dispose(): void {
+    this.darkTheme.removeEventListener('change', this.themeChanged)
+    this.lineMaterials.dispose()
     this.annotations.dispose()
     cancelAnimationFrame(this.frame)
     this.renderer.dispose()
@@ -200,6 +283,7 @@ export class Engine {
     if (min && max) this.bounds.set(v3(min), v3(max))
     else this.bounds.set(new THREE.Vector3(-50, -50, -50), new THREE.Vector3(50, 50, 50))
     this.buildStdPlanes()
+    this.showTypes()
   }
 
   /** The three.js camera of the current view. */
@@ -234,6 +318,7 @@ export class Engine {
     if (!w || !h) return
     this.renderer.setSize(w, h)
     this.viewCamera.setSize(w, h)
+    this.lineMaterials.setSize(w, h, this.renderer.getPixelRatio())
     this.highlightGroup.traverse((o) => {
       const m = (o as THREE.Mesh).material
       if (m instanceof LineMaterial) m.resolution.set(w, h)
@@ -267,11 +352,13 @@ export class Engine {
 
   setScene(scene: Scene | null): void {
     this.clearBody()
+    this.bodies = scene?.bodies ?? []
     this.disposeThreadLines(this.datumGroup)
     this.datumGroup.clear()
     this.datumMeshes = []
     this.sketchGroup.clear()
     if (!scene) {
+      this.showTypes()
       this.requestRender()
       return
     }
@@ -284,17 +371,18 @@ export class Engine {
       scene.bodies.filter((b) => b.kind === 'surface' && !b.hidden).flatMap((b) => b.edges),
     )
     if (scene.body) {
-      this.body = this.uploadBody(scene.body, this.bodyGroup, false, hiddenTopology(scene))
-      this.body.mesh.visible = !this.fieldShown
+      this.body = this.uploadBody(scene.body, this.bodyGroup, false, scene)
+      this.showFaces()
     }
     this.setMeshes(scene.meshes ?? [])
     for (const d of scene.datums) this.addDatum(d.id, d.geometry)
     for (const curve of [
-      ...scene.curves,
-      ...scene.sketches3d.map((s) => ({ ...s, segments: [] })),
+      ...scene.curves.map((c) => ({ ...c, type: 'curves' as const })),
+      ...scene.sketches3d.map((s) => ({ ...s, type: 'sketches' as const, segments: [] })),
     ]) {
       const addCurves = (polylines: number[][], ref?: Ref) => {
         const group = new THREE.Group()
+        group.userData.type = curve.type
         for (const polyline of polylines) {
           const geometry = new THREE.BufferGeometry().setAttribute(
             'position',
@@ -361,14 +449,137 @@ export class Engine {
       }
     }
     this.buildStdPlanes()
+    this.showTypes()
     this.applyHighlights()
+  }
+
+  // ---- Display styles and hidden types ----
+
+  /**
+   * Show the model in `style`, with the document's body styles, tangent
+   * edges and hidden types. Only lines and materials change: the mesh stays.
+   */
+  setDisplay(style: ModelDisplayStyle, display: DisplaySettings | undefined): void {
+    const [was, before] = [this.style, this.display]
+    this.style = style
+    this.display = display
+    const changed = (a: unknown, b: unknown) => JSON.stringify(a) !== JSON.stringify(b)
+    if (
+      was !== style ||
+      before?.tangent_edges !== display?.tangent_edges ||
+      changed(before?.body_styles, display?.body_styles)
+    ) {
+      if (this.body) this.styleBody(this.body)
+      for (const m of this.meshBodies) this.styleMeshBody(m)
+      this.applyHighlights()
+    }
+    if (
+      changed(before?.hidden_types, display?.hidden_types) ||
+      changed(before?.cameras, display?.cameras) ||
+      changed(before?.lights, display?.lights)
+    )
+      this.showTypes()
+    this.requestRender()
+  }
+
+  private stylesOf(
+    bodies: BodyView[],
+    b: { faceRanges: Uint32Array; edgeRanges: Uint32Array; vertices: Float32Array },
+    preview = false,
+  ): TopologyStyles {
+    return bodyStyles(
+      {
+        faces: b.faceRanges.length - 1,
+        edges: b.edgeRanges.length - 1,
+        vertices: b.vertices.length / 3,
+      },
+      bodies,
+      preview ? DEFAULT_STYLE : this.style,
+      preview ? {} : (this.display?.body_styles ?? {}),
+    )
+  }
+
+  private replacePasses(owner: { passes: Passes | null }, g: PassGeometry, into: THREE.Group) {
+    if (owner.passes) {
+      owner.passes.group.removeFromParent()
+      disposePasses(owner.passes.geometry)
+    }
+    const group = new THREE.Group()
+    group.add(...passObjects(g, this.lineMaterials))
+    into.add(group)
+    owner.passes = { geometry: g, group }
+  }
+
+  private styleBody(b: BodyMesh): void {
+    b.styles = this.stylesOf(this.bodies, b)
+    this.replacePasses(
+      b,
+      passGeometry(passMesh(b), b.styles, this.display?.tangent_edges ?? 'visible', (e) =>
+        this.surfaceEdges.has(e) ? 'surface' : undefined,
+      ),
+      this.bodyGroup,
+    )
+    this.showFaces()
+  }
+
+  private styleMeshBody(m: MeshBody): void {
+    const style = this.display?.body_styles?.[m.id] ?? this.style
+    this.replacePasses(m, facetGeometry(m.mesh.geometry, style), this.meshGroup)
+    this.shadeMeshBody(m)
+  }
+
+  /** A mesh body's facets show in shaded styles, and while an analysis colours them. */
+  private shadeMeshBody(m: MeshBody): void {
+    const style = this.display?.body_styles?.[m.id] ?? this.style
+    const colored = this.analysis?.mesh?.body === m.id
+    ;(m.mesh.material as THREE.Material).visible = colored || !isLineStyle(style)
+  }
+
+  /** An analysis's field stands in for the body's faces, and a preview is seen through them. */
+  private showFaces(): void {
+    if (!this.body) return
+    this.body.mesh.visible = !this.fieldShown
+    this.body.passes?.group.traverse((o) => {
+      if (o.userData.hiding) o.visible = !this.fieldShown && !this.previewShown
+    })
+  }
+
+  /** Show or hide everything whose type can be hidden. */
+  private showTypes(): void {
+    const shown = (type: EntityType) => typeShown(this.display, type)
+    for (const o of this.datumGroup.children)
+      if (o.userData.type) o.visible = shown(o.userData.type as EntityType)
+    this.sketchGroup.visible = shown('sketches')
+    this.originGroup.visible = shown('origins')
+    for (const group of [this.temporaryGroup, this.glyphGroup]) {
+      group.traverse((o) => {
+        if (!(o instanceof THREE.Line)) return
+        o.geometry.dispose()
+        ;(o.material as THREE.Material).dispose()
+      })
+      group.clear()
+    }
+    const b = this.body
+    if (b && shown('temporary_axes'))
+      this.temporaryGroup.add(
+        axisLines(
+          temporaryAxes(passMesh(b), (f) => !b.hidden.face.has(f)),
+          this.size,
+        ),
+      )
+    if (shown('cameras'))
+      this.glyphGroup.add(...cameraGlyphs(this.display?.cameras ?? [], this.size))
+    if (shown('lights'))
+      this.glyphGroup.add(...lightGlyphs(this.display?.lights ?? [], this.bounds))
   }
 
   setPreview(scene: Scene | null): void {
     this.disposeThreadLines(this.previewGroup)
     this.previewGroup.traverse((o) => (o as THREE.Mesh).geometry?.dispose())
     this.previewGroup.clear()
-    if (scene?.body) this.uploadBody(scene.body, this.previewGroup, true, hiddenTopology(scene))
+    if (scene?.body) this.uploadBody(scene.body, this.previewGroup, true, scene)
+    this.previewShown = !!scene?.body
+    this.showFaces()
     for (const annotation of scene?.cosmetic_threads ?? []) {
       if (!annotation.hidden) this.addThreadLines(annotation.polylines, this.previewGroup)
     }
@@ -423,8 +634,9 @@ export class Engine {
     p: Scene['body'] & object,
     group: THREE.Group,
     preview: boolean,
-    hidden: Record<Kind, Set<number>>,
+    scene: Scene,
   ): BodyMesh {
+    const hidden = hiddenTopology(scene)
     const geom = new THREE.BufferGeometry()
     geom.setAttribute('position', new THREE.BufferAttribute(decodeF32(p.positions), 3))
     geom.setAttribute('normal', new THREE.BufferAttribute(decodeF32(p.normals), 3))
@@ -451,70 +663,56 @@ export class Engine {
         polygonOffsetUnits: 1,
         side: THREE.DoubleSide,
       })
-    const materials = [base, mat(COLORS.hover), mat(COLORS.selected), mat(COLORS.aux)]
-    // One draw call per run of visible faces.
-    let runStart = -1
-    for (let f = 0; f <= p.face_count; f++) {
-      const visible = f < p.face_count && !hidden.face.has(f)
-      if (visible && runStart < 0) runStart = faceRanges[f]! * 3
-      if (!visible && runStart >= 0) {
-        const end = faceRanges[f]! * 3
-        if (end > runStart) geom.addGroup(runStart, end - runStart, 0)
-        runStart = -1
-      }
+    const highlights = [COLORS.hover, COLORS.selected, COLORS.aux]
+    const glass = (c: number) => {
+      const m = mat(c)
+      Object.assign(m, { transparent: true, opacity: 0.35, depthWrite: false })
+      return m
     }
+    const materials = [
+      base,
+      ...highlights.map(mat),
+      new THREE.MeshBasicMaterial({ visible: false, side: THREE.DoubleSide }),
+      ...highlights.map(glass),
+    ]
+    for (const r of faceRuns(faceRanges, (f) => (hidden.face.has(f) ? null : SLOT.base)))
+      geom.addGroup(r.start, r.count, r.slot)
     const mesh = new THREE.Mesh(geom, materials)
     group.add(mesh)
 
     const edgePoints = decodeF32(p.edge_points)
     const edgeRanges = decodeU32(p.edge_ranges)
-    const segs: number[] = []
-    for (let e = 0; e + 1 < edgeRanges.length; e++) {
-      if (hidden.edge.has(e)) continue
-      for (let i = edgeRanges[e]!; i + 1 < edgeRanges[e + 1]!; i++) {
-        segs.push(edgePoints[3 * i]!, edgePoints[3 * i + 1]!, edgePoints[3 * i + 2]!)
-        segs.push(edgePoints[3 * i + 3]!, edgePoints[3 * i + 4]!, edgePoints[3 * i + 5]!)
-      }
-    }
-    const eg = new THREE.BufferGeometry().setAttribute(
-      'position',
-      new THREE.Float32BufferAttribute(segs, 3),
-    )
-    const edges = new THREE.LineSegments(
-      eg,
-      new THREE.LineBasicMaterial({ color: preview ? 0x92400e : COLORS.edge }),
-    )
-    group.add(edges)
-    if (!preview && this.surfaceEdges.size) {
-      const open: number[] = []
-      for (const e of this.surfaceEdges) {
-        if (hidden.edge.has(e) || e + 1 >= edgeRanges.length) continue
-        for (let i = edgeRanges[e]!; i + 1 < edgeRanges[e + 1]!; i++)
-          for (let k = 0; k < 6; k++) open.push(edgePoints[3 * i + k]!)
-      }
-      const og = new THREE.BufferGeometry().setAttribute(
-        'position',
-        new THREE.Float32BufferAttribute(open, 3),
-      )
-      group.add(
-        new THREE.LineSegments(og, new THREE.LineBasicMaterial({ color: COLORS.surfaceEdge })),
-      )
-    }
-    this.requestRender()
-    return {
+    const vertices = decodeF32(p.vertices)
+    const body: BodyMesh = {
       hidden,
       mesh,
-      edges,
+      passes: null,
+      styles: this.stylesOf(scene.bodies, { faceRanges, edgeRanges, vertices }, preview),
       faceRanges,
       edgePoints,
       edgeRanges,
-      vertices: decodeF32(p.vertices),
+      edgeFlags: decodeU32(p.edge_flags),
+      vertices,
       faceCount: p.face_count,
       materials,
     }
+    if (preview) {
+      const lines = passGeometry(passMesh(body), body.styles, 'visible', () => 'preview')
+      this.replacePasses(body, lines, group)
+    } else this.styleBody(body)
+    this.requestRender()
+    return body
   }
 
   private addDatum(id: number, d: DatumGeometry): void {
+    const before = this.datumGroup.children.length
+    this.drawDatum(id, d)
+    const types = { plane: 'planes', axis: 'axes', point: 'points' } as const
+    const type: EntityType = d.type === 'coord_sys' ? 'coordinate_systems' : types[d.type]
+    for (const o of this.datumGroup.children.slice(before)) o.userData.type = type
+  }
+
+  private drawDatum(id: number, d: DatumGeometry): void {
     const size = this.size * 0.35
     const color = COLORS.datum
     if (d.type === 'plane') {
@@ -597,8 +795,8 @@ export class Engine {
       this.stdPlaneMeshes.push({ mesh, ref: sp.ref })
     }
     // Origin marker.
-    const axes = new THREE.AxesHelper(Math.max(8, this.size * 0.06))
-    this.planeGroup.add(axes)
+    this.originGroup.clear()
+    this.originGroup.add(new THREE.AxesHelper(Math.max(8, this.size * 0.06)))
     this.planeGroup.visible = this.showStdPlanes
   }
 
@@ -658,29 +856,17 @@ export class Engine {
     for (const a of this.highlights.aux) mark(a, 3)
     for (const s of this.highlights.selected) mark(s as { kind: string; index?: number }, 2)
     if (this.highlights.hover) mark(this.highlights.hover as { kind: string; index?: number }, 1)
+    // Faces without shading show only their highlight, as glass.
+    for (let f = 0; f < b.faceCount; f++) {
+      const own = b.styles.face[f]
+      if (own && isLineStyle(own) && style[f]! <= SLOT.aux) style[f]! += SLOT.glass
+    }
     const g = b.mesh.geometry
     g.clearGroups()
     // Faces are contiguous in the index buffer, so runs of faces with the
     // same material draw in one call instead of one call per face.
-    let runStart = -1
-    let runEnd = -1
-    let runStyle = -1
-    const flush = () => {
-      if (runEnd > runStart) g.addGroup(runStart, runEnd - runStart, runStyle)
-    }
-    for (let f = 0; f < b.faceCount; f++) {
-      const start = b.faceRanges[f]! * 3
-      const end = b.faceRanges[f + 1]! * 3
-      if (b.hidden.face.has(f) || end <= start) continue
-      if (style[f] === runStyle && start === runEnd) runEnd = end
-      else {
-        flush()
-        runStart = start
-        runEnd = end
-        runStyle = style[f]!
-      }
-    }
-    flush()
+    for (const r of faceRuns(b.faceRanges, (f) => (b.hidden.face.has(f) ? null : style[f]!)))
+      g.addGroup(r.start, r.count, r.slot)
     // Edges and vertices: fat lines and dots.
     const edgeSets: [number, number[]][] = [
       [COLORS.aux, []],
@@ -878,9 +1064,10 @@ export class Engine {
       for (let i = 0; i < b.vertices.length / 3; i++) {
         if (b.hidden.vertex.has(i)) continue
         const p = new THREE.Vector3(b.vertices[3 * i], b.vertices[3 * i + 1], b.vertices[3 * i + 2])
-        if (depth(p) > faceDepth + tol) continue
+        const behind = depth(p) > faceDepth + tol
+        if (behind && !seesThrough(b.styles.vertex[i] ?? this.style)) continue
         const s = this.toScreen(p)
-        const d = Math.hypot(s.x - mx, s.y - my)
+        const d = Math.hypot(s.x - mx, s.y - my) + (behind ? BEHIND : 0)
         if (d < bestD) {
           bestD = d
           best = i
@@ -905,8 +1092,12 @@ export class Engine {
             b.edgePoints[3 * i + 5],
           )
           const near = this.nearSegment(mx, my, p, q)
-          if (near && near.distance < bestD && near.depth <= faceDepth + tol) {
-            bestD = near.distance
+          if (!near) continue
+          const behind = near.depth > faceDepth + tol
+          if (behind && !seesThrough(b.styles.edge[e] ?? this.style)) continue
+          const d = near.distance + (behind ? BEHIND : 0)
+          if (d < bestD) {
+            bestD = d
             best = e
           }
         }
@@ -914,8 +1105,9 @@ export class Engine {
       if (best >= 0) return { kind: 'edge', index: best }
     }
     if (face && kinds.includes('face')) return { kind: 'face', index: face.index }
-    if (kinds.includes('datum') && this.datumMeshes.length) {
-      const objects = this.datumMeshes.map((d) => d.object)
+    const datums = this.datumMeshes.filter((d) => d.object.visible)
+    if (kinds.includes('datum') && datums.length) {
+      const objects = datums.map((d) => d.object)
       const hit = this.hitsNear(objects, clientX, clientY, 5)[0]
       if (hit) {
         const d = this.datumMeshes.find(
@@ -986,7 +1178,7 @@ export class Engine {
         this.fieldShown = { data: zebra.positions, mesh }
       }
     }
-    if (this.body) this.body.mesh.visible = !this.fieldShown
+    this.showFaces()
     this.analysisLines.traverse((o) => {
       ;(o as THREE.Line).geometry?.dispose()
       const m = (o as THREE.Line).material as THREE.Material | undefined
@@ -1017,6 +1209,7 @@ export class Engine {
         ;(m.mesh.material as THREE.MeshStandardMaterial).vertexColors = false
       }
       ;(m.mesh.material as THREE.Material).needsUpdate = true
+      this.shadeMeshBody(m)
     }
     this.applyHighlights()
   }
@@ -1025,6 +1218,7 @@ export class Engine {
     for (const m of this.meshBodies) {
       m.mesh.geometry.dispose()
       ;(m.mesh.material as THREE.Material).dispose()
+      if (m.passes) disposePasses(m.passes.geometry)
     }
     this.meshGroup.clear()
     this.meshBodies = []
@@ -1058,7 +1252,9 @@ export class Engine {
       }
       mesh.userData.meshBody = view.id
       this.meshGroup.add(mesh)
-      this.meshBodies.push({ id: view.id, mesh, positions, indices })
+      const body: MeshBody = { id: view.id, mesh, passes: null, positions, indices }
+      this.meshBodies.push(body)
+      this.styleMeshBody(body)
     }
     if (this.analysis) this.setAnalysis(this.analysis)
   }
@@ -1339,6 +1535,34 @@ export class Engine {
     } else if (name === 'fit') this.viewCamera.fit()
     else this.viewCamera.orient(STANDARD_VIEWS[name])
   }
+}
+
+/** Chain lines along axes, a little longer than the faces they belong to. */
+export function axisLines(
+  axes: [Vec3, Vec3][],
+  size: number,
+  matrix = new THREE.Matrix4(),
+): THREE.LineSegments {
+  const points = axes.flatMap(([a, b]) => {
+    const [p, q] = [v3(a), v3(b)]
+    const beyond = q
+      .clone()
+      .sub(p)
+      .setLength(size * 0.05)
+    return [p.sub(beyond).applyMatrix4(matrix), q.add(beyond).applyMatrix4(matrix)]
+  })
+  const lines = new THREE.LineSegments(
+    new THREE.BufferGeometry().setFromPoints(points),
+    new THREE.LineDashedMaterial({
+      color: 0x0f766e,
+      dashSize: size / 30,
+      gapSize: size / 90,
+      depthTest: false,
+    }),
+  )
+  lines.computeLineDistances()
+  lines.renderOrder = 5
+  return lines
 }
 
 function setOpacity(o: THREE.Object3D, opacity: number): void {

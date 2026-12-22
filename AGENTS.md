@@ -64,6 +64,7 @@ pnpm perf:draw:check    # drawings
 pnpm perf:phase5:check  # sheet metal and weldments
 pnpm perf:phase6:check  # surfacing, mould and mesh
 pnpm bench              # benchmark replay: recorded transcripts, no model calls
+pnpm test:viewport       # display rules: styles, silhouettes, axes
 pnpm lint
 pnpm format:check
 pnpm typecheck
