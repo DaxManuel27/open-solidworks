@@ -487,7 +487,8 @@ export async function displayTabAssembly(context) {
   await store(`s.newAssembly().then(() => true)`)
   await insert(sub, 0)
   await insert(part, 200)
-  await wait(() => store('s.asmScene?.instances.length === 3'), 'three parts')
+  // The subassembly is an instance too.
+  await wait(() => store('s.asmScene?.instances.length === 4'), 'three parts')
   await store(`(s.selectComponents([]), true)`)
   await leave(kit)
   await view('iso')
@@ -513,7 +514,7 @@ export async function displayTabAssembly(context) {
   await ui.hasRows('appearances', ['Red Plastic', places[1], 'Green Plastic', places[0]])
 
   // Selected components take a click; the editor previews only what the override covers.
-  const third = await store('s.asmScene.instances[2].key')
+  const third = await store('s.asmScene.instances[3].key')
   await store(`(s.selectComponents([${quoted(third)}]), true)`)
   const was = await store('s.snapshot.revision')
   await js(`document.querySelector(${quoted(item('Red Plastic'))}).click()`)

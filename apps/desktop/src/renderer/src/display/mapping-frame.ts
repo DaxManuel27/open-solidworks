@@ -32,11 +32,18 @@ export class MappingFrame {
   private readonly group = new THREE.Group()
   private readonly outline = new THREE.LineSegments(
     new THREE.BufferGeometry(),
-    new THREE.LineBasicMaterial({ color: COLOR, depthTest: false }),
+    // See-through ones are drawn last, over decals.
+    new THREE.LineBasicMaterial({ color: COLOR, depthTest: false, transparent: true }),
   )
   private readonly dots = new THREE.Points(
     new THREE.BufferGeometry(),
-    new THREE.PointsMaterial({ color: COLOR, size: 11, sizeAttenuation: false, depthTest: false }),
+    new THREE.PointsMaterial({
+      color: COLOR,
+      size: 11,
+      sizeAttenuation: false,
+      depthTest: false,
+      transparent: true,
+    }),
   )
   private mapping: TextureMapping | null = null
   private quad: Quad | null = null
