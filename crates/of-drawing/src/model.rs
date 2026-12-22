@@ -8,8 +8,8 @@ use std::rc::Rc;
 
 use of_assembly::cache::{Cache, Part, canonical};
 use of_assembly::{Assembly, CompRef, Loaded, Pose};
-use of_model::Ref;
 use of_model::geom::{DAffine3, Kind, Shape};
+use of_model::{FeatureKind, Model, Ref};
 
 /// One part placed in a view's model: a part view has one piece with an
 /// empty component path.
@@ -20,6 +20,9 @@ pub struct Piece {
     /// Range of this piece's edges in the combined shape.
     pub first_edge: u32,
     pub edges: u32,
+    /// When only some of the part's bodies are shown: each local edge's
+    /// index in the part's whole shape.
+    pub edge_map: Option<Vec<u32>>,
 }
 
 /// A model ready to project.
@@ -40,7 +43,12 @@ impl Scene {
             .pieces
             .iter()
             .find(|p| index >= p.first_edge && index < p.first_edge + p.edges)?;
-        let r = p.part.state().ref_for(Kind::Edge, index - p.first_edge)?;
+        let local = index - p.first_edge;
+        let global = match &p.edge_map {
+            Some(map) => *map.get(local as usize)?,
+            None => local,
+        };
+        let r = p.part.state().ref_for(Kind::Edge, global)?;
         Some(CompRef {
             component: p.component.clone(),
             entity: r,
@@ -56,7 +64,14 @@ impl Scene {
     pub fn edge_index(&self, r: &CompRef) -> Option<u32> {
         let p = self.piece(&r.component)?;
         let (kind, i) = p.part.state().index_of(&r.entity).ok()?;
-        (kind == Kind::Edge).then_some(p.first_edge + i)
+        if kind != Kind::Edge {
+            return None;
+        }
+        let local = match &p.edge_map {
+            Some(map) => map.iter().position(|g| *g == i)? as u32,
+            None => i,
+        };
+        Some(p.first_edge + local)
     }
 }
 
@@ -74,11 +89,30 @@ struct LoadedAssembly {
 pub struct Sources {
     parts: Cache,
     assemblies: HashMap<(PathBuf, Option<u32>), LoadedAssembly>,
+    /// Parts with their Flat-Pattern feature in effect.
+    flats: HashMap<(PathBuf, Option<u32>), Rc<Part>>,
 }
 
 /// Whether a path names an assembly.
 pub fn is_assembly(path: &Path) -> bool {
     of_assembly::file::is_assembly(path)
+}
+
+/// Graphics mesh bodies, as faceted shells after the B-rep (so B-rep
+/// indices don't move), for hidden-line views. Huge meshes are left out.
+fn with_meshes(state: &of_model::State, shape: Option<Shape>) -> Option<Shape> {
+    const LIMIT: usize = 200_000;
+    let meshes: Vec<Shape> = state
+        .meshes
+        .iter()
+        .filter(|m| m.mesh.triangles.len() <= LIMIT)
+        .filter_map(|m| Shape::mesh_brep(&m.mesh.positions, &m.mesh.triangles).ok())
+        .collect();
+    match (shape, meshes.is_empty()) {
+        (s, true) => s,
+        (Some(s), false) => Some(Shape::compound(std::iter::once(&s).chain(meshes.iter()))),
+        (None, false) => Some(Shape::compound(&meshes)),
+    }
 }
 
 impl Sources {
@@ -87,9 +121,26 @@ impl Sources {
         self.parts.hash(&canonical(path))
     }
 
-    /// A part built in a configuration.
-    pub fn part(&mut self, path: &Path, configuration: Option<u32>) -> Result<Rc<Part>, String> {
-        self.parts.part(path, configuration)
+    /// A part built in a configuration, flattened when `flat`.
+    pub fn part(
+        &mut self,
+        path: &Path,
+        configuration: Option<u32>,
+        flat: bool,
+    ) -> Result<Rc<Part>, String> {
+        let part = self.parts.part(path, configuration)?;
+        if !flat {
+            return Ok(part);
+        }
+        let key = (part.path.clone(), configuration);
+        if let Some(f) = self.flats.get(&key)
+            && f.hash == part.hash
+        {
+            return Ok(f.clone());
+        }
+        let flat = Rc::new(flatten(&part)?);
+        self.flats.insert(key, flat.clone());
+        Ok(flat)
     }
 
     /// A solved assembly in a configuration, reopened when its file changed
@@ -134,7 +185,7 @@ impl Sources {
             let asm = self.assembly(path, configuration)?;
             Ok(asm.doc.properties.clone())
         } else {
-            let part = self.part(path, configuration)?;
+            let part = self.part(path, configuration, false)?;
             Ok(of_model::properties::effective(part.doc())
                 .into_iter()
                 .map(|(k, v)| {
@@ -151,17 +202,47 @@ impl Sources {
         &mut self,
         path: &Path,
         configuration: Option<u32>,
+        flat: bool,
         exploded: bool,
         hidden: &[Vec<String>],
+        bodies: Option<&[of_model::BodyId]>,
     ) -> Result<Scene, String> {
+        if (flat || bodies.is_some()) && is_assembly(path) {
+            return Err("flat patterns and body views show parts".into());
+        }
         if !is_assembly(path) {
-            let part = self.part(path, configuration)?;
-            let shape = part
-                .shape()
-                .cloned()
-                .ok_or_else(|| "the part has no solid geometry".to_string())?;
+            let part = self.part(path, configuration, flat)?;
+            let whole = with_meshes(part.state(), part.display_shape().cloned())
+                .ok_or_else(|| "the part has no geometry".to_string())?;
+            let (shape, edge_map) = match bodies {
+                Some(ids) => {
+                    let chosen: Vec<&Shape> = ids
+                        .iter()
+                        .map(|id| {
+                            part.state()
+                                .any_body(id)
+                                .map(|(b, _)| &b.geometry.shape)
+                                .map_err(|_| format!("the part has no body {}", id.0))
+                        })
+                        .collect::<Result<_, _>>()?;
+                    if chosen.is_empty() {
+                        return Err("choose at least one body to show".into());
+                    }
+                    let shape = Shape::compound(chosen);
+                    let map = shape.indices_in(&whole, Kind::Edge).map_err(|e| e.0)?;
+                    (shape, Some(map))
+                }
+                None => (whole, None),
+            };
             let edges = shape.count(Kind::Edge);
-            let key = format!("{}#{}#{:?}", part.path.display(), part.hash, configuration);
+            let key = format!(
+                "{}#{}#{:?}#{}#{:?}",
+                part.path.display(),
+                part.hash,
+                configuration,
+                if flat { "flat" } else { "formed" },
+                bodies
+            );
             return Ok(Scene {
                 shape,
                 pieces: vec![Piece {
@@ -170,6 +251,7 @@ impl Sources {
                     pose: Pose::IDENTITY,
                     first_edge: 0,
                     edges,
+                    edge_map,
                 }],
                 key,
                 is_assembly: false,
@@ -196,7 +278,9 @@ impl Sources {
             let Loaded::Part(part) = &i.loaded else {
                 continue;
             };
-            let Some(s) = part.shape() else { continue };
+            let Some(s) = part.display_shape() else {
+                continue;
+            };
             let pose = poses
                 .as_ref()
                 .and_then(|p| p.get(&i.key).copied())
@@ -217,6 +301,7 @@ impl Sources {
                 pose,
                 first_edge: first,
                 edges,
+                edge_map: None,
             });
             first += edges;
         }
@@ -244,6 +329,7 @@ impl Sources {
         &mut self,
         path: &Path,
         configuration: Option<u32>,
+        flat: bool,
         exploded: bool,
         r: &CompRef,
     ) -> Result<(Rc<Part>, Pose), String> {
@@ -251,7 +337,7 @@ impl Sources {
             if !r.component.is_empty() {
                 return Err("a part view has no components".into());
             }
-            return Ok((self.part(path, configuration)?, Pose::IDENTITY));
+            return Ok((self.part(path, configuration, flat)?, Pose::IDENTITY));
         }
         let asm = self.assembly(path, configuration)?;
         let instances = asm.instances();
@@ -277,11 +363,50 @@ impl Sources {
     pub fn forget(&mut self, path: &Path) {
         self.parts.forget(path);
         let c = canonical(path);
+        self.flats.retain(|(p, _), _| *p != c);
         self.assemblies.retain(|(p, _), _| *p != c);
     }
 }
 
 /// Reference to a part entity with no component (part views).
+/// `part` with its Flat-Pattern feature in effect (added when it has none),
+/// in every configuration.
+fn flatten(part: &Part) -> Result<Part, String> {
+    if part.state().sheet_metal.is_empty() {
+        return Err("the part has no sheet metal to flatten".into());
+    }
+    let mut doc = part.doc().clone();
+    let id = match doc
+        .features
+        .iter()
+        .find(|f| matches!(f.kind, FeatureKind::FlatPattern(_)))
+    {
+        Some(f) => f.id,
+        None => doc.add(FeatureKind::FlatPattern(Default::default())),
+    };
+    doc.feature_mut(id).expect("present").suppressed = false;
+    for c in &mut doc.configurations.items {
+        c.suppressed.remove(&id);
+    }
+    let mut model = Model::new(doc);
+    model.rebuild();
+    if let Some(e) = model
+        .statuses()
+        .iter()
+        .find(|s| s.id == id)
+        .and_then(|s| s.error.clone())
+    {
+        return Err(format!("can't flatten the part: {e}"));
+    }
+    Ok(Part {
+        path: part.path.clone(),
+        hash: part.hash.clone(),
+        configuration: part.configuration,
+        model,
+        error: part.error.clone(),
+    })
+}
+
 pub fn part_ref(entity: Ref) -> CompRef {
     CompRef {
         component: Vec::new(),
@@ -307,7 +432,7 @@ impl Sources {
         path: &Path,
         configuration: Option<u32>,
     ) -> Result<Vec<PlanarFace>, String> {
-        let scene = self.scene(path, configuration, false, &[])?;
+        let scene = self.scene(path, configuration, false, false, &[], None)?;
         let mut out = Vec::new();
         for p in &scene.pieces {
             let state = p.part.state();

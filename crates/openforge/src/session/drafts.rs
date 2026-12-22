@@ -129,6 +129,21 @@ impl Session {
             "draft.commit" => {
                 draft.session.editing = None;
                 draft.session.model.doc.validate().map_err(fail)?;
+                // How the model looks needs no rebuild, and clients keep the
+                // scene they have.
+                let display_only = crate::appearance::only_display_differs(
+                    &mut self.model.doc,
+                    &mut draft.session.model.doc,
+                );
+                if display_only {
+                    let doc = self.drafts.remove(&id).unwrap().session.model.doc;
+                    if doc != self.model.doc {
+                        self.checkpoint();
+                        self.model.doc = doc;
+                    }
+                    self.remember_commit(id);
+                    return Ok(self.snapshot());
+                }
                 draft.session.model.rebuild_all();
                 if let Some((id, error)) = blocking_errors(&self.model, &mut draft.session.model)
                     .into_iter()
@@ -146,14 +161,19 @@ impl Session {
                     self.checkpoint();
                     std::mem::swap(&mut self.model, &mut draft.session.model);
                 }
-                if self.committed.len() >= 32 {
-                    self.committed.clear();
-                }
-                self.committed.insert(id, true);
+                self.remember_commit(id);
                 self.full()
             }
             _ => Err(RpcError::params("unknown draft operation")),
         }
+    }
+
+    /// Keep the ID so that committing the draft again is harmless.
+    fn remember_commit(&mut self, id: String) {
+        if self.committed.len() >= 32 {
+            self.committed.clear();
+        }
+        self.committed.insert(id, true);
     }
 }
 

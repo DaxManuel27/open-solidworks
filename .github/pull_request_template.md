@@ -4,10 +4,10 @@
 
 ## How I tested it
 
-<!-- Commands run, parts modeled, screenshots of the app if the UI changed. -->
+<!-- Platform, commands run, parts modeled, screenshots of the app if the UI changed. -->
 
 ## Checklist
 
-- [ ] CI checks pass locally (see README)
+- [ ] Local checks pass (see AGENTS.md; there is no CI)
 - [ ] Tests added or updated for changed behaviour
 - [ ] Follows the clean-room rule in CONTRIBUTING.md

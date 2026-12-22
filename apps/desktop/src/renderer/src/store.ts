@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import type { FieldOverlay, LineOverlay, ZebraOverlay } from './viewport/fields'
 import { CallFailed, call } from './core'
 import type { DrawingSnapshot } from './drawing/types'
 import { syncSheet, useDrawing } from './drawing/state'
@@ -62,6 +63,73 @@ export interface PickTarget {
 }
 
 export type PanelType =
+  /** A Phase 6 feature, edited through its schema; `variant` is its type. */
+  | 'feature_form'
+  | 'draft_analysis'
+  | 'curvature_analysis'
+  | 'zebra_stripes'
+  | 'thickness_analysis'
+  | 'edge_continuity'
+  | 'curvature_combs'
+  | 'symmetry_check'
+  | 'section_properties'
+  | 'model_section'
+  | 'model_break'
+  | 'sensors'
+  | 'performance'
+  | 'check_entity'
+  | 'geometry_analysis'
+  | 'compare_documents'
+  | 'annotation'
+  | 'pmi_settings'
+  | 'auto_tolerance'
+  | 'tolerance_status'
+  | 'annotation_view'
+  | 'publish_3d_pdf'
+  | 'render'
+  | 'record_video'
+  | 'solar_access'
+  | 'pdf_template'
+  | 'appearance'
+  | 'decal'
+  | 'undercut_analysis'
+  | 'deviation_analysis'
+  | 'compare_bodies'
+  | 'projected_area'
+  | 'save_bodies'
+  | 'mirror_part'
+  | 'asm_defeature'
+  | 'structural_member'
+  | 'trim_extend'
+  | 'end_cap'
+  | 'weld_gusset'
+  | 'weld_bead'
+  | 'cut_list'
+  | 'base_flange'
+  | 'edge_flange'
+  | 'miter_flange'
+  | 'hem'
+  | 'jog'
+  | 'sketched_bend'
+  | 'swept_flange'
+  | 'lofted_bend'
+  | 'cross_break'
+  | 'insert_bends'
+  | 'convert_to_sheet_metal'
+  | 'rip'
+  | 'unfold'
+  | 'fold'
+  | 'normal_cut'
+  | 'corner_relief'
+  | 'closed_corner'
+  | 'welded_corner'
+  | 'break_corner'
+  | 'bend_notch'
+  | 'tab_and_slot'
+  | 'sheet_metal_gusset'
+  | 'form_tool'
+  | 'forming_tool'
+  | 'flat_pattern'
   | 'dome'
   | 'rib'
   | 'thread'
@@ -105,6 +173,8 @@ export type PanelType =
   | 'mass'
   | 'material'
   | 'units'
+  | 'scene'
+  | 'lights'
   | 'export'
   | 'asm_insert'
   | 'hardware'
@@ -116,6 +186,8 @@ export type PanelType =
   | 'explode'
   | 'interference'
   | 'clearance'
+  | 'pair_tolerances'
+  | 'stackup'
   | 'bom'
   | 'component_properties'
   | 'asm_configurations'
@@ -150,6 +222,9 @@ export type PanelType =
   | 'drafting_standard'
   | 'drawing_export'
   | 'annotation_properties'
+  | 'cameras'
+  | 'snapshots'
+  | 'walk_through'
 
 export interface Panel {
   type: PanelType
@@ -161,6 +236,8 @@ export interface Panel {
   component?: string[]
   /** Pattern kind or mate type a panel starts with. */
   variant?: string
+  /** Annotation being edited (annotation panels). */
+  pmi?: number
 }
 
 export interface Toast {
@@ -169,10 +246,35 @@ export interface Toast {
   kind: 'error' | 'info'
 }
 
-export type Tab = 'features' | 'sketch' | 'evaluate' | 'assembly' | 'drawing' | 'annotation'
+export type Tab =
+  | 'features'
+  | 'surfaces'
+  | 'direct_editing'
+  | 'mold_tools'
+  | 'mesh'
+  | 'sheet_metal'
+  | 'weldments'
+  | 'sketch'
+  | 'evaluate'
+  | 'assembly'
+  | 'drawing'
+  | 'annotation'
+  | 'pmi'
 
 export type ViewName =
-  'front' | 'back' | 'left' | 'right' | 'top' | 'bottom' | 'iso' | 'normal' | 'fit'
+  | 'front'
+  | 'back'
+  | 'left'
+  | 'right'
+  | 'top'
+  | 'bottom'
+  | 'iso'
+  | 'dimetric'
+  | 'trimetric'
+  | 'normal'
+  /** Normal, from the far side when the plane is already seen square. */
+  | 'normal_to'
+  | 'fit'
 
 export type SketchTool =
   | 'select'
@@ -234,16 +336,60 @@ interface State {
   asmMarks: AsmMarks
   /** The open drawing, when the document is one; `snapshot` then mirrors its file state. */
   drawing: DrawingSnapshot | null
+  /** Faces coloured by an analysis (face index to 0xRRGGBB), with its legend. */
+  analysis: AnalysisOverlay | null
+  /** Painted triangles of a mesh body, and whether painting is on. */
+  facets: FacetSelection | null
+  /** Drag handles on faces change feature sizes. */
+  instant3d: boolean
+  /** The sidebar's manager tab. */
+  sidebar: 'features' | 'pmi' | 'display'
+  /** The selected 3D annotation or PMI feature. */
+  pmiSelection: number | null
+  /** The 3D view shown: its annotations only. */
+  activeView3d: number | null
+}
+
+export interface AnalysisOverlay {
+  title: string
+  faces: Record<number, number>
+  legend: { label: string; color: number; count: number }[]
+  /** Per-vertex colours for a mesh body (deviation), 0xRRGGBB. */
+  mesh?: { body: string; colors: number[] }
+  /** A per-vertex field drawn in place of the body (curvature, thickness). */
+  field?: FieldOverlay
+  /** Zebra stripes drawn in place of the body. */
+  zebra?: ZebraOverlay
+  /** Lines over the model: curvature combs, worst points. */
+  lines?: LineOverlay[]
+}
+
+export interface FacetSelection {
+  body: string
+  triangles: number[]
+  painting: boolean
+  /** Brush radius, mm. */
+  radius: number
 }
 
 interface Actions {
   init(): Promise<void>
   run(method: string, params?: unknown): Promise<Snapshot | null>
+  /**
+   * Run a `display.*` or `appearance.*` edit. Unlike `run`, an open panel keeps its preview.
+   * Null when it failed, which has been said.
+   */
+  editDisplay(method: string, params: unknown): Promise<Snapshot | AsmSnapshot | null>
   toast(text: string, kind?: Toast['kind']): void
   dismiss(id: number): void
   setView(name: ViewName): void
   setStatus(text: string): void
   setTab(tab: Tab): void
+  setAnalysis(a: AnalysisOverlay | null): void
+  setSidebar(tab: State['sidebar']): void
+  selectPmi(id: number | null): void
+  setFacets(f: FacetSelection | null): void
+  toggleInstant3d(): void
 
   newDoc(): Promise<void>
   open(): Promise<void>
@@ -255,7 +401,8 @@ interface Actions {
 
   pick(pick: Pick, additive: boolean): Promise<void>
   clearSelection(): void
-  setHighlights(refs: Ref[]): Promise<void>
+  /** Mark entities; the answer tells whether they are still the ones asked for last. */
+  setHighlights(refs: Ref[]): Promise<() => boolean>
   setPickTarget(t: PickTarget | null): void
   selectFeature(id: number | null): void
 
@@ -303,6 +450,7 @@ interface Actions {
 
 let toastId = 1
 let previewSequence = 0
+let highlightSequence = 0
 let dragInFlight = false
 let pendingDrag: { point: number; to: [number, number] } | null = null
 
@@ -392,6 +540,9 @@ export const useStore = create<State & Actions>((set, get) => ({
   view: { name: 'iso', seq: 0 },
   status: '',
   tab: 'features',
+  sidebar: 'features',
+  pmiSelection: null,
+  activeView3d: null,
   assembly: null,
   asmScene: null,
   asmPreview: null,
@@ -400,6 +551,9 @@ export const useStore = create<State & Actions>((set, get) => ({
   asmTarget: null,
   asmMarks: { faces: [], meshes: [] },
   drawing: null,
+  analysis: null,
+  facets: null,
+  instant3d: false,
 
   async init() {
     try {
@@ -470,10 +624,28 @@ export const useStore = create<State & Actions>((set, get) => ({
       window.openforge.setDocState(title, snap.dirty, snap.path)
       return snap
     } catch (e) {
-      get().toast(e instanceof CallFailed ? e.message : String(e))
+      if (e instanceof CallFailed && e.cancelled) get().toast('Cancelled', 'info')
+      else get().toast(e instanceof CallFailed ? e.message : String(e))
       return null
     } finally {
       set({ busy: false })
+    }
+  },
+
+  async editDisplay(method, params) {
+    try {
+      const r = await call<Snapshot | AsmSnapshot>(method, params)
+      if (r.revision < (get().snapshot?.revision ?? -1)) return r
+      if ((r as AsmSnapshot).kind === 'assembly') get().adoptAssembly(r as AsmSnapshot)
+      else {
+        set({ snapshot: r as Snapshot })
+        const title = `${fileName(r.path)}${r.dirty ? ' •' : ''} — OpenForge`
+        window.openforge.setDocState(title, r.dirty, r.path)
+      }
+      return r
+    } catch (e) {
+      get().toast((e as Error).message)
+      return null
     }
   },
 
@@ -497,6 +669,26 @@ export const useStore = create<State & Actions>((set, get) => ({
 
   setTab(tab) {
     set({ tab })
+  },
+
+  setSidebar(sidebar) {
+    set({ sidebar })
+  },
+
+  selectPmi(pmiSelection) {
+    set({ pmiSelection, ...(pmiSelection !== null ? { sidebar: 'pmi' as const } : {}) })
+  },
+
+  setAnalysis(analysis) {
+    set({ analysis })
+  },
+
+  setFacets(facets) {
+    set({ facets })
+  },
+
+  toggleInstant3d() {
+    set({ instant3d: !get().instant3d })
   },
 
   async newDoc() {
@@ -536,7 +728,23 @@ export const useStore = create<State & Actions>((set, get) => ({
   async importFile() {
     const path = await window.openforge.openDialog('import')
     if (!path) return
-    if (await get().run('import', { path })) get().setView('fit')
+    const r = await get().run('import', { path })
+    if (!r) return
+    get().setView('fit')
+    const { pmi_import: p, color_import: colors } = r as unknown as {
+      pmi_import?: { added: number; views: number; skipped: unknown[]; error?: string }
+      color_import?: { error?: string }
+    }
+    if (colors?.error)
+      get().toast(`Imported the geometry; its colours couldn't be read: ${colors.error}`, 'error')
+    if (p && (p.added || p.views || p.skipped.length || p.error))
+      get().toast(
+        p.error
+          ? `Imported the geometry; its PMI couldn't be read: ${p.error}`
+          : `Imported ${p.added} annotation(s) and ${p.views} 3D view(s)` +
+              (p.skipped.length ? `; ${p.skipped.length} couldn't be placed on the faces` : ''),
+        p.error ? 'error' : 'info',
+      )
   },
 
   async exportFile() {
@@ -600,6 +808,8 @@ export const useStore = create<State & Actions>((set, get) => ({
   },
 
   async setHighlights(refs) {
+    const sequence = ++highlightSequence
+    const current = () => sequence === highlightSequence
     const out: Pick[] = []
     for (const r of refs) {
       if (r.type === 'curve_segment') {
@@ -618,7 +828,8 @@ export const useStore = create<State & Actions>((set, get) => ({
         // A reference that no longer resolves just isn't highlighted.
       }
     }
-    set({ highlights: out })
+    if (current()) set({ highlights: out })
+    return current
   },
 
   setPickTarget(t) {
@@ -631,6 +842,8 @@ export const useStore = create<State & Actions>((set, get) => ({
 
   openPanel(p) {
     ++previewSequence
+    // Marks still being looked up were for what came before.
+    ++highlightSequence
     set({ panel: p, previewScene: null, previewError: null, highlights: [], pickTarget: null })
     // Drawing panels edit views and annotations, not features.
     if (p.editing !== undefined && !get().drawing) void get().run('edit.begin', { id: p.editing })
@@ -638,9 +851,10 @@ export const useStore = create<State & Actions>((set, get) => ({
 
   async closePanel() {
     ++previewSequence
+    ++highlightSequence
     const editing = get().panel?.editing
     set({ panel: null, previewScene: null, previewError: null, highlights: [], pickTarget: null })
-    if (!get().drawing) await call('feature.preview', { feature: null })
+    if (!get().drawing && !get().assembly) await call('feature.preview', { feature: null })
     if (editing !== undefined && !get().drawing) await get().run('edit.end')
   },
 
@@ -670,6 +884,7 @@ export const useStore = create<State & Actions>((set, get) => ({
         ? await get().run('feature.update', { id: editing, feature: params, formulas: sent })
         : await get().run('feature.add', { feature: params, formulas: sent })
     if (!snap) return false
+    ++highlightSequence
     set({
       panel: null,
       previewScene: null,
@@ -775,7 +990,12 @@ export const useStore = create<State & Actions>((set, get) => ({
     const path = await window.openforge.openDialog('step')
     if (!path) return
     set({ sketch: null, panel: null, selection: [], previewScene: null })
-    if (await get().run('asm.import_step', { path })) get().setView('fit')
+    const r = await get().run('asm.import_step', { path })
+    if (!r) return
+    get().setView('fit')
+    const { color_import: colors } = r as unknown as { color_import?: { error?: string } }
+    if (colors?.error)
+      get().toast(`Imported the geometry; its colours couldn't be read: ${colors.error}`, 'error')
   },
 
   async asmPick(pick, additive) {

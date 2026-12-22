@@ -1,18 +1,27 @@
 //! `openforge`: the core process. The desktop app runs it as `openforge serve`;
 //! scripts and AI assistants use its CLI and MCP subcommands.
 
+mod appearance;
 mod asm;
 mod bench;
+mod display;
 mod drawing;
+mod evaluate;
+mod exchange_colors;
 mod mcp;
+mod pmi;
+mod publish;
 mod session;
+mod sheet;
+mod surfacing;
 mod tools;
 mod views;
+mod visual_export;
 
 use std::io::{BufRead, Write};
 use std::path::PathBuf;
 
-use anyhow::{Context, bail};
+use anyhow::bail;
 use clap::{Parser, Subcommand};
 use of_protocol::{Response, parse_request};
 use session::Session;
@@ -44,6 +53,35 @@ enum Command {
         /// Export this configuration ID instead of the saved active variant.
         #[arg(long)]
         configuration: Option<u32>,
+    },
+    /// Publish a part or assembly as a 3D PDF: its 3D views, PMI, BOM and
+    /// notes laid out by a template.
+    Publish {
+        part: PathBuf,
+        output: PathBuf,
+        /// A built-in template's name or a .oft3d file.
+        #[arg(long)]
+        template: Option<String>,
+        /// A note; repeat for more.
+        #[arg(long = "note")]
+        notes: Vec<String>,
+        /// Attach the model as STEP AP242.
+        #[arg(long)]
+        attach_step: bool,
+    },
+    /// Run one catalog tool on a file and print its result as JSON: anything
+    /// MCP clients can do, such as
+    /// `openforge call part.ofp assign_appearance '{"targets": [{"type": "part"}], "library": "Oak"}' --save`.
+    Call {
+        file: PathBuf,
+        /// A tool name or its method; docs/protocol.md lists them.
+        tool: String,
+        /// The tool's arguments, as JSON.
+        #[arg(default_value = "{}")]
+        arguments: String,
+        /// Save the file afterwards if the call succeeded.
+        #[arg(long)]
+        save: bool,
     },
     /// Regenerate the TypeScript tool types and protocol tables from the catalog.
     Generate {
@@ -83,6 +121,44 @@ fn main() -> anyhow::Result<()> {
             }
             Ok(())
         }
+        Command::Publish {
+            part,
+            output,
+            template,
+            notes,
+            attach_step,
+        } => {
+            let mut s = Session::new();
+            s.handle("doc.open", serde_json::json!({ "path": part }))
+                .map_err(|e| anyhow::anyhow!(e.message))?;
+            let r = s
+                .handle(
+                    "publish.pdf",
+                    serde_json::json!({
+                        "path": output,
+                        "template": template,
+                        "notes": notes,
+                        "attach_step": attach_step,
+                    }),
+                )
+                .map_err(|e| anyhow::anyhow!(e.message))?;
+            println!(
+                "wrote {} ({} views, {} annotations)",
+                output.display(),
+                r["views"].as_array().map_or(0, Vec::len),
+                r["annotations"]
+            );
+            for s in r["skipped"].as_array().into_iter().flatten() {
+                println!("left out: {}", s.as_str().unwrap_or_default());
+            }
+            Ok(())
+        }
+        Command::Call {
+            file,
+            tool,
+            arguments,
+            save,
+        } => call(file, &tool, &arguments, save),
         Command::Check { task, part } => {
             if bench::run(&task, &part)? {
                 Ok(())
@@ -101,8 +177,23 @@ fn main() -> anyhow::Result<()> {
                 serde_json::json!({ "path": output, "configuration": configuration }),
             );
             match r {
-                Ok(_) => {
+                Ok(r) => {
                     println!("wrote {}", output.display());
+                    let list = |v: &serde_json::Value| v.as_array().cloned().unwrap_or_default();
+                    for f in list(&r["files"]).iter().filter_map(|f| f.as_str()) {
+                        if std::path::Path::new(f) != output {
+                            println!("wrote {f}");
+                        }
+                    }
+                    for s in list(&r["skipped"]) {
+                        let text = |k: &str| s[k].as_str().unwrap_or_default().to_string();
+                        println!(
+                            "left out: {} {}: {}",
+                            text("kind"),
+                            text("name"),
+                            text("reason")
+                        );
+                    }
                     Ok(())
                 }
                 Err(e) => bail!(e.message),
@@ -111,24 +202,114 @@ fn main() -> anyhow::Result<()> {
     }
 }
 
+fn call(file: PathBuf, tool: &str, arguments: &str, save: bool) -> anyhow::Result<()> {
+    let entry = tools::by_name(tool)
+        .or_else(|| tools::by_method(tool))
+        .ok_or_else(|| anyhow::anyhow!("no tool {tool}"))?;
+    let arguments = serde_json::from_str(arguments)?;
+    let mut s = Session::open(file).map_err(anyhow::Error::msg)?;
+    let result = tools::envelope::call(&mut s, entry, arguments, None);
+    println!("{}", serde_json::to_string_pretty(&result)?);
+    if !result.ok {
+        bail!("{} failed", entry.tool.name);
+    }
+    if save {
+        s.handle("doc.save", serde_json::json!({}))
+            .map_err(|e| anyhow::anyhow!(e.message))?;
+    }
+    Ok(())
+}
+
+/// The request a `$/cancelRequest` notification names, if `line` is one.
+fn cancel_target(line: &str) -> Option<String> {
+    let v: serde_json::Value = serde_json::from_str(line).ok()?;
+    (v.get("method")?.as_str()? == "$/cancelRequest").then(|| v["params"]["id"].to_string())
+}
+
 fn serve() -> anyhow::Result<()> {
+    use std::collections::HashSet;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex, mpsc};
+
     let mut session = Session::new();
-    let stdin = std::io::stdin();
-    let mut out = std::io::stdout().lock();
-    for line in stdin.lock().lines() {
-        let line = line.context("reading stdin")?;
+    // The request being handled, with its cancel flag, and requests cancelled
+    // before they started. Shared with the reader so a cancel arrives while
+    // the core is busy.
+    type Running = Option<(String, Arc<AtomicBool>)>;
+    let current: Arc<Mutex<Running>> = Default::default();
+    let cancelled: Arc<Mutex<HashSet<String>>> = Default::default();
+    let (tx, rx) = mpsc::channel::<String>();
+    {
+        let (current, cancelled) = (current.clone(), cancelled.clone());
+        std::thread::spawn(move || {
+            for line in std::io::stdin().lock().lines() {
+                let Ok(line) = line else { break };
+                if let Some(id) = cancel_target(&line) {
+                    match &*current.lock().unwrap() {
+                        Some((running, flag)) if *running == id => {
+                            flag.store(true, Ordering::Relaxed)
+                        }
+                        _ => {
+                            cancelled.lock().unwrap().insert(id);
+                        }
+                    }
+                    continue;
+                }
+                if tx.send(line).is_err() {
+                    break;
+                }
+            }
+        });
+    }
+    let write = |text: &str| -> std::io::Result<()> {
+        let mut out = std::io::stdout().lock();
+        writeln!(out, "{text}")?;
+        out.flush()
+    };
+    for line in rx {
         if line.trim().is_empty() {
             continue;
         }
         let resp = match parse_request(&line) {
             Ok(req) => {
+                let key = req.id.as_ref().map(|id| id.to_string());
+                if let Some(k) = &key
+                    && cancelled.lock().unwrap().remove(k)
+                {
+                    let e = of_protocol::RpcError::coded(
+                        of_protocol::ErrorCode::Cancelled,
+                        "cancelled before it started",
+                    );
+                    write(&serde_json::to_string(&Response::err(req.id.unwrap(), e))?)?;
+                    continue;
+                }
+                let flag = Arc::new(AtomicBool::new(false));
+                *current.lock().unwrap() = key.clone().map(|k| (k, flag.clone()));
+                let id = req.id.clone();
+                let ctx =
+                    of_model::progress::Context::new(flag.clone(), move |fraction, message| {
+                        let Some(id) = &id else { return };
+                        let note = serde_json::json!({
+                            "jsonrpc": "2.0",
+                            "method": "$/progress",
+                            "params": { "id": id, "fraction": fraction, "message": message },
+                        });
+                        let _ = write(&note.to_string());
+                    });
                 // A panic in one request must not take the app's core down.
-                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    session.handle(&req.method, req.params)
-                }));
+                let result = of_model::progress::with(ctx, || {
+                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        session.handle(&req.method, req.params)
+                    }))
+                });
+                *current.lock().unwrap() = None;
                 let Some(id) = req.id else { continue };
                 match result {
                     Ok(Ok(v)) => Response::ok(id, v),
+                    Ok(Err(e)) if flag.load(Ordering::Relaxed) => Response::err(
+                        id,
+                        of_protocol::RpcError::coded(of_protocol::ErrorCode::Cancelled, e.message),
+                    ),
                     Ok(Err(e)) => Response::err(id, e),
                     Err(_) => Response::err(
                         id,
@@ -140,8 +321,7 @@ fn serve() -> anyhow::Result<()> {
             }
             Err(resp) => *resp,
         };
-        writeln!(out, "{}", serde_json::to_string(&resp)?)?;
-        out.flush()?;
+        write(&serde_json::to_string(&resp)?)?;
     }
     Ok(())
 }

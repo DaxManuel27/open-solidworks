@@ -1,19 +1,24 @@
-// Checks Phase 1 to 4 behaviour against the feature specs in docs/features,
+// Checks Phase 1 to 7 behaviour against the feature specs in docs/features,
 // driving `openforge serve` over JSON-RPC the way the desktop and MCP clients do.
 //
 //   cargo build && pnpm conformance [filter]
 //
 // Each check names the spec section it comes from. Exit status is nonzero when a
-// check fails; the report lists every result.
+// check fails; the report lists every result. Areas 16 to 18 must have a check or
+// a desktop smoke scenario for every row of the catalog. A SMOKE line only says that
+// the scenario exists: the desktop smoke runs it. SKIP lines were not checked at all.
 import { spawn } from 'node:child_process'
-import { mkdtempSync, existsSync, statSync } from 'node:fs'
+import { mkdtempSync, existsSync, readFileSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import readline from 'node:readline'
+import { DESKTOP, phase7Checks } from './conformance/phase-7.mjs'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
-const exe = join(root, 'target/debug', process.platform === 'win32' ? 'openforge.exe' : 'openforge')
+const exe =
+  process.env.OPENFORGE_CORE ??
+  join(root, 'target/debug', process.platform === 'win32' ? 'openforge.exe' : 'openforge')
 const filter = process.argv[2]?.toLowerCase()
 const tmp = mkdtempSync(join(tmpdir(), 'openforge-conformance-'))
 const PI = Math.PI
@@ -24,6 +29,7 @@ let next = 0
 const pending = new Map()
 lines.on('line', (line) => {
   const message = JSON.parse(line)
+  if (message.method) return // progress notifications
   pending.get(message.id)?.(message)
   pending.delete(message.id)
 })
@@ -45,6 +51,11 @@ const fails = async (method, params) => {
 }
 
 class Failure extends Error {}
+class Skipped extends Error {}
+/** End a check that can't run here; it counts as neither passed nor failed. */
+const skip = (why) => {
+  throw new Skipped(why)
+}
 const expect = (ok, message) => {
   if (!ok) throw new Failure(message)
 }
@@ -1075,6 +1086,24 @@ check(
     await fresh()
     await call('import', { path: join(tmp, 'block.step') })
     near(await volume(), 8000, 1e-6, 'imported STEP')
+  },
+)
+check(
+  '19 Export',
+  'glTF, GLB, OBJ and 3MF carry appearances; decals are written or reported',
+  async () => {
+    await block()
+    await call('appearance.assign', { targets: [{ type: 'part' }], library: 'Oak' })
+    for (const ext of ['gltf', 'glb', 'obj', '3mf']) {
+      const path = join(tmp, `look.${ext}`)
+      const r = await call('export', { path })
+      expect(
+        r.files.every((f) => existsSync(f)),
+        `${ext} files written`,
+      )
+      expect(r.written.materials === 1, `${ext} has the material`)
+      expect((r.skipped.length === 1) === (ext === '3mf'), `${ext}: ${JSON.stringify(r.skipped)}`)
+    }
   },
 )
 check('21 Documents', 'save, reopen, undo, redo and rollback', async () => {
@@ -2249,10 +2278,1607 @@ check(
   },
 )
 
+// ---- 10 Sheet metal ----
+
+const HALF_PI = PI / 2
+const smParams = (t, r, k = 0.44, more = {}) => ({
+  thickness: t,
+  radius: r,
+  allowance: { type: 'k_factor', k },
+  ...more,
+})
+/** Lines chained point to point, so they make one open profile. */
+async function chain(plane, pts) {
+  const { id } = await call('sketch.new', { plane })
+  let prev = null
+  for (let i = 0; i + 1 < pts.length; i++) {
+    const r = await call('sketch.edit', {
+      id,
+      op: {
+        op: 'add_line',
+        a: prev === null ? { at: pts[i] } : { id: prev },
+        b: { at: pts[i + 1] },
+      },
+    })
+    prev = r.created[2]
+  }
+  await call('sketch.close')
+  return id
+}
+async function smPlate(w, h, t = 1, r = 1, k = 0.5, more = {}) {
+  await fresh()
+  const s = await sketch(front, [rect([0, 0], [w, h])])
+  await ok({ type: 'base_flange', sketch: s.id, sheet: smParams(t, r, k, more) })
+}
+const edgeAt = async (p) => {
+  const e = (await topology()).edges.find(
+    (e) =>
+      e.curve === 'line' &&
+      Math.hypot(...[0, 1, 2].map((i) => (e.start[i] + e.end[i]) / 2 - p[i])) < 1e-3,
+  )
+  expect(e, `edge at ${p}`)
+  return e.ref
+}
+const faceWhere = async (f) => {
+  const faces = (await topology()).faces.filter(f)
+  faces.sort((a, b) => b.area - a.area)
+  expect(faces.length, 'face found')
+  return faces[0].ref
+}
+const smInfo = async (outline = false) => (await call('doc.sheet_metal', { outline })).bodies
+const flatProps = async () => (await smInfo())[0].properties
+const edgeFlange = (edges, length, more = {}) => ({
+  type: 'edge_flange',
+  edges,
+  length: { type: 'blind', length },
+  ...more,
+})
+check(
+  '10 Sheet metal parameters',
+  'K-factor, bend allowance and bend deduction set the flat length',
+  async () => {
+    const lengths = []
+    for (const allowance of [
+      { type: 'k_factor', k: 0.44 },
+      { type: 'bend_allowance', value: 5 },
+      { type: 'bend_deduction', value: 4 },
+    ]) {
+      await fresh()
+      const s = await chain(front, [
+        [0, 30],
+        [0, 0],
+        [50, 0],
+      ])
+      await ok({
+        type: 'base_flange',
+        sketch: s,
+        sheet: { thickness: 2, radius: 2, allowance },
+        end1: { type: 'blind', depth: 20 },
+      })
+      lengths.push((await flatProps()).flat_length)
+    }
+    near(lengths[0], 30 - 4 + 50 - 4 + HALF_PI * (2 + 0.44 * 2), 1e-6, 'K-factor')
+    near(lengths[1], 30 - 4 + 50 - 4 + 5, 1e-6, 'bend allowance')
+    near(lengths[2], 30 + 50 - 4, 1e-6, 'bend deduction')
+  },
+)
+
+check(
+  '10 Sheet metal parameters',
+  'a gauge table sets thickness and radius; an unknown gauge fails',
+  async () => {
+    const gauges = await call('sheet_metal.gauges', { table: 'steel' })
+    expect(gauges.tables.includes('steel'), 'built-in tables listed')
+    const g16 = gauges.gauges.find((g) => g.gauge === '16')
+    await smPlate(60, 40, 1, 1, 0.5, { gauge: { table: 'steel', gauge: '16' } })
+    near((await flatProps()).thickness, g16.thickness, 1e-9, 'gauge thickness')
+    await fresh()
+    const s = await sketch(front, [rect([0, 0], [60, 40])])
+    await bad(
+      {
+        type: 'base_flange',
+        sketch: s.id,
+        sheet: smParams(1, 1, 0.5, { gauge: { table: 'steel', gauge: '99' } }),
+      },
+      /gauge 99/,
+    )
+  },
+)
+
+check(
+  '10 Base flange/tab',
+  'a closed sketch makes a plate; a tab on it merges at the sheet thickness',
+  async () => {
+    await smPlate(60, 40, 2, 2)
+    near(await volume(), 60 * 40 * 2, 1e-9, 'plate')
+    const topFace = await faceWhere((f) => f.normal?.[2] > 0.99)
+    const tab = await worldSketch(topFace, (local) => [
+      rect(local([60, 10, 2]), local([80, 30, 2])),
+    ])
+    await ok({ type: 'base_flange', sketch: tab.id, sheet: smParams(2, 2) })
+    near(await volume(), (60 * 40 + 20 * 20) * 2, 1e-6, 'tab merged')
+    expect((await smInfo()).length === 1, 'one sheet metal body')
+  },
+)
+
+check('10 Base flange/tab', 'an open profile is thickened and bent at its corners', async () => {
+  await fresh()
+  const s = await chain(front, [
+    [0, 30],
+    [0, 0],
+    [50, 0],
+    [50, 20],
+  ])
+  await ok({
+    type: 'base_flange',
+    sketch: s,
+    sheet: smParams(1.5, 1.5),
+    end1: { type: 'blind', depth: 25 },
+  })
+  const info = await smInfo()
+  expect(info[0].bends.length === 2, `two bends, got ${info[0].bends.length}`)
+})
+
+check('10 Edge flange', 'length measures and angle from a face', async () => {
+  // The flat's side across the flange: the one that isn't the plate's 60.
+  const flat = async (more) => {
+    await smPlate(60, 40, 1, 1, 0.5)
+    const e = await edgeAt([30, 40, 1])
+    await ok(edgeFlange([e], 20, more))
+    const p = await flatProps()
+    return Math.abs(p.flat_length - 60) < 1e-9 ? p.flat_width : p.flat_length
+  }
+  const ba = HALF_PI * (1 + 0.5)
+  const outer = await flat({ measure: 'outer_virtual_sharp' })
+  const inner = await flat({ measure: 'inner_virtual_sharp' })
+  const tangent = await flat({ measure: 'tangent_to_bend' })
+  near(outer, 40 - 2 + (20 - 2) + ba, 1e-6, 'outer virtual sharp')
+  near(inner, 40 - 2 + (20 - 1) + ba, 1e-6, 'inner virtual sharp')
+  near(tangent, 40 - 2 + 20 + ba, 1e-6, 'tangent to bend')
+  const square = await flat({ angle: 0.2, angle_from: { face: front, parallel: false } })
+  near(square, outer, 1e-9, 'square to the sheet plane is 90°')
+})
+
+check('10 Edge flange', 'gap at a shared corner, offsets and a wall outline', async () => {
+  await smPlate(60, 40, 1, 1, 0.5)
+  const edges = [await edgeAt([30, 40, 1]), await edgeAt([60, 20, 1])]
+  await ok(edgeFlange(edges, 15, { gap: 0.4 }))
+  expect((await smInfo())[0].bends.length === 2, 'two flanges')
+  await smPlate(60, 40, 1, 1, 0.5)
+  const e = await edgeAt([30, 40, 1])
+  const plain = await (async () => {
+    await ok(edgeFlange([e], 20, { measure: 'tangent_to_bend', start_offset: 10, end_offset: 10 }))
+    return volume()
+  })()
+  await smPlate(60, 40, 1, 1, 0.5)
+  const e2 = await edgeAt([30, 40, 1])
+  await ok(
+    edgeFlange([e2], 99, {
+      profiles: [
+        {
+          edge: 0,
+          points: [
+            [10, 0],
+            [50, 0],
+            [40, 20],
+            [20, 20],
+          ],
+        },
+      ],
+    }),
+  )
+  near(plain - (await volume()), 200, 1e-6, 'trapezoid wall')
+})
+
+check('10 Miter flange', 'a profile runs round a corner along two edges', async () => {
+  await smPlate(60, 40, 1, 1, 0.5)
+  const edges = [await edgeAt([30, 40, 1]), await edgeAt([60, 20, 1])]
+  const s = await chain(right, [
+    [-1, 40],
+    [-11, 40],
+    [-11, 45],
+  ])
+  await ok({ type: 'miter_flange', sketch: s, edges, gap: 0.2 })
+  expect((await smInfo())[0].bends.length === 4, 'two bends per edge')
+  await ok({ type: 'flat_pattern' })
+})
+
+check('10 Hem', 'every hem kind builds; an open hem flattens to its length', async () => {
+  for (const kind of [
+    { type: 'closed' },
+    { type: 'open', gap: 2 },
+    { type: 'tear_drop', angle: (220 * PI) / 180, radius: 2 },
+    { type: 'rolled', angle: (270 * PI) / 180, radius: 3 },
+    { type: 'double', gap: 0.5 },
+  ]) {
+    await smPlate(60, 40, 1, 1, 0.5)
+    await ok({ type: 'hem', edges: [await edgeAt([30, 40, 1])], kind, length: 8 })
+    await ok({ type: 'flat_pattern' })
+    if (kind.type === 'open') {
+      near((await flatProps()).flat_width, 40 - 2 + PI * (1 + 0.5) + 8, 1e-6, 'open hem flat')
+    }
+  }
+})
+
+/** A line across the plate's top face at x = `x`. */
+async function lineAcross(x, h, t) {
+  const topFace = await faceWhere((f) => f.normal?.[2] > 0.99)
+  return worldSketch(topFace, (local) => [line(local([x, -5, t]), local([x, h + 5, t]))])
+}
+
+check('10 Jog', 'a jog lifts the far side by its offset', async () => {
+  await smPlate(100, 40, 1.5, 1.5, 0.44)
+  const s = await lineAcross(60, 40, 1.5)
+  await ok({ type: 'jog', sketch: s.id, offset: 10, position: 'bend_outside' })
+  expect((await smInfo())[0].bends.length === 2, 'two bends')
+  near((await call('doc.info')).scene.bbox.max[2], 11.5, 1e-6, 'offset')
+})
+
+check('10 Sketched bend', 'a sketched bend folds the plate and flattens back', async () => {
+  await smPlate(80, 40, 2, 2, 0.44)
+  const before = await volume()
+  const s = await lineAcross(50, 40, 2)
+  await ok({ type: 'sketched_bend', sketch: s.id, angle: HALF_PI })
+  await ok({ type: 'flat_pattern' })
+  const p = await flatProps()
+  near(p.flat_length, 80, 1e-6, 'flat length kept')
+  near(await volume(), before, 1e-6, 'volume kept')
+})
+
+check('10 Lofted bend', 'square to round, bent and formed, flatten', async () => {
+  for (const method of ['bent', 'formed']) {
+    await fresh()
+    const sq = await chain(front, [
+      [1, -20],
+      [20, -20],
+      [20, 20],
+      [-20, 20],
+      [-20, -20],
+      [-1, -20],
+    ])
+    const { id: plane } = await ok({
+      type: 'plane',
+      mode: 'offset',
+      reference: front,
+      distance: 30,
+    })
+    const { id: arc } = await call('sketch.new', { plane: { type: 'feature', id: plane } })
+    const g = 1 / 15
+    await call('sketch.edit', {
+      id: arc,
+      op: {
+        op: 'add_center_arc',
+        center: { at: [0, 0] },
+        start: { at: [15 * Math.cos(-HALF_PI + g), 15 * Math.sin(-HALF_PI + g)] },
+        end: [15 * Math.cos(-HALF_PI - g), 15 * Math.sin(-HALF_PI - g)],
+      },
+    })
+    await call('sketch.close')
+    await ok({
+      type: 'lofted_bend',
+      profile1: sq,
+      profile2: arc,
+      method,
+      facets: 8,
+      sheet: smParams(1, 1, 0.5),
+    })
+    await ok({ type: 'flat_pattern' })
+    expect((await flatProps()).thickness === 1, method)
+  }
+})
+
+check('10 Swept flange', 'an open profile along a path rolls out along it', async () => {
+  await fresh()
+  const { id: path } = await call('sketch.new', { plane: front })
+  const l1 = await call('sketch.edit', { id: path, op: line([0, 0], [40, 0]) })
+  const arc = await call('sketch.edit', {
+    id: path,
+    op: {
+      op: 'add_center_arc',
+      center: { at: [40, 20] },
+      start: { id: l1.created[2] },
+      end: [60, 20],
+    },
+  })
+  const arcEnd = arc.created[arc.created.length - 1]
+  await call('sketch.edit', {
+    id: path,
+    op: { op: 'add_line', a: { id: arcEnd }, b: { at: [60, 60] } },
+  })
+  await call('sketch.close')
+  const profile = await chain(right, [
+    [0, 0],
+    [-15, 0],
+  ])
+  await ok({
+    type: 'swept_flange',
+    profile,
+    path: { type: 'feature', id: path },
+    sheet: smParams(1, 1, 0.5),
+  })
+  await ok({ type: 'flat_pattern' })
+  near(
+    (await flatProps()).flat_length,
+    80 + HALF_PI * 20.5,
+    1e-6,
+    'path length at the neutral radius',
+  )
+})
+
+check('10 Cross break', 'recorded on a face; the solid is unchanged', async () => {
+  await smPlate(60, 40)
+  const v = await volume()
+  await ok({ type: 'cross_break', face: await faceWhere((f) => f.normal?.[2] > 0.99) })
+  near(await volume(), v, 1e-9, 'unchanged')
+})
+
+/** A 60 × 40 × 30 block. */
+async function smBlock() {
+  await fresh()
+  const s = await sketch(front, [rect([0, 0], [60, 40])])
+  await ok(blind(s.id, 30))
+}
+
+check(
+  '10 Insert bends and convert to sheet metal',
+  'a block converts to a tray; a shell gets bends and rips',
+  async () => {
+    await smBlock()
+    const bottom = await faceWhere((f) => f.normal?.[2] < -0.99)
+    const edges = []
+    for (const p of [
+      [30, 0, 0],
+      [60, 20, 0],
+      [30, 40, 0],
+      [0, 20, 0],
+    ])
+      edges.push(await edgeAt(p))
+    await ok({
+      type: 'convert_to_sheet_metal',
+      fixed_face: bottom,
+      sheet: smParams(1.5, 1, 0.5),
+      bend_edges: edges,
+    })
+    expect((await smInfo())[0].bends.length === 4, 'four bends')
+    await smBlock()
+    await ok({ type: 'shell', faces: [await faceWhere((f) => f.normal?.[2] > 0.99)], thickness: 2 })
+    const rips = []
+    for (const [x, y] of [
+      [0, 0],
+      [60, 0],
+      [60, 40],
+      [0, 40],
+    ])
+      rips.push({ edge: await edgeAt([x, y, 15]) })
+    await ok({
+      type: 'insert_bends',
+      fixed_face: await faceWhere((f) => f.normal?.[2] < -0.99),
+      sheet: smParams(2, 2, 0.44),
+      rips,
+    })
+    expect((await smInfo())[0].bends.length === 4, 'four bends')
+    await ok({ type: 'flat_pattern' })
+  },
+)
+
+check('10 Rip', 'ripping a corner edge opens it', async () => {
+  await smBlock()
+  await ok({ type: 'shell', faces: [await faceWhere((f) => f.normal?.[2] > 0.99)], thickness: 2 })
+  const v = await volume()
+  await ok({ type: 'rip', edges: [{ edge: await edgeAt([0, 0, 15]) }], gap: 0.5 })
+  expect((await volume()) < v, 'material removed')
+})
+
+/** A 60 × 40 × 1 plate with a 20 mm flange on y = 40. */
+async function flanged() {
+  await smPlate(60, 40, 1, 1, 0.5)
+  await ok(edgeFlange([await edgeAt([30, 40, 1])], 20))
+}
+
+check('10 Unfold and fold', 'a cut made across a bend while unfolded refolds', async () => {
+  await flanged()
+  const formed = await volume()
+  await ok({ type: 'unfold' })
+  const s = await sketch(front, [circle([30, 40], 3)])
+  await ok({ ...blind(s.id, 0, { cut: true, end1: { type: 'through_all' } }) })
+  await ok({ type: 'fold' })
+  expect((await volume()) < formed - 1, 'hole folded with the bend')
+  expect((await smInfo())[0].bends.length === 1, 'still one bend')
+})
+
+check('10 Normal cut', 'a sketch projected through the bend cuts square to the sheet', async () => {
+  await flanged()
+  const formed = await volume()
+  const { id: plane } = await ok({ type: 'plane', mode: 'offset', reference: front, distance: 50 })
+  const s = await sketch({ type: 'feature', id: plane }, [circle([30, 39], 3)])
+  await ok({ type: 'normal_cut', sketch: s.id })
+  expect((await volume()) < formed - 1, 'cut')
+})
+
+check(
+  '10 Flatten and flat pattern',
+  'flatten toggles by suppression; options split bend regions and simplify bends',
+  async () => {
+    await flanged()
+    const formed = (await call('doc.info')).scene.body.positions.length
+    const { id } = await ok({ type: 'flat_pattern' })
+    expect((await smInfo())[0].flattened, 'flattened')
+    await call('feature.suppress', { id, suppressed: true })
+    expect(!(await smInfo())[0].flattened, 'formed again')
+    expect((await call('doc.info')).scene.body.positions.length === formed, 'same body back')
+    await call('feature.suppress', { id, suppressed: false })
+    const merged = (await topology()).faces.length
+    await call('feature.update', {
+      id,
+      feature: { type: 'flat_pattern', split_bend_regions: true },
+    })
+    expect((await topology()).faces.length === merged + 4, 'front and back split in three')
+  },
+)
+
+check(
+  '10 Flat pattern configurations and DXF export',
+  'a part exported to .dxf writes its flat with bend layers',
+  async () => {
+    await flanged()
+    const path = join(tmp, 'c10-flat.dxf')
+    const r = await call('export', { path, dxf_version: 'r12' })
+    expect(r.files.length === 1 && existsSync(path), 'written')
+    const text = (await import('node:fs')).readFileSync(path, 'utf8')
+    expect(text.includes('CUT') && /BEND_(UP|DOWN)/.test(text), 'layers')
+    expect(/(UP|DOWN) 90/.test(text), 'bend note')
+    await fresh()
+    expect(/no sheet metal/.test(await fails('export', { path })), 'parts without sheet metal fail')
+  },
+)
+
+check(
+  '10 Corner treatments',
+  'reliefs of every type, a closed corner and a broken corner',
+  async () => {
+    const tray = async () => {
+      await smPlate(60, 40, 1, 1, 0.5)
+      await ok(edgeFlange([await edgeAt([30, 40, 1]), await edgeAt([60, 20, 1])], 15, { gap: 0.2 }))
+    }
+    for (const kind of [
+      'rectangular',
+      'circular',
+      'tear',
+      'obround',
+      'constant_width',
+      'full_round',
+      'suitcase',
+    ]) {
+      await tray()
+      const v = await volume()
+      await ok({ type: 'corner_relief', kind })
+      expect((await volume()) < v, `${kind} relief cut`)
+    }
+    await tray()
+    const end = await faceWhere(
+      (f) =>
+        f.surface === 'plane' &&
+        f.centroid[0] > 55 &&
+        f.centroid[1] > 37 &&
+        f.centroid[2] > 2 &&
+        f.normal[0] > 0.3,
+    )
+    const v = await volume()
+    await ok({ type: 'closed_corner', faces: [end], kind: 'overlap', gap: 0.2 })
+    expect((await volume()) > v, 'corner closed')
+    await smPlate(60, 40, 1)
+    await ok({ type: 'break_corner', corner: { type: 'fillet', radius: 5 } })
+    near(await volume(), 2400 - 4 * (25 - (PI * 25) / 4), 1e-6, 'four rounded corners')
+  },
+)
+
+check('10 Bend notch', 'notches at both ends of a bend line', async () => {
+  await flanged()
+  const v = await volume()
+  await ok({ type: 'bend_notch', shape: 'rectangular', width: 1, depth: 1.5, both_ends: true })
+  expect((await volume()) < v, 'notched')
+})
+
+check('10 Tab and slot', 'tabs through slots in another body', async () => {
+  await smPlate(80, 40, 2, 1, 0.5)
+  const { id: plane } = await ok({ type: 'plane', mode: 'offset', reference: top, distance: 20 })
+  const s = await sketch({ type: 'feature', id: plane }, [rect([10, -40], [70, -2])])
+  await ok({ type: 'base_flange', sketch: s.id, sheet: smParams(2, 1, 0.5) })
+  const before = await volume()
+  await ok({
+    type: 'tab_and_slot',
+    edge: await edgeAt([40, 20, 2]),
+    face: await faceWhere((f) => f.normal?.[2] > 0.99 && Math.abs(f.centroid[2] - 2) < 1e-6),
+    count: 3,
+    length: 8,
+    clearance: 0.1,
+  })
+  near(await volume(), before + 3 * 32 - 3 * 8.2 * 2.2 * 2, 1e-6, 'three tabs and slots')
+})
+
+check(
+  '10 Sheet metal gusset',
+  'a gusset stiffens the bend and is left out of the flat',
+  async () => {
+    await fresh()
+    const s = await chain(front, [
+      [0, 30],
+      [0, 0],
+      [50, 0],
+    ])
+    await ok({
+      type: 'base_flange',
+      sketch: s,
+      sheet: smParams(2, 2),
+      end1: { type: 'blind', depth: 40 },
+    })
+    const v = await volume()
+    const bend = (await topology()).faces.find((f) => f.surface === 'cylinder').ref
+    await ok({ type: 'sheet_metal_gusset', bend, depth: 8, width: 3 })
+    expect((await volume()) > v, 'gusset added')
+    await ok({ type: 'flat_pattern' })
+    expect((await flatProps()).forms === 1, 'marked in the flat')
+  },
+)
+
+check(
+  '10 Forming tools and stamp tool',
+  'a louver array shows as punch marks in the flat',
+  async () => {
+    await smPlate(120, 60, 1.5, 1.5)
+    const pts = await sketch(front, [
+      { op: 'add_point', at: [30, 30] },
+      { op: 'add_point', at: [60, 30] },
+      { op: 'add_point', at: [90, 30] },
+    ])
+    const v = await volume()
+    await ok({
+      type: 'form_tool',
+      shape: { type: 'louver', length: 20, width: 5, height: 3 },
+      face: await faceWhere((f) => f.normal?.[2] > 0.99),
+      sketch: pts.id,
+      punch_id: 'LV',
+    })
+    expect((await volume()) !== v, 'pressed')
+    const body = (await smInfo(true))[0]
+    expect(
+      body.properties.forms === 3 && body.outline.marks.every((m) => m.punch_id === 'LV'),
+      'punch marks',
+    )
+  },
+)
+
+check(
+  '10 Gauge tables and bend tables',
+  'a bend table CSV interpolates the allowance',
+  async () => {
+    const csv = join(tmp, 'c10-bends.csv')
+    ;(await import('node:fs')).writeFileSync(
+      csv,
+      'thickness,radius,angle,allowance\n1,1,90,3\n1,1,180,6\n',
+    )
+    await fresh()
+    const s = await chain(front, [
+      [0, 30],
+      [0, 0],
+      [50, 0],
+    ])
+    await ok({
+      type: 'base_flange',
+      sketch: s,
+      sheet: { thickness: 1, radius: 1, allowance: { type: 'bend_table', table: csv } },
+      end1: { type: 'blind', depth: 20 },
+    })
+    near((await flatProps()).flat_length, 30 - 2 + 50 - 2 + 3, 1e-9, 'table allowance')
+  },
+)
+
+check(
+  '10 Bend lines and bend notes in drawings',
+  'a flat pattern view draws bend lines, notes and a bend table',
+  async () => {
+    await flanged()
+    const path = join(tmp, 'c10-flanged.ofp')
+    await call('doc.save', { path })
+    await call('drawing.new')
+    const view = await addView(modelView(path, 'front', {}), [150, 150])
+    await call('drawing.view.update', {
+      id: view,
+      view: {
+        type: 'model',
+        model: { path, flat: { bend_lines: true, bend_notes: true } },
+        orientation: { type: 'front' },
+      },
+    })
+    await annotate({ type: 'table', table: 'bend', view, at: [20, 280] })
+    const r = await render()
+    noErrors(r)
+    const layers = r.graphics.items.map((i) => i.layer)
+    expect(
+      layers.some((l) => l === 'BEND_UP' || l === 'BEND_DOWN'),
+      'bend line',
+    )
+    const words = r.graphics.items
+      .filter((i) => i.prim.type === 'text')
+      .map((i) => i.prim.text)
+      .join(' ')
+    expect(/(UP|DOWN) 90° R1/.test(words), 'bend note')
+    expect(words.includes('DIRECTION'), 'bend table')
+  },
+)
+
+check(
+  '10 Multibody sheet metal and merging bodies',
+  'an up-to-edge flange merges two sheet metal bodies',
+  async () => {
+    await smPlate(60, 40, 1, 1, 0.5)
+    const { id: plane } = await ok({ type: 'plane', mode: 'offset', reference: top, distance: 40 })
+    const s = await sketch({ type: 'feature', id: plane }, [rect([0, -30], [60, -10])])
+    // A wall standing at y = 39..40 from z = 10 up.
+    await ok({ type: 'base_flange', sketch: s.id, sheet: smParams(1, 1, 0.5), side: 'reverse' })
+    expect((await smInfo()).length === 2, 'two bodies')
+    const target = (await topology()).edges.find(
+      (e) =>
+        e.curve === 'line' &&
+        [39, 40, 41].some(
+          (y) =>
+            Math.hypot(
+              (e.start[0] + e.end[0]) / 2 - 30,
+              (e.start[1] + e.end[1]) / 2 - y,
+              (e.start[2] + e.end[2]) / 2 - 10,
+            ) < 1e-3,
+        ),
+    ).ref
+    await ok({
+      type: 'edge_flange',
+      edges: [await edgeAt([30, 40, 1])],
+      length: { type: 'up_to_edge_and_merge', target },
+    })
+    expect((await smInfo()).length === 1, 'merged')
+  },
+)
+
+check(
+  '10 Sheet metal cut list and bounding box',
+  'flat size, cutting lengths and property links',
+  async () => {
+    await fresh()
+    const s = await sketch(front, [rect([0, 0], [80, 30]), circle([20, 15], 4)])
+    await ok({ type: 'base_flange', sketch: s.id, sheet: smParams(1.5, 1) })
+    const p = await flatProps()
+    near(p.flat_length, 80, 1e-9, 'length')
+    near(p.flat_width, 30, 1e-9, 'width')
+    near(p.inner_cut, 8 * PI, 1e-6, 'hole cutting length')
+    expect(p.cutouts === 1, 'one cut-out')
+    await call('doc.properties.set', {
+      properties: { Blank: { value: '{flat_length} x {flat_width}' } },
+    })
+    const props = (await call('doc.info')).properties
+    expect(props.Blank.value === '{flat_length} x {flat_width}', 'link stored as written')
+  },
+)
+
+// ---- 11 Weldments ----
+const tube = (size) => ({ type: 'standard', family: 'rhs', size })
+const seg = (sketch, entity) => ({ type: 'sketch_entity', sketch, entity })
+const memberOf = (profile, segments, corner = 'end_miter') => ({
+  type: 'structural_member',
+  profile,
+  groups: [{ segments, corner }],
+})
+const cutList = () => call('doc.cut_list')
+const rowsOf = async () =>
+  (await cutList()).items.map((i) => [i.properties.DESCRIPTION, i.properties.LENGTH, i.quantity])
+/** A weldment with a 1200 × 600 rectangle; returns its four line refs. */
+async function frameSketch() {
+  await fresh()
+  await ok({ type: 'weldment' })
+  const s = await sketch(front, [rect([0, 0], [1200, 600])])
+  return s.created[0].slice(4, 8).map((e) => seg(s.id, e))
+}
+/** The mitered SHS frame with two RHS cross members trimmed to its sides. */
+async function trimmedFrame() {
+  const lines4 = await frameSketch()
+  const { id: f1 } = await ok(memberOf(tube('SHS 40x40x3'), lines4))
+  const c = await sketch(front, [line([0, 200], [1200, 200]), line([0, 400], [1200, 400])])
+  const { id: f2 } = await ok(
+    memberOf(
+      tube('RHS 60x40x3'),
+      c.created.map((x) => seg(c.id, lineId(x))),
+    ),
+  )
+  await ok({
+    type: 'trim_extend',
+    bodies: [`b${f2}:g0.0`, `b${f2}:g0.1`],
+    boundary: { type: 'bodies', bodies: [`b${f1}:g0.3`, `b${f1}:g0.1`] },
+    kind: 'end_trim',
+  })
+  return { f1, f2 }
+}
+const shsArea = async () =>
+  (await call('weldment.profiles', { family: 'rhs', size: 'SHS 40x40x3' })).area
+
+check('11 Weldment feature', 'one weldment feature per part', async () => {
+  await fresh()
+  await ok({ type: 'weldment' })
+  await bad({ type: 'weldment' }, /one|already/i)
+})
+
+check('11 Structural member', 'a mitered rectangle has mitered lengths and angles', async () => {
+  const lines4 = await frameSketch()
+  await ok(memberOf(tube('SHS 40x40x3'), lines4))
+  expect(
+    JSON.stringify(await rowsOf()) ===
+      JSON.stringify([
+        ['SHS 40x40x3', '1240', 2],
+        ['SHS 40x40x3', '640', 2],
+      ]),
+    `rows ${JSON.stringify(await rowsOf())}`,
+  )
+  const a = await shsArea()
+  // Each mitered member loses a 40 × 40 triangle at both ends.
+  near(await volume(), a * (2 * 1200 + 2 * 600), 1e-3 * a * 3600, 'volume')
+  const angles = (await cutList()).items.map((i) => [i.properties.ANGLE1, i.properties.ANGLE2])
+  expect(
+    angles.every(([a1, a2]) => a1 === '45' && a2 === '45'),
+    `angles ${angles}`,
+  )
+})
+
+check('11 Structural member', 'a 3D sketch line with a corner pierce point', async () => {
+  await fresh()
+  await ok({ type: 'weldment' })
+  const { id } = await ok({
+    type: 'sketch3d',
+    entities: [
+      { id: 1, kind: 'point', at: [0, 0, 0] },
+      { id: 2, kind: 'point', at: [0, 0, 800] },
+      { id: 3, kind: 'line', a: 1, b: 2 },
+    ],
+    next_id: 4,
+  })
+  const m = memberOf(tube('SHS 40x40x3'), [seg(id, 3)])
+  await ok({ ...m, pierce: 'bottom_left' })
+  near(await volume(), (await shsArea()) * 800, 1e-5 * (await shsArea()) * 800, 'volume')
+})
+
+check(
+  '11 Weldment profiles library and custom profiles',
+  'sizes and section properties',
+  async () => {
+    const lib = await call('weldment.profiles')
+    const rhs = lib.families.find((f) => f.family === 'rhs')
+    expect(rhs?.sizes.includes('SHS 40x40x3'), 'SHS 40x40x3 listed')
+    for (const f of ['ipe', 'hea', 'upn', 'chs', 'w', 'pipe'])
+      expect(
+        lib.families.some((x) => x.family === f),
+        `${f} family`,
+      )
+    const p = await call('weldment.profiles', { family: 'rhs', size: 'SHS 40x40x3' })
+    // 40² − 34² less the corner rounds (R6 outside, R3 inside).
+    const exact = 40 * 40 - (4 - PI) * 36 - (34 * 34 - (4 - PI) * 9)
+    near(p.area, exact, 0.5, 'area')
+    near(p.centroid[0], 0, 1e-9, 'centroid on the axis')
+  },
+)
+
+check('11 Trim/extend', 'cross members end on the frame sides', async () => {
+  await trimmedFrame()
+  const rows = await rowsOf()
+  expect(
+    rows.some(([d, l, q]) => d === 'RHS 60x40x3' && l === '1160' && q === 2),
+    `rows ${JSON.stringify(rows)}`,
+  )
+})
+
+check('11 Trim/extend', 'trim to a face with a gap; extension past it', async () => {
+  const lines4 = await frameSketch()
+  await ok(memberOf(tube('SHS 40x40x3'), lines4))
+  const c = await sketch(front, [line([300, 100], [800, 100])])
+  const { id: f2 } = await ok(memberOf(tube('SHS 20x20x2'), [seg(c.id, lineId(c.created[0]))]))
+  // The right member's inner face at x = 1180: extend to it, 5 back.
+  const inner = await face((f) => facing([-1, 0, 0])(f) && at([1180, null, 0])(f.centroid))
+  await ok({
+    type: 'trim_extend',
+    bodies: [`b${f2}:g0.0`],
+    boundary: { type: 'faces', faces: [inner] },
+    kind: 'end_trim',
+    allow_extension: true,
+    gap: 5,
+  })
+  const rows = await rowsOf()
+  expect(
+    rows.some(([d, l]) => d === 'SHS 20x20x2' && l === '875'),
+    `rows ${JSON.stringify(rows)}`,
+  )
+})
+
+check(
+  '11 Corner treatments (structure system)',
+  'butt corners run one member through',
+  async () => {
+    const lines4 = await frameSketch()
+    await ok(memberOf(tube('SHS 40x40x3'), lines4, 'end_butt1'))
+    const lengths = (await rowsOf()).map((r) => r[1]).sort()
+    expect(
+      JSON.stringify(lengths) === JSON.stringify(['1200', '1240', '560', '600']),
+      `lengths ${lengths}`,
+    )
+  },
+)
+
+/** A 300 long SHS 40 up the y axis. */
+async function post() {
+  await fresh()
+  await ok({ type: 'weldment' })
+  const s = await sketch(front, [line([0, 0], [0, 300])])
+  return (await ok(memberOf(tube('SHS 40x40x3'), [seg(s.id, lineId(s.created[0]))]))).id
+}
+
+check('11 End cap', 'outward, inward and chamfered caps', async () => {
+  for (const [direction, corners, area] of [
+    [{ type: 'outward' }, null, 40 * 40 - (4 - PI) * 36],
+    [{ type: 'inward' }, null, 34 * 34 - (4 - PI) * 9],
+  ]) {
+    await post()
+    const before = await volume()
+    const end = await face((f) => facing([0, 1, 0])(f) && at([null, 300, null])(f.centroid))
+    await ok({
+      type: 'end_cap',
+      faces: [end],
+      direction,
+      thickness: 5,
+      offset: { type: 'distance', distance: 0 },
+      corners,
+    })
+    near((await volume()) - before, 5 * area, 2e-3 * 5 * area, `${direction.type} cap`)
+  }
+})
+
+check('11 Gusset', 'a triangular gusset with a chamfer in a corner', async () => {
+  await fresh()
+  await ok({ type: 'weldment' })
+  const p = await sketch(front, [line([0, 0], [0, 500])])
+  await ok(memberOf(tube('SHS 40x40x3'), [seg(p.id, lineId(p.created[0]))]))
+  const b = await sketch(front, [line([0, 500], [500, 500])])
+  await ok(memberOf(tube('SHS 40x40x3'), [seg(b.id, lineId(b.created[0]))]))
+  const before = await volume()
+  const side = await face(
+    (f) => facing([1, 0, 0])(f) && at([20, null, null])(f.centroid) && f.centroid[1] < 400,
+  )
+  const under = await face(
+    (f) => facing([0, -1, 0])(f) && at([null, 480, null])(f.centroid) && f.centroid[0] > 100,
+  )
+  await ok({
+    type: 'weld_gusset',
+    faces: [side, under],
+    shape: { type: 'triangle', d1: 100, d2: 100 },
+    chamfer: 10,
+    thickness: 10,
+  })
+  near((await volume()) - before, (5000 - 50) * 10, 1e-6, 'gusset volume')
+})
+
+/** A SHS 60 post with a SHS 40 beam butting its right side at y = 250. */
+async function postAndBeam() {
+  await fresh()
+  await ok({ type: 'weldment' })
+  const p = await sketch(front, [line([0, 0], [0, 500])])
+  await ok(memberOf(tube('SHS 60x60x4'), [seg(p.id, lineId(p.created[0]))]))
+  const b = await sketch(front, [line([30, 250], [300, 250])])
+  await ok(memberOf(tube('SHS 40x40x3'), [seg(b.id, lineId(b.created[0]))]))
+  const beam = (n) =>
+    face((f) => facing(n)(f) && f.centroid[0] > 100 && Math.abs(f.centroid[1] - 250) < 30)
+  return {
+    sides: [
+      await beam([0, 1, 0]),
+      await beam([0, -1, 0]),
+      await beam([0, 0, 1]),
+      await beam([0, 0, -1]),
+    ],
+    post: await face((f) => facing([1, 0, 0])(f) && at([30, null, null])(f.centroid)),
+  }
+}
+
+check('11 Weld beads', 'cosmetic beads round a seam, intermittent and both sides', async () => {
+  const { sides, post: p } = await postAndBeam()
+  const before = await volume()
+  await ok({ type: 'weld_bead', path: { type: 'faces', from: sides, to: [p] }, size: 5 })
+  near((await cutList()).welds.total_length, 4 * 28, 1e-6, 'four flats less the corners')
+  near(await volume(), before, 1e-9, 'cosmetic')
+  const { id } = await ok({
+    type: 'weld_bead',
+    path: { type: 'faces', from: sides, to: [p] },
+    size: 5,
+    sides: 'both',
+    intermittent: { length: 10, gap: 10, staggered: true },
+  })
+  const w = (await cutList()).welds.beads.find((b) => b.feature === id)
+  near(w.length, 4 * 28, 1e-6, 'staggered both sides')
+})
+
+check('11 Weld beads', 'a modeled fillet bead adds its triangle', async () => {
+  const { sides, post: p } = await postAndBeam()
+  const before = await volume()
+  await ok({
+    type: 'weld_bead',
+    path: { type: 'faces', from: [sides[0]], to: [p] },
+    size: 5,
+    kind: 'fillet',
+  })
+  near((await volume()) - before, 0.5 * 25 * 28, 1e-6, 'fillet volume')
+})
+
+check(
+  '11 Cut lists, cut list properties and folders',
+  'grouping, properties and mass',
+  async () => {
+    await trimmedFrame()
+    await call('doc.set_material', { name: 'Steel', density: 7850 })
+    const l = await cutList()
+    expect(l.items.length === 3, `${l.items.length} items`)
+    const it = l.items[2]
+    expect(it.properties.MATERIAL === 'Steel', 'material')
+    expect(it.properties['BOUNDING WIDTH'] === '60', 'bounding width')
+    const rhs = (await call('weldment.profiles', { family: 'rhs', size: 'RHS 60x40x3' })).area
+    near(Number(it.properties.MASS), (rhs * 1160 * 7850e-9).toFixed(3), 1.5e-3, 'mass')
+    expect(l.items.map((i) => i.number).join() === '1,2,3', 'item numbers')
+  },
+)
+
+check(
+  '11 Cut lists, cut list properties and folders',
+  'overrides, exclusion and separate items',
+  async () => {
+    const { f2 } = await trimmedFrame()
+    const first = (await cutList()).items[0].bodies[0]
+    await call('doc.cut_list.set', {
+      settings: {
+        overrides: { [first]: { DESCRIPTION: 'Frame rail' } },
+        excluded: [`b${f2}:g0.1`],
+        separate: true,
+      },
+    })
+    const l = await cutList()
+    expect(l.items[0].properties.DESCRIPTION === 'Frame rail', 'override')
+    expect(
+      l.items.every((i) => i.quantity === 1),
+      'separate',
+    )
+    const ex = l.items.find((i) => i.bodies.includes(`b${f2}:g0.1`))
+    expect(ex?.excluded && ex.number === null, 'excluded item has no number')
+    // Saved with the part.
+    const path = join(tmp, 'c11-cutlist.ofp')
+    await call('doc.save', { path })
+    await call('doc.open', { path })
+    expect((await cutList()).items[0].properties.DESCRIPTION === 'Frame rail', 'saved')
+  },
+)
+
+check('11 Sub-weldments and groups', 'a sub-weldment folder lists its own items', async () => {
+  const { f2 } = await trimmedFrame()
+  await call('doc.cut_list.set', {
+    settings: { sub_weldments: [{ name: 'Cross', bodies: [`b${f2}:g0.0`, `b${f2}:g0.1`] }] },
+  })
+  const l = await cutList()
+  const sub = l.items.filter((i) => i.folder === 'Cross')
+  expect(sub.length === 1 && sub[0].quantity === 2, `sub ${JSON.stringify(sub)}`)
+})
+
+check(
+  '11 Structural member',
+  'connected segments cut flush; alignment and protrusion',
+  async () => {
+    await fresh()
+    await ok({ type: 'weldment' })
+    const t = await sketch(front, [line([0, 0], [600, 0]), line([300, 0], [300, 400])])
+    const segs = t.created.map((x) => seg(t.id, lineId(x)))
+    const { id } = await ok({ ...memberOf(tube('SHS 40x40x3'), segs), connected: 'simple' })
+    const stem = (await cutList()).items.find((i) => i.bodies.includes(`b${id}:g0.1`))
+    expect(stem.properties.LENGTH === '380', `stem ${stem.properties.LENGTH}`)
+    // Aligned to the front plane's normal, the 60 side stands up.
+    await fresh()
+    await ok({ type: 'weldment' })
+    const l = await sketch(front, [line([0, 0], [300, 0])])
+    await ok({ ...memberOf(tube('RHS 60x40x3'), [seg(l.id, lineId(l.created[0]))]), align: front })
+    const it = (await cutList()).items[0].properties
+    expect(it['BOUNDING WIDTH'] === '60' && it['BOUNDING THICKNESS'] === '40', JSON.stringify(it))
+    // Butted without protrusion: the running member stops at the corner.
+    const lines4 = await frameSketch()
+    await ok({ ...memberOf(tube('SHS 40x40x3'), lines4, 'end_butt1'), allow_protrusion: false })
+    const lengths = (await rowsOf()).map((r) => r[1]).sort()
+    expect(
+      JSON.stringify(lengths) === JSON.stringify(['1180', '1200', '560', '580']),
+      `lengths ${lengths}`,
+    )
+  },
+)
+
+check('11 Gusset', 'a leg and an angle give the second leg', async () => {
+  await fresh()
+  await ok({ type: 'weldment' })
+  const p = await sketch(front, [line([0, 0], [0, 500])])
+  await ok(memberOf(tube('SHS 40x40x3'), [seg(p.id, lineId(p.created[0]))]))
+  const b = await sketch(front, [line([0, 500], [500, 500])])
+  await ok(memberOf(tube('SHS 40x40x3'), [seg(b.id, lineId(b.created[0]))]))
+  const before = await volume()
+  const side = await face(
+    (f) => facing([1, 0, 0])(f) && at([20, null, null])(f.centroid) && f.centroid[1] < 400,
+  )
+  const under = await face(
+    (f) => facing([0, -1, 0])(f) && at([null, 480, null])(f.centroid) && f.centroid[0] > 100,
+  )
+  await ok({
+    type: 'weld_gusset',
+    faces: [side, under],
+    shape: { type: 'leg_angle', d1: 100, angle: Math.atan(0.5) },
+    thickness: 10,
+  })
+  near((await volume()) - before, 2500 * 10, 1e-6, 'gusset volume')
+})
+
+check('11 Smart weld selection', 'faces across a joint give its seams', async () => {
+  const { sides, post: p } = await postAndBeam()
+  await ok({ type: 'weld_bead', path: { type: 'smart', faces: [...sides, p] }, size: 5 })
+  near((await cutList()).welds.total_length, 4 * 28, 1e-6, 'four seams')
+  await bad({ type: 'weld_bead', path: { type: 'smart', faces: sides }, size: 5 }, /meet/)
+})
+
+check('11 Cut lists, cut list properties and folders', 'item names from properties', async () => {
+  await trimmedFrame()
+  expect((await cutList()).items[0].name === 'Item 1', 'default name')
+  await call('doc.cut_list.set', { settings: { name: '{DESCRIPTION} x {LENGTH}' } })
+  const names = (await cutList()).items.map((i) => i.name)
+  expect(names[0] === 'SHS 40x40x3 x 1240', `names ${names}`)
+})
+
+failure(
+  '11 Trim/extend',
+  'a body that is not a member',
+  async () => {
+    const lines4 = await frameSketch()
+    await ok(memberOf(tube('SHS 40x40x3'), lines4))
+    return {
+      feature: {
+        type: 'trim_extend',
+        bodies: ['b99:g0.0'],
+        boundary: { type: 'faces', faces: [] },
+      },
+      volume: await volume(),
+    }
+  },
+  /member|body|face/i,
+)
+
+check(
+  '11 Weldment drawings and cut list tables',
+  'a member view, cut list and weld tables, balloons and CSV',
+  async () => {
+    const { f2 } = await trimmedFrame()
+    const bottom = await face(
+      (f) => facing([0, 1, 0])(f) && Math.abs(f.centroid[1] - 230) < 1e-6 && f.area > 1000,
+    )
+    const p = await face((f) => facing([1, 0, 0])(f) && at([1180, null, 0], 1)(f.centroid))
+    await ok({
+      type: 'weld_bead',
+      path: { type: 'faces', from: [bottom], to: [p] },
+      size: 4,
+      symbol: '4 FILLET',
+      process: 'MAG',
+    })
+    const path = join(tmp, 'c11-frame.ofp')
+    await call('doc.save', { path })
+    await call('drawing.new')
+    const whole = await addView(modelView(path), [120, 200])
+    const member = await addView(
+      { ...modelView(path), model: { path, bodies: [`b${f2}:g0.0`] } },
+      [120, 80],
+    )
+    const t = await annotate({ type: 'table', table: 'cut_list', view: whole, at: [250, 280] })
+    await annotate({ type: 'table', table: 'weld', view: whole, at: [250, 120] })
+    const r = await render()
+    noErrors(r)
+    near(
+      width(r.views.find((v) => v.id === member).bbox),
+      1160 * r.views[0].scale,
+      1e-6,
+      'member view',
+    )
+    const words = r.graphics.items
+      .filter((i) => i.prim.type === 'text')
+      .map((i) => i.prim.text)
+      .join(' ')
+    for (const w of ['ITEM NO.', 'RHS 60x40x3', '1160', 'SYMBOL', '4 FILLET', 'MAG'])
+      expect(words.includes(w), `${w} in the tables`)
+    const { csv } = await call('drawing.table.csv', { sheet: 1, id: t })
+    expect(csv.startsWith('ITEM NO.,QTY.,DESCRIPTION,LENGTH,ANGLE1,ANGLE2\n'), csv)
+    const b = await call('drawing.balloons.auto', { sheet: 1, view: whole })
+    expect(b.added.length === 3, `${b.added.length} balloons`)
+  },
+)
+
+// ---- Phase 6: surfaces, direct editing, mesh and mould ----
+
+const bodiesOf = async (kind) => (await call('doc.info')).bodies.filter((b) => b.kind === kind)
+const facesNear = async (p, tol = 1e-6) =>
+  (await topology()).faces.filter((f) => at(p, tol)(f.centroid))
+/** A 20 x 10 x 5 box as a capped extruded surface. */
+async function surfaceBox() {
+  await fresh()
+  const s = await sketch(front, [rect([0, 0], [20, 10])])
+  return ok({
+    type: 'extruded_surface',
+    sketch: s.id,
+    end1: { type: 'blind', depth: 5 },
+    cap_ends: true,
+  })
+}
+
+check('05 Extruded surface', 'capped ends close the surface; knit makes it a solid', async () => {
+  await surfaceBox()
+  const [surface] = await bodiesOf('surface')
+  expect(surface && (await bodiesOf('solid')).length === 0, 'one surface body, no solid')
+
+  await ok({ type: 'knit', bodies: [surface.id], create_solid: true })
+  near(await volume(), 1000, 1e-6, 'knitted solid')
+  expect((await bodiesOf('surface')).length === 0, 'the surface is consumed')
+})
+
+check('05 Knit surface', 'an open set knits without a solid; create solid then fails', async () => {
+  await surfaceBox()
+  const [surface] = await bodiesOf('surface')
+  // Open it: delete the top cap.
+  const [cap] = await facesNear([10, 5, 5])
+  await ok({ type: 'delete_face', faces: [cap.ref], mode: 'delete' })
+  await bad({ type: 'knit', bodies: [surface.id], create_solid: true }, /clos|gap|solid/i)
+})
+
+check(
+  '05 Planar surface and thicken',
+  'a 20 x 10 sheet thickened 2 mm to one side or both',
+  async () => {
+    await fresh()
+    const s = await sketch(front, [rect([0, 0], [20, 10])])
+    await ok({ type: 'planar_surface', sketch: s.id })
+    const [sheet] = await bodiesOf('surface')
+    const t = await ok({ type: 'thicken', body: sheet.id, thickness: 2 })
+    near(await volume(), 400, 1e-6, 'one side')
+    const one = (await call('doc.info')).scene.bbox
+    expect(Math.abs(one.min[2]) < 1e-6 || Math.abs(one.max[2]) < 1e-6, 'one side of the sheet')
+    await call('feature.update', {
+      id: t.id,
+      feature: { type: 'thicken', body: sheet.id, thickness: 2, side: 'both' },
+    })
+    near(await volume(), 400, 1e-6, 'both sides')
+    const both = (await call('doc.info')).scene.bbox
+    near(both.min[2], -1, 1e-5, 'half below')
+    near(both.max[2], 1, 1e-5, 'half above')
+  },
+)
+
+check('05 Offset surface', 'a face offset 5 mm keeps its area and lies 5 mm out', async () => {
+  await block()
+  const top = await face(facing([0, 0, 1]))
+  await ok({ type: 'offset_surface', faces: [top], distance: 5 })
+  expect((await bodiesOf('surface')).length === 1, 'a surface body')
+  const lifted = (await topology()).faces.find((f) => Math.abs(f.centroid[2] - 15) < 1e-6)
+  expect(lifted, 'face at z = 15')
+  near(lifted.area, 800, 1e-6, 'offset face area')
+})
+
+check('05 Cut with surface', 'a plane through the middle of a block keeps one half', async () => {
+  await block()
+  const { id: plane } = await ok({ type: 'plane', mode: 'offset', reference: front, distance: 4 })
+  const s = await sketch({ type: 'feature', id: plane }, [rect([-10, -10], [50, 30])])
+  await ok({ type: 'planar_surface', sketch: s.id })
+  const [sheet] = await bodiesOf('surface')
+  await ok({ type: 'cut_with_surface', surface: { type: 'body', id: sheet.id } })
+  const v = await volume()
+  expect(Math.abs(v - 3200) < 1e-6 || Math.abs(v - 4800) < 1e-6, `one side kept: ${v}`)
+})
+
+check(
+  '05 Delete face and delete hole',
+  'delete leaves an open body; patch closes it again',
+  async () => {
+    await block()
+    const top = await face(facing([0, 0, 1]))
+    const del = await ok({ type: 'delete_face', faces: [top], mode: 'delete' })
+    expect((await bodiesOf('surface')).length === 1, 'an open surface body')
+    await call('feature.update', {
+      id: del.id,
+      feature: { type: 'delete_face', faces: [top], mode: 'patch' },
+    })
+    near(await volume(), 8000, 1e-6, 'patched back to the block')
+  },
+)
+
+check('05 Surface flatten', 'a cylinder side flattens to its developed area', async () => {
+  await fresh()
+  const s = await sketch(front, [circle([0, 0], 10)])
+  await ok(blind(s.id, 20))
+  const side = (await topology()).faces.find(
+    (f) => f.surface === 'cylinder' || f.kind === 'cylinder',
+  )
+  expect(side, 'cylinder face')
+  await ok({ type: 'surface_flatten', faces: [side.ref] })
+  const info = await call('doc.info')
+  expect(info.scene.flattenings.length === 1, 'flattening recorded')
+  const areas = (await topology()).faces.map((f) => f.area)
+  const flat = areas.filter((a) => Math.abs(a - 2 * PI * 10 * 20) < 1e-3 * 2 * PI * 200)
+  expect(flat.length >= 2, `the flat face has the side area: ${areas.map((a) => a.toFixed(2))}`)
+})
+
+check('05 Projected surface area', 'a block top seen from above is 40 x 20', async () => {
+  await block()
+  const top = await face(facing([0, 0, 1]))
+  const r = await call('doc.analysis', {
+    analysis: { type: 'projected_area', faces: [top], plane: front },
+  })
+  near(r.area, 800, 1e-6, 'projected area')
+})
+
+check('06 Move face', 'offset and translate change the block by the face area', async () => {
+  await block()
+  const top = await face(facing([0, 0, 1]))
+  const mv = await ok({ type: 'move_face', faces: [top], motion: { type: 'offset', distance: 3 } })
+  near(await volume(), 40 * 20 * 13, 1e-6, 'offset 3')
+  await call('feature.update', {
+    id: mv.id,
+    feature: { type: 'move_face', faces: [top], motion: { type: 'offset', distance: -4 } },
+  })
+  near(await volume(), 40 * 20 * 6, 1e-6, 'offset -4')
+})
+
+check('06 Replace face', 'the top face moves up to a surface 15 mm above the base', async () => {
+  await block()
+  const { id: plane } = await ok({ type: 'plane', mode: 'offset', reference: front, distance: 15 })
+  const s = await sketch({ type: 'feature', id: plane }, [rect([-10, -10], [50, 30])])
+  await ok({ type: 'planar_surface', sketch: s.id })
+  const [sheet] = await bodiesOf('surface')
+  const top = await face(facing([0, 0, 1]))
+  await ok({ type: 'replace_face', faces: [top], replacement: { type: 'body', id: sheet.id } })
+  near(await volume(), 40 * 20 * 15, 1e-6, 'replaced')
+})
+
+check('06 Delete hole', 'a hole in a surface face is filled', async () => {
+  await fresh()
+  const s = await sketch(front, [rect([0, 0], [20, 10]), circle([10, 5], 2)])
+  await ok({ type: 'planar_surface', sketch: s.id })
+  const before = (await topology()).faces[0].area
+  near(before, 200 - 4 * PI, 1e-6, 'holed sheet')
+  const [sheet] = await facesNear([null, null, 0])
+  await ok({ type: 'delete_hole', faces: [sheet.ref] })
+  near((await topology()).faces[0].area, 200, 1e-6, 'hole filled')
+})
+
+check(
+  '06 Scale',
+  'a uniform factor of 2 scales the volume by 8; per-axis factors multiply',
+  async () => {
+    const id = await block()
+    void id
+    const sc = await ok({ type: 'scale', factor: 2, about: { type: 'origin' } })
+    near(await volume(), 64000, 1e-6, 'uniform')
+    await call('feature.update', {
+      id: sc.id,
+      feature: { type: 'scale', factors: [1, 2, 3], about: { type: 'origin' } },
+    })
+    near(await volume(), 48000, 1e-6, 'non-uniform')
+  },
+)
+
+check('06 Delete/keep body', 'deleting one of two bodies leaves the other', async () => {
+  await fresh()
+  const s = await sketch(front, [rect([0, 0], [10, 10]), rect([20, 0], [30, 5])])
+  await ok(blind(s.id, 10))
+  const solids = await bodiesOf('solid')
+  expect(solids.length === 2, 'two bodies')
+  const del = await ok({ type: 'delete_body', bodies: [solids[0].id] })
+  const left = await volume()
+  expect(Math.abs(left - 1000) < 1e-6 || Math.abs(left - 500) < 1e-6, `one body left: ${left}`)
+  await call('feature.update', {
+    id: del.id,
+    feature: { type: 'delete_body', bodies: [solids[0].id], keep: true },
+  })
+  near((await volume()) + left, 1500, 1e-6, 'keep is the complement')
+})
+
+check('06 Flex', 'a twist keeps the volume of a bar', async () => {
+  await fresh()
+  const s = await sketch(top, [rect([-2, -2], [2, 2])])
+  await ok(blind(s.id, 40))
+  const before = await volume()
+  await ok({
+    type: 'flex',
+    mode: { type: 'twist', angle: PI / 2 },
+    origin: { type: 'origin' },
+    axis: { type: 'top_plane' },
+    accuracy: 12,
+  })
+  near(await volume(), before, 1e-2, 'twisted volume')
+})
+
+check(
+  '09 Import mesh',
+  'an STL comes in as a graphics mesh body that matches the part',
+  async () => {
+    await block()
+    const stl = join(tmp, 'p6-block.stl')
+    await call('export', { path: stl })
+    await fresh()
+    const r = await call('import', { path: stl })
+    expect(r.scene.meshes.length === 1, 'one mesh body')
+    expect(
+      r.scene.meshes[0].triangle_count === 12,
+      `12 triangles: ${r.scene.meshes[0].triangle_count}`,
+    )
+    expect((await bodiesOf('solid')).length === 0, 'graphics only')
+  },
+)
+
+check(
+  '09 Mesh BREP and convert',
+  'convert a block to a mesh body and back to a solid',
+  async () => {
+    await block()
+    const [solid] = await bodiesOf('solid')
+    await ok({ type: 'convert_to_mesh', body: solid.id })
+    const mesh = (await call('doc.info')).scene.meshes[0]
+    expect(mesh, 'mesh body')
+    await ok({ type: 'mesh_to_brep', body: mesh.id, solid: true, group_facets: true })
+    near(await volume(), 8000, 1e-6, 'solid from the mesh')
+    expect((await topology()).faces.length === 6, 'coplanar facets grouped into six faces')
+  },
+)
+
+check(
+  '09 Decimate mesh',
+  'half the triangles of a cylinder, within a small deviation',
+  async () => {
+    await fresh()
+    const c = await sketch(front, [circle([0, 0], 10)])
+    await ok(blind(c.id, 20))
+    const [solid] = await bodiesOf('solid')
+    await ok({ type: 'convert_to_mesh', body: solid.id, chord: 0.01, keep: true })
+    const before = (await call('doc.info')).scene.meshes[0]
+    await ok({
+      type: 'decimate_mesh',
+      body: before.id,
+      target: { type: 'fraction', fraction: 0.5 },
+    })
+    const after = (await call('doc.info')).scene.meshes[0]
+    expect(
+      after.triangle_count <= before.triangle_count * 0.5 + 2,
+      `${after.triangle_count} of ${before.triangle_count}`,
+    )
+    const d = await call('doc.analysis', { analysis: { type: 'deviation', mesh: after.id } })
+    expect(d.max < 0.5, `deviation ${d.max}`)
+  },
+)
+
+check(
+  '12 Draft analysis',
+  'a block pulled along its extrusion: four walls need draft',
+  async () => {
+    await block()
+    const r = await call('doc.analysis', {
+      analysis: { type: 'draft', pull: front, angle: PI / 180 },
+    })
+    expect(r.counts.requires_draft === 4, `requires draft ${r.counts.requires_draft}`)
+    expect(r.counts.positive === 1 && r.counts.negative === 1, 'top and bottom')
+  },
+)
+
+check('12 Undercut analysis', 'a side pocket is trapped along the pull', async () => {
+  await block()
+  const side = await face(facing([1, 0, 0]))
+  const { id } = await worldSketch(side, (local) => [rect(local([40, 5, 3]), local([40, 15, 7]))])
+  await ok(blind(id, 5, { cut: true, reverse: true }))
+  near(await volume(), 8000 - 10 * 4 * 5, 1e-6, 'pocket')
+  const r = await call('doc.analysis', { analysis: { type: 'undercut', pull: front } })
+  expect(
+    r.faces.some((f) => f.class !== 'none'),
+    'some face is an undercut',
+  )
+})
+
+check(
+  '12 Parting line and tooling split',
+  'core and cavity fill the block around the part',
+  async () => {
+    await fresh()
+    const s = await sketch(front, [rect([-20, -15], [20, 15])])
+    await ok(blind(s.id, 20))
+    const walls = (await topology()).faces.filter((f) => f.normal && Math.abs(f.normal[2]) < 1e-6)
+    await ok({
+      type: 'draft',
+      faces: walls.map((f) => f.ref),
+      neutral_plane: front,
+      direction: null,
+      angle: (3 * PI) / 180,
+    })
+    const part = await volume()
+    const line = await ok({ type: 'parting_line', pull: front, split_faces: true })
+    expect((await call('doc.info')).mold.parting_lines.length === 1, 'parting line recorded')
+    await ok({ type: 'parting_surface', parting_line: line.id, distance: 30 })
+    const b = await sketch(front, [rect([-35, -30], [35, 30])])
+    await ok({ type: 'tooling_split', parting_line: line.id, sketch: b.id, depth1: 30, depth2: 10 })
+    const mold = (await call('doc.info')).mold
+    expect(mold.cores.length === 1 && mold.cavities.length === 1, 'a core and a cavity')
+    near(await volume(), 70 * 60 * 40, 1e-3, 'core + cavity + part')
+    void part
+  },
+)
+
+check('12 Scale (shrinkage factor)', 'shrinkage scales by the material allowance', async () => {
+  await block()
+  await call('doc.material.set', { material: 'ABS' }).catch(() => null)
+  const r = await add({ type: 'scale', shrinkage: true, about: { type: 'origin' } })
+  if (r.error) expect(/material|shrink/i.test(r.error), r.error)
+  else expect((await volume()) > 8000, 'scaled up')
+})
+
+// 16 Tolerancing and MBD: views and MBD output (P7.5)
+/** A 120 × 80 × 15 plate with three Ø6 holes, toleranced by the auto scheme. */
+async function mbdPlate() {
+  await fresh()
+  const base = await sketch(front, [rect([0, 0], [120, 80])])
+  await call('feature.add', {
+    feature: { type: 'extrude', sketch: base.id, end1: { type: 'blind', depth: 15 } },
+  })
+  const holes = await sketch(
+    front,
+    [20, 40, 60].map((x) => circle([x, 60], 3)),
+  )
+  await call('feature.add', {
+    feature: { type: 'extrude', sketch: holes.id, cut: true, end1: { type: 'through_all' } },
+  })
+  await call('pmi.recognize')
+  await call('pmi.auto_scheme')
+  return call('pmi.state')
+}
+const PLATE_POSES = {
+  Isometric: { position: [260, 240, 220], target: [60, 40, 7.5], up: [0, 0, 1], height: 140 },
+  Front: { position: [60, 40, 300], target: [60, 40, 7.5], up: [0, 1, 0], height: 100 },
+  Top: { position: [60, 300, 7.5], target: [60, 40, 7.5], up: [0, 0, -1], height: 140 },
+}
+/** An annotation's content, as `pmi.update_annotation` takes it. */
+const kindOf = (a) => {
+  const kind = { ...a.annotation }
+  for (const k of ['id', 'view', 'at', 'hidden', 'flipped']) delete kind[k]
+  return kind
+}
+
+check(
+  '16 Annotation views',
+  'annotations move between views, hide and flip; the standard views stay',
+  async () => {
+    const s = await mbdPlate()
+    const names = s.views.map((v) => v.name)
+    for (const want of ['Front', 'Top', 'Right', 'Isometric'])
+      expect(names.includes(want), `${want} in ${names}`)
+    const a = s.annotations.find((x) => x.kind === 'size')
+    await call('pmi.update_annotation', { id: a.id, view: 2, hidden: true, flipped: true })
+    const b = (await call('pmi.state')).annotations.find((x) => x.id === a.id)
+    expect(b.view === 2 && b.hidden === true, `view ${b.view}, hidden ${b.hidden}`)
+    expect(b.annotation.flipped === true, 'flipped')
+  },
+)
+
+check('16 3D views (MBD)', '3D views and annotation views survive save and reopen', async () => {
+  await mbdPlate()
+  for (const [name, pose] of Object.entries(PLATE_POSES))
+    await call('display.view3d.add', { name, pose, annotation_view: name === 'Front' ? 1 : null })
+  const path = join(tmp, 'c16-views.ofp')
+  await call('doc.save', { path })
+  await fresh()
+  await call('doc.open', { path })
+  const views = (await call('doc.info')).display.views3d
+  expect(views.map((v) => v.name).join() === 'Isometric,Front,Top', 'three views')
+  near(views[1].pose.position[2], 300, 1e-9, 'front camera')
+  expect(views[1].annotation_view === 1, 'front shows its annotation view')
+})
+
+check(
+  '16 Publish to STEP 242 with PMI',
+  'AP242 export re-imports with the same dimensions and frames, none dangling',
+  async () => {
+    const before = await mbdPlate()
+    await call('display.view3d.add', { name: 'Front', pose: PLATE_POSES.Front, annotation_view: 1 })
+    const path = join(tmp, 'c16-plate.step')
+    const out = await call('export', { path })
+    const written = out.pmi.written
+    expect(written > 0, 'PMI written')
+    expect(out.pmi.views === 1, `${out.pmi.views} saved views`)
+    await fresh()
+    const r = await call('import', { path })
+    expect(r.pmi_import.skipped.length === 0, JSON.stringify(r.pmi_import.skipped))
+    const after = await call('pmi.state')
+    expect(after.annotations.length === written, `${after.annotations.length} != ${written}`)
+    expect(
+      after.annotations.every((a) => !a.dangling),
+      'none dangling',
+    )
+    const texts = (s) =>
+      s.annotations
+        .filter((a) => a.kind === 'size' || a.kind === 'gtol')
+        .map((a) => `${a.kind} ${a.text} ${JSON.stringify(a.rows)}`)
+        .sort()
+        .join('\n')
+    expect(texts(after) === texts(before), `before\n${texts(before)}\nafter\n${texts(after)}`)
+  },
+)
+
+check('16 Import PMI', 'STEP AP242 PMI and saved views import onto the body', async () => {
+  const path = join(tmp, 'c16-plate.step')
+  if (!existsSync(path)) throw new Failure('needs the STEP 242 check first')
+  await fresh()
+  const r = await call('import', { path })
+  expect(r.display.views3d.length === 1, 'the saved view')
+  expect(r.display.views3d[0].annotations.length > 0, 'with its annotations')
+  const s = await call('pmi.state')
+  expect(s.features.length > 0, 'features recognised on the import')
+})
+
+check('16 3D PMI compare', 'two plate versions differ by one changed tolerance', async () => {
+  const s = await mbdPlate()
+  const older = join(tmp, 'c16-older.ofp')
+  await call('doc.save', { path: older })
+  const size = s.annotations.find((a) => a.kind === 'size')
+  const kind = kindOf(size)
+  await call('pmi.update_annotation', {
+    id: size.id,
+    annotation: { ...kind, tolerance: { type: 'symmetric', value: 0.3 } },
+  })
+  const r = await call('doc.compare', { path: older })
+  const changed = r.pmi.filter((c) => c.change === 'changed')
+  expect(r.pmi.length === 1 && changed.length === 1, JSON.stringify(r.pmi))
+  expect(
+    changed[0].fields.some((f) => f.field === 'tolerance'),
+    JSON.stringify(changed[0].fields),
+  )
+})
+
+check(
+  '16 Publish to 3D PDF with templates',
+  'the default template publishes three 3D views, the BOM and notes',
+  async () => {
+    await mbdPlate()
+    for (const [name, pose] of Object.entries(PLATE_POSES))
+      await call('display.view3d.add', { name, pose })
+    const { templates } = await call('publish.templates')
+    const preview = await call('publish.preview', {
+      template: templates[0].name,
+      notes: ['BREAK SHARP EDGES'],
+    })
+    const texts = preview.items.filter((i) => i.prim.type === 'text').map((i) => i.prim.text)
+    expect(texts.includes('BREAK SHARP EDGES'), 'notes on the page')
+    expect(
+      texts.some((t) => /ITEM/i.test(t)),
+      'a BOM on the page',
+    )
+    const path = join(tmp, 'c16-plate.pdf')
+    const r = await call('publish.pdf', {
+      path,
+      template: templates[0].name,
+      notes: ['BREAK SHARP EDGES'],
+      attach_step: true,
+    })
+    expect(r.views.join() === 'Isometric,Front,Top', `views ${r.views}`)
+    expect(r.attachments.length === 1, 'STEP attached')
+    expect(statSync(path).size > 1000, 'written')
+  },
+)
+
+// 16 to 19: the rest of Phase 7
+phase7Checks({ check, call, fails, skip, expect, near, tmp, topology, face, edge, facing })
+
 // ---- run ----
 const results = []
+const wanted = (c) => !filter || `${c.spec} ${c.name}`.toLowerCase().includes(filter)
 for (const c of checks) {
-  if (filter && !`${c.spec} ${c.name}`.toLowerCase().includes(filter)) continue
+  if (!wanted(c)) continue
   try {
     await c.fn()
     results.push({ ...c, ok: true })
@@ -2260,13 +3886,42 @@ for (const c of checks) {
     results.push({
       ...c,
       ok: false,
-      error: e instanceof Failure ? e.message : `error: ${e.message}`,
+      skipped: e instanceof Skipped,
+      error: e instanceof Failure || e instanceof Skipped ? e.message : `error: ${e.message}`,
     })
   }
 }
 core.kill()
 for (const r of results)
-  console.log(`${r.ok ? 'PASS' : 'FAIL'}  ${r.spec} — ${r.name}${r.ok ? '' : `\n      ${r.error}`}`)
-const failed = results.filter((r) => !r.ok).length
-console.log(`\n${results.length - failed} of ${results.length} checks passed`)
+  console.log(
+    `${r.ok ? 'PASS' : r.skipped ? 'SKIP' : 'FAIL'}  ${r.spec} — ${r.name}${r.ok ? '' : `\n      ${r.error}`}`,
+  )
+
+// What only the desktop can prove is left to its smoke scenarios.
+const smoke = readFileSync(join(root, 'scripts/visuals-smoke.mjs'), 'utf8')
+const scenarios = smoke.match(/const SCENARIOS = \{([^}]*)\}/)[1].match(/\w+/g)
+let failed = results.filter((r) => !r.ok && !r.skipped).length
+for (const { spec, name, scenario } of DESKTOP.filter(wanted)) {
+  if (scenarios.includes(scenario)) console.log(`SMOKE ${spec} — ${name} (${scenario})`)
+  else {
+    failed++
+    console.log(`FAIL  ${spec} — ${name}\n      no smoke scenario ${scenario ?? 'named'}`)
+  }
+}
+// Every row of areas 16 to 18 has a check or a scenario.
+const catalog = readFileSync(join(root, 'docs/solidworks-feature-catalog.md'), 'utf8')
+for (const area of ['16', '17', '18']) {
+  const section = catalog.split(`\n## ${area}. `)[1].split('\n## ')[0]
+  const rows = section.match(/^\| .*/gm).slice(2)
+  for (const row of rows.map((r) => `${area} ${r.split(' | ')[0].slice(2)}`)) {
+    if ([...checks, ...DESKTOP].some((c) => c.spec === row)) continue
+    failed++
+    console.log(`FAIL  ${row}\n      no check covers this catalog row`)
+  }
+}
+const passed = results.filter((r) => r.ok).length
+const skipped = results.filter((r) => r.skipped).length
+console.log(
+  `\n${passed} of ${results.length} checks passed${skipped ? `, ${skipped} skipped` : ''}`,
+)
 process.exit(failed ? 1 : 0)

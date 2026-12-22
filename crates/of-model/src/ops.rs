@@ -12,8 +12,16 @@ use crate::build::{Body, State, Tool};
 use crate::features::holes;
 use crate::naming::{Inputs, Naming};
 use crate::resolve::{RResult, Resolved, resolve};
+pub(crate) mod body_tools;
+mod direct;
 mod face_fillet;
+mod flatten;
+pub(crate) mod mesh;
+pub(crate) mod mold;
 mod rib;
+mod shaping;
+pub(crate) mod sheet;
+mod surface;
 mod thread;
 mod wrap;
 
@@ -51,6 +59,36 @@ pub(crate) fn build(
         FeatureKind::CircularPattern(p) => circular_pattern(fid, p, prev, state),
         FeatureKind::Mirror(m) => mirror(fid, m, prev, state),
         FeatureKind::Import(i) => import(fid, i, state),
+        FeatureKind::BaseFlange(p) => sheet::base_flange(fid, p, prev, state),
+        FeatureKind::EdgeFlange(p) => sheet::edge_flange(fid, p, prev, state),
+        FeatureKind::Hem(p) => sheet::hem(fid, p, prev, state),
+        FeatureKind::MiterFlange(p) => sheet::miter_flange(fid, p, prev, state),
+        FeatureKind::SweptFlange(p) => sheet::swept_flange(fid, p, prev, state),
+        FeatureKind::LoftedBend(p) => sheet::lofted_bend(fid, p, prev, state),
+        FeatureKind::ExtrudedSurface(p) => surface::extruded_surface(fid, p, prev, state),
+        FeatureKind::RevolvedSurface(p) => surface::revolved_surface(fid, p, prev, state),
+        FeatureKind::SweptSurface(p) => surface::swept_surface(fid, p, prev, state),
+        FeatureKind::LoftedSurface(p) => surface::lofted_surface(fid, p, prev, state),
+        FeatureKind::BoundarySurface(p) => surface::boundary_surface(fid, p, prev, state),
+        FeatureKind::PlanarSurface(p) => surface::planar_surface(fid, p, prev, state),
+        FeatureKind::OffsetSurface(p) => surface::offset_surface(fid, p, prev, state),
+        FeatureKind::Knit(p) => surface::knit(fid, p, prev, state),
+        FeatureKind::Thicken(p) => surface::thicken(fid, p, prev, state),
+        FeatureKind::CutWithSurface(p) => surface::cut_with_surface(fid, p, prev, state),
+        FeatureKind::DeleteFace(p) => surface::delete_face(fid, p, prev, state),
+        FeatureKind::MoveFace(p) => direct::move_face(fid, p, prev, state),
+        FeatureKind::ReplaceFace(p) => direct::replace_face(fid, p, prev, state),
+        FeatureKind::DeleteHole(p) => direct::delete_hole(fid, p, prev, state),
+        FeatureKind::MeshToBrep(p) => mesh::mesh_to_brep(fid, p, prev, state),
+        FeatureKind::FilledSurface(p) => shaping::filled_surface(fid, p, prev, state),
+        FeatureKind::RuledSurface(p) => shaping::ruled_surface(fid, p, prev, state),
+        FeatureKind::RadiateSurface(p) => shaping::radiate_surface(fid, p, prev, state),
+        FeatureKind::TrimSurface(p) => shaping::trim_surface(fid, p, prev, state),
+        FeatureKind::UntrimSurface(p) => shaping::untrim_surface(fid, p, prev, state),
+        FeatureKind::ExtendSurface(p) => shaping::extend_surface(fid, p, prev, state),
+        FeatureKind::MidSurface(p) => shaping::mid_surface(fid, p, prev, state),
+        FeatureKind::Freeform(p) => shaping::freeform(fid, p, prev, state),
+        FeatureKind::SurfaceFlatten(p) => flatten::surface_flatten(fid, p, prev, state),
         _ => Ok(()),
     };
     if result.is_ok() && state.tools.contains_key(&fid) {
@@ -497,7 +535,7 @@ fn section_names(prev: &State, id: FeatureId, shape: &Shape) -> RResult<Vec<Stri
 }
 
 /// How a sweep orients its section along the path.
-enum SweepFrame<'a> {
+pub(crate) enum SweepFrame<'a> {
     Mode(u8),
     Guided {
         guide: Option<&'a Shape>,
@@ -514,7 +552,7 @@ enum SweepFrame<'a> {
 /// Sweep one closed section wire, naming its side faces after `edges` (one per
 /// section edge) and its caps with `cap_prefix`.
 #[allow(clippy::too_many_arguments)]
-fn sweep_section(
+pub(crate) fn sweep_section(
     fid: FeatureId,
     section: &Shape,
     plane: &Plane,
@@ -981,11 +1019,11 @@ pub(crate) fn to_geom(c: &SCurve) -> GCurve {
 }
 
 /// A sketch profile as kernel faces, with a name for each face edge.
-struct ProfileShape {
-    shape: Shape,
-    plane: Plane,
+pub(crate) struct ProfileShape {
+    pub(crate) shape: Shape,
+    pub(crate) plane: Plane,
     /// Per kernel edge of `shape`: `s{entity}` for the sketch curve it came from.
-    edge_names: Vec<String>,
+    pub(crate) edge_names: Vec<String>,
 }
 
 fn sketch_of(prev: &State, id: FeatureId) -> RResult<&(Plane, Sketch)> {
@@ -995,7 +1033,7 @@ fn sketch_of(prev: &State, id: FeatureId) -> RResult<&(Plane, Sketch)> {
 }
 
 /// A sketch's closed regions as profile faces, outer loops with their holes.
-fn closed_regions(contours: &of_sketch::Contours) -> RResult<Vec<ProfileFace>> {
+pub(crate) fn closed_regions(contours: &of_sketch::Contours) -> RResult<Vec<ProfileFace>> {
     if contours.regions.is_empty() {
         return Err("the sketch has no closed contours".into());
     }
@@ -1203,7 +1241,7 @@ fn copy_chain(from: &Sketch, ids: &[of_sketch::Id], to: &mut Sketch) -> Vec<of_s
 }
 
 /// Name faces swept from a profile: sides after their sketch curves, plus caps.
-fn sweep_names<'a>(
+pub(crate) fn sweep_names<'a>(
     fid: FeatureId,
     prefix: &str,
     edge_names: &'a [String],
@@ -1224,7 +1262,7 @@ fn sweep_names<'a>(
 }
 
 /// A length that reaches past everything in the model from this plane.
-fn through_all_length(state: &State, plane: &Plane) -> f64 {
+pub(crate) fn through_all_length(state: &State, plane: &Plane) -> f64 {
     match state.body.as_ref().and_then(|b| b.shape.bbox()) {
         Some(b) => b.diagonal() * 2.0 + (b.center() - plane.origin).length() * 2.0 + 10.0,
         None => 1000.0,
@@ -1345,13 +1383,7 @@ fn extrude_side(
                     let Resolved::Face { index, .. } = res else {
                         return Err("select a face, plane or surface to extrude up to".into());
                     };
-                    let mut face = prev
-                        .body
-                        .as_ref()
-                        .unwrap()
-                        .shape
-                        .sub_shape(Kind::Face, index)
-                        .map_err(geo)?;
+                    let mut face = prev.face_shape(index)?;
                     if offset != 0.0 {
                         face = face
                             .offset_face(offset, prof.shape.face_info(0).map_err(geo)?.centroid)
@@ -1775,9 +1807,13 @@ fn revolve_side(
 }
 
 fn body_of(prev: &State) -> RResult<&Body> {
-    prev.body
-        .as_ref()
-        .ok_or_else(|| "there's no body yet".to_string())
+    prev.body.as_ref().ok_or_else(|| {
+        if prev.surfaces.is_empty() {
+            "there's no body yet".to_string()
+        } else {
+            "this feature needs a solid body; the part only has surface bodies".to_string()
+        }
+    })
 }
 
 /// Edge indices from edge references plus all edges of face references.
@@ -1807,7 +1843,12 @@ fn edge_set(prev: &State, edges: &[Ref], faces: &[Ref]) -> RResult<Vec<u32>> {
     Ok(out)
 }
 
-fn dressup_names(fid: FeatureId, tag: &str, body: &Body, r: &of_geom::OpResult) -> Naming {
+pub(crate) fn dressup_names(
+    fid: FeatureId,
+    tag: &str,
+    body: &Body,
+    r: &of_geom::OpResult,
+) -> Naming {
     let mut generate = |h: &HistoryEntry| match h.from_kind {
         Kind::Edge => body
             .names
@@ -2281,24 +2322,24 @@ fn mirror(fid: FeatureId, m: &MirrorDef, prev: &State, state: &mut State) -> RRe
 
 fn import(fid: FeatureId, i: &Import, state: &mut State) -> RResult<()> {
     use base64::Engine;
+    if !matches!(i.format, ImportFormat::Step | ImportFormat::Iges) {
+        return mesh::import_mesh(fid, i, state);
+    }
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(&i.data)
         .map_err(|_| "the imported data is corrupt".to_string())?;
     let ext = match i.format {
         ImportFormat::Step => "step",
-        ImportFormat::Iges => "igs",
+        _ => "igs",
     };
-    let path = std::env::temp_dir().join(format!(
-        "openforge-import-{}-{fid}.{ext}",
-        std::process::id()
-    ));
-    std::fs::write(&path, bytes).map_err(geo)?;
+    let path = crate::file::scratch(ext);
+    std::fs::write(&*path, bytes).map_err(geo)?;
     let p = path.to_string_lossy().to_string();
     let shape = match i.format {
         ImportFormat::Step => Shape::read_step(&p),
-        ImportFormat::Iges => Shape::read_iges(&p),
+        _ => Shape::read_iges(&p),
     };
-    let _ = std::fs::remove_file(&path);
+    drop(path);
     let shape = shape.map_err(geo)?;
     // Faces are named by their position in the file, qualified by the file's
     // content: replacing the data with a different file reports missing
@@ -2309,7 +2350,62 @@ fn import(fid: FeatureId, i: &Import, state: &mut State) -> RResult<()> {
         .map(|f| vec![format!("{fid}.i{content}.f{f}"), format!("{fid}.f{f}")])
         .collect();
     let names = Naming::from_faces(&shape, faces);
-    apply_tool(fid, state, shape, names, BoolOp::Fuse, false)
+    // Solids join the part's solids; faces outside any solid become surface
+    // bodies.
+    let solids = shape.solids();
+    let mut in_solids = std::collections::HashSet::new();
+    for solid in &solids {
+        in_solids.extend(solid.indices_in(&shape, Kind::Face).map_err(geo)?);
+    }
+    let open: Vec<u32> = (0..shape.count(Kind::Face))
+        .filter(|f| !in_solids.contains(f))
+        .collect();
+    if !solids.is_empty() {
+        let solid = Shape::compound(&solids);
+        let solid_names = named_part(&solid, &shape, &names)?;
+        apply_tool(fid, state, solid, solid_names, BoolOp::Fuse, false)?;
+    } else if open.is_empty() {
+        return Err("the file has no solids or surfaces".into());
+    }
+    if !open.is_empty() {
+        let faces: Vec<Shape> = open
+            .iter()
+            .map(|f| shape.sub_shape(Kind::Face, *f))
+            .collect::<Result<_, _>>()
+            .map_err(geo)?;
+        let loose = Shape::compound(&faces);
+        let loose_names = named_part(&loose, &shape, &names)?;
+        let sewn = loose.sew(1e-6).map_err(geo)?;
+        let names = Naming::from_history(
+            &sewn.result.shape,
+            &sewn.result.history,
+            Inputs {
+                named: [Some(&loose_names), None],
+            },
+            &mut |_| None,
+            &fid.to_string(),
+        );
+        surface::add_surfaces(
+            fid,
+            state,
+            Body {
+                shape: sewn.result.shape,
+                names,
+            },
+        )?;
+    }
+    Ok(())
+}
+
+/// Names for a part of a named shape whose faces are faces of `whole`.
+fn named_part(part: &Shape, whole: &Shape, names: &Naming) -> RResult<Naming> {
+    let faces = part
+        .indices_in(whole, Kind::Face)
+        .map_err(geo)?
+        .into_iter()
+        .map(|i| names.faces[i as usize].clone())
+        .collect();
+    Ok(Naming::from_faces(part, faces))
 }
 
 /// Replaces each face reference by references to all of its boundary edges, outer

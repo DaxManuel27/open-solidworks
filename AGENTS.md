@@ -31,14 +31,55 @@ Read [docs/plan.md](docs/plan.md) first for the vision, phases and architecture.
 
 `main` is the release branch and only moves when a phase is complete. Work happens on the current
 phase branch (`phase-1`, `phase-2`, …) or on short-lived branches off it. Merge the phase branch into
-`main` and push only when the phase is done.
+`main` and push only when the phase is done and the [local checks](#checks) pass.
 
 ## Checks
 
+There is no CI: these local checks are the only gate, and a phase lands once they pass. Windows and
+macOS are not checked automatically, so say which platform you ran them on.
+
+Use stable Rust (with `rustfmt` and `clippy`), Node.js 24 and OpenCASCADE from
+[environment.yml](environment.yml) or another install the [README](README.md#building-from-source)
+describes. With the Conda environment active, point the runtime loader at its libraries:
+
 ```sh
-cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
-pnpm lint && pnpm format:check && pnpm typecheck && pnpm build
+export LD_LIBRARY_PATH="$CONDA_PREFIX/lib"             # Linux
+export DYLD_FALLBACK_LIBRARY_PATH="$CONDA_PREFIX/lib"  # macOS
 ```
+
+Then run, from the repository root:
+
+```sh
+pnpm install --frozen-lockfile
+cargo fmt --check
+cargo clippy --all-targets --all-features -- -D warnings
+cargo test
+cargo test -p of-kernel-sys --features kernel-probes --test phase2_probes  # kernel regressions
+cargo build
+cargo run -q -p openforge -- generate --check  # generated tool types and protocol tables are current
+pnpm conformance        # catalog conformance
+pnpm check:gltf         # Khronos validator on exported glTF files
+pnpm perf:check         # performance budgets
+pnpm perf:asm:check     # assemblies
+pnpm perf:draw:check    # drawings
+pnpm perf:phase5:check  # sheet metal and weldments
+pnpm perf:phase6:check  # surfacing, mould and mesh
+pnpm perf:phase7:check  # MBD, analysis and 3D PDF
+pnpm bench              # benchmark replay: recorded transcripts, no model calls
+pnpm test:viewport       # display rules: styles, silhouettes, axes
+pnpm test:render         # image files, baked textures and decals, recordings
+pnpm lint
+pnpm format:check
+pnpm typecheck
+pnpm build
+pnpm --filter @openforge/desktop smoke  # headless Linux: see below
+```
+
+The performance checks run against a debug build. Set `OPENFORGE_BUDGET_SCALE=4` to loosen the
+budgets on a machine much slower than the one they were recorded on.
+
+On headless Linux, run the desktop smoke as
+`xvfb-run -a pnpm --filter @openforge/desktop smoke --no-sandbox`.
 
 ## Clean-room rule
 

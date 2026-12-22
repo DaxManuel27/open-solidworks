@@ -2,13 +2,21 @@ import { useEffect } from 'react'
 import { Assistant } from './assistant/Assistant'
 import { AssemblyTree } from './AssemblyTree'
 import { CommandManager, SKETCH_KEYS, beginSketch } from './CommandManager'
+import { CoreProgress } from './CoreProgress'
+import { ViewsStrip } from './ViewsStrip'
+import { AppearanceDrop } from './display/AppearanceDrop'
+import { DisplayTab } from './display/DisplayTab'
+import { ViewOverlays } from './views/ViewOverlays'
 import { DrawingTree } from './drawing/DrawingTree'
 import { SheetCanvas } from './drawing/SheetCanvas'
 import { SheetTabs } from './drawing/SheetTabs'
 import { useDrawing } from './drawing/state'
+import { type CommandId, executeCommand } from './toolbars/commands'
 import { HeadsUpToolbar } from './toolbars/HeadsUpToolbar'
 import { FeatureTree } from './FeatureTree'
+import { PmiTree } from './PmiTree'
 import { PanelHost } from './panels/PanelHost'
+import { RecordingBadge } from './panels/render'
 import { SketchPanel } from './panels/sketch'
 import { type ViewName, useStore } from './store'
 import { Viewport } from './viewport/Viewport'
@@ -22,7 +30,28 @@ const VIEW_COMMANDS: Record<string, ViewName> = {
   'view-top': 'top',
   'view-bottom': 'bottom',
   'view-iso': 'iso',
-  'view-normal': 'normal',
+  'view-dimetric': 'dimetric',
+  'view-trimetric': 'trimetric',
+  'view-normal': 'normal_to',
+}
+
+/** Menu items that run a toolbar command. */
+const COMMANDS: Record<string, CommandId> = {
+  'zoom-area': 'zoomArea',
+  'zoom-selection': 'zoomSelection',
+  'rotate-about': 'rotateAbout',
+  'roll-view': 'rollView',
+  'previous-view': 'previousView',
+  perspective: 'perspective',
+  'viewport-single': 'viewportSingle',
+  'viewport-two-horizontal': 'viewportTwoHorizontal',
+  'viewport-two-vertical': 'viewportTwoVertical',
+  'viewport-four': 'viewportFour',
+  'viewport-linked': 'viewportLinked',
+  'orientation-dialog': 'orientationDialog',
+  cameras: 'cameras',
+  snapshots: 'snapshots',
+  'walk-through': 'walkThrough',
 }
 
 async function onMenu(command: string): Promise<void> {
@@ -30,6 +59,8 @@ async function onMenu(command: string): Promise<void> {
   if (s.drawing && command === 'zoom-fit') return useDrawing.getState().fit()
   const view = VIEW_COMMANDS[command]
   if (view) return s.drawing ? undefined : s.setView(view)
+  const id = COMMANDS[command]
+  if (id) return executeCommand(id)
   switch (command) {
     case 'make-drawing':
       return s.makeDrawing()
@@ -76,12 +107,51 @@ function isTyping(e: KeyboardEvent): boolean {
   return t.tagName === 'INPUT' || t.tagName === 'SELECT' || t.tagName === 'TEXTAREA'
 }
 
+/** The sidebar's manager tabs: the model's tree, a part's PMI tree, and what it looks like. */
+function Manager() {
+  const assembly = useStore((s) => !!s.assembly)
+  const chosen = useStore((s) => s.sidebar)
+  const tab = assembly && chosen === 'pmi' ? 'features' : chosen
+  const setTab = useStore((s) => s.setSidebar)
+  const count = useStore((s) => s.snapshot?.pmi?.annotations.length ?? 0)
+  return (
+    <div className="manager">
+      <div className="manager-tabs" role="tablist">
+        <button role="tab" aria-selected={tab === 'features'} onClick={() => setTab('features')}>
+          {assembly ? 'Components' : 'Features'}
+        </button>
+        {!assembly && (
+          <button role="tab" aria-selected={tab === 'pmi'} onClick={() => setTab('pmi')}>
+            PMI{count ? ` (${count})` : ''}
+          </button>
+        )}
+        <button role="tab" aria-selected={tab === 'display'} onClick={() => setTab('display')}>
+          Display
+        </button>
+      </div>
+      {tab === 'display' ? (
+        <DisplayTab />
+      ) : tab === 'pmi' ? (
+        <PmiTree />
+      ) : assembly ? (
+        <AssemblyTree />
+      ) : (
+        <FeatureTree />
+      )}
+    </div>
+  )
+}
+
+/** On its own, as a drag may change it with every step. */
+function StatusText({ idle }: { idle: string }) {
+  return <span>{useStore((s) => s.status) || idle}</span>
+}
+
 export function App() {
   const snapshot = useStore((s) => s.snapshot)
   const panel = useStore((s) => s.panel)
   const sketch = useStore((s) => s.sketch)
   const toasts = useStore((s) => s.toasts)
-  const status = useStore((s) => s.status)
   const busy = useStore((s) => s.busy)
   const selection = useStore((s) => s.selection)
   const assembly = useStore((s) => s.assembly)
@@ -147,25 +217,23 @@ export function App() {
   const unitLabel = `${units.length.toUpperCase()} · ${units.mass} · ${units.angle === 'deg' ? '°' : 'rad'}`
   const editing =
     snapshot.editing !== null ? snapshot.features.find((f) => f.id === snapshot.editing) : null
-  const statusText =
-    status ||
-    (drawing
-      ? sheetTarget
-        ? sheetTarget.prompt
-        : sheetSelection.length
-          ? `${sheetSelection.length} selected — drag to move, Delete removes, double-click for properties`
-          : 'Ready — wheel zooms, right-drag pans, F fits the sheet'
-      : sketch
-        ? `Editing ${editing?.name ?? 'sketch'}`
-        : assembly
-          ? asmComponents.length
-            ? `${asmComponents.length} component(s) selected — Alt+drag moves a component`
-            : assembly.diagnostics.solved
-              ? 'Ready'
-              : 'Some mates cannot be satisfied'
-          : selection.length
-            ? `${selection.length} selected`
-            : 'Ready')
+  const idleText = drawing
+    ? sheetTarget
+      ? sheetTarget.prompt
+      : sheetSelection.length
+        ? `${sheetSelection.length} selected — drag to move, Delete removes, double-click for properties`
+        : 'Ready — wheel zooms, right-drag pans, F fits the sheet'
+    : sketch
+      ? `Editing ${editing?.name ?? 'sketch'}`
+      : assembly
+        ? asmComponents.length
+          ? `${asmComponents.length} component(s) selected — Alt+drag moves a component`
+          : assembly.diagnostics.solved
+            ? 'Ready'
+            : 'Some mates cannot be satisfied'
+        : selection.length
+          ? `${selection.length} selected`
+          : 'Ready'
 
   return (
     <div className="app">
@@ -178,10 +246,8 @@ export function App() {
             <PanelHost panel={panel} />
           ) : drawing ? (
             <DrawingTree />
-          ) : assembly ? (
-            <AssemblyTree />
           ) : (
-            <FeatureTree />
+            <Manager />
           )}
         </aside>
         {drawing ? (
@@ -193,13 +259,17 @@ export function App() {
           <div className="of-viewport">
             <Viewport />
             <HeadsUpToolbar />
+            <ViewsStrip />
+            <AppearanceDrop />
+            <ViewOverlays />
           </div>
         )}
         <Assistant />
       </div>
       <footer className="statusbar">
-        <span>{statusText}</span>
+        <StatusText idle={idleText} />
         <span className="spacer" />
+        <CoreProgress />
         {busy && <span className="busy">Rebuilding…</span>}
         {sketch && (
           <span className={`sketch-status ${sketch.status.split(' ')[0]!.toLowerCase()}`}>
@@ -215,6 +285,7 @@ export function App() {
           <span title="Units (Tools ▸ Units)">{unitLabel}</span>
         )}
       </footer>
+      <RecordingBadge />
       <div className="toasts">
         {toasts.map((t) => (
           <div

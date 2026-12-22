@@ -1,5 +1,6 @@
 import type { Tab } from '../store'
 import type { Control } from './controls'
+import { renderGroup } from './render'
 
 export interface CommandGroup {
   label: string
@@ -70,6 +71,174 @@ export const featureGroups: CommandGroup[] = [
     ],
   },
 ]
+export const sheetMetalGroups: CommandGroup[] = [
+  {
+    label: 'Flanges',
+    columns: [
+      [{ command: 'baseFlange', variant: 'large' }],
+      [{ command: 'edgeFlange', variant: 'large' }],
+      [{ command: 'miterFlange' }, { command: 'hem' }, { command: 'sweptFlange' }],
+      [{ command: 'loftedBend' }],
+    ],
+  },
+  {
+    label: 'Bends',
+    columns: [
+      [{ command: 'sketchedBend' }, { command: 'jog' }, { command: 'crossBreak' }],
+      [{ command: 'insertBends' }, { command: 'convertToSheetMetal' }, { command: 'rip' }],
+      [{ command: 'unfold' }, { command: 'fold' }, { command: 'normalCut' }],
+    ],
+  },
+  {
+    label: 'Corners',
+    columns: [
+      [
+        {
+          command: 'cornerRelief',
+          variant: 'large',
+          menu: ['cornerRelief', 'closedCorner', 'weldedCorner', 'breakCorner'],
+        },
+      ],
+      [{ command: 'bendNotch' }, { command: 'closedCorner' }, { command: 'breakCorner' }],
+    ],
+  },
+  {
+    label: 'Details',
+    columns: [
+      [{ command: 'tabAndSlot' }, { command: 'sheetMetalGusset' }],
+      [{ command: 'formTool' }, { command: 'formingToolDef' }],
+    ],
+  },
+  {
+    label: 'Flat',
+    columns: [[{ command: 'flatten', variant: 'large' }], [{ command: 'flatPattern' }]],
+  },
+]
+export const surfaceGroups: CommandGroup[] = [
+  {
+    label: 'Surfaces',
+    columns: [
+      [{ command: 'p6ExtrudedSurface', variant: 'large' }],
+      [{ command: 'p6RevolvedSurface', variant: 'large' }],
+      [
+        { command: 'p6SweptSurface' },
+        { command: 'p6LoftedSurface' },
+        { command: 'p6BoundarySurface' },
+      ],
+      [
+        { command: 'p6PlanarSurface' },
+        { command: 'p6OffsetSurface' },
+        { command: 'p6FilledSurface' },
+      ],
+      [{ command: 'p6RuledSurface' }, { command: 'p6RadiateSurface' }, { command: 'p6MidSurface' }],
+    ],
+  },
+  {
+    label: 'Edit',
+    columns: [
+      [{ command: 'p6Knit', variant: 'large' }],
+      [{ command: 'p6Thicken', variant: 'large' }],
+      [
+        { command: 'p6TrimSurface' },
+        { command: 'p6UntrimSurface' },
+        { command: 'p6ExtendSurface' },
+      ],
+      [{ command: 'p6CutWithSurface' }, { command: 'p6DeleteFace' }, { command: 'p6DeleteHole' }],
+      [{ command: 'p6Freeform' }, { command: 'p6SurfaceFlatten' }, { command: 'p6ReplaceFace' }],
+    ],
+  },
+]
+export const directGroups: CommandGroup[] = [
+  {
+    label: 'Faces',
+    columns: [
+      [{ command: 'p6MoveFace', variant: 'large' }],
+      [{ command: 'p6DeleteFace', variant: 'large' }],
+      [{ command: 'p6ReplaceFace' }, { command: 'p6Defeature' }],
+      [{ command: 'instant3d', variant: 'large' }],
+    ],
+  },
+  {
+    label: 'Bodies',
+    columns: [
+      [{ command: 'p6DeleteBody' }, { command: 'p6Intersect' }, { command: 'moveBody' }],
+      [{ command: 'splitBody' }, { command: 'p6InsertPart' }, { command: 'mirrorPart' }],
+      [{ command: 'saveBodies' }, { command: 'compareBodies' }, { command: 'p6Slicing' }],
+    ],
+  },
+  {
+    label: 'Shape',
+    columns: [
+      [{ command: 'p6Scale' }, { command: 'p6Flex' }, { command: 'p6Deform' }],
+      [{ command: 'p6Indent' }, { command: 'p6Freeform' }],
+    ],
+  },
+]
+export const moldGroups: CommandGroup[] = [
+  {
+    label: 'Analysis',
+    columns: [
+      [{ command: 'draftAnalysis', variant: 'large' }],
+      [{ command: 'undercutAnalysis', variant: 'large' }],
+    ],
+  },
+  {
+    label: 'Mould',
+    columns: [
+      [{ command: 'p6Scale', variant: 'large' }],
+      [{ command: 'p6PartingLine', variant: 'large' }],
+      [{ command: 'p6ShutOffSurfaces' }, { command: 'p6PartingSurface' }],
+      [{ command: 'p6ToolingSplit', variant: 'large' }],
+      [{ command: 'p6MoldCore', variant: 'large' }],
+    ],
+  },
+  {
+    label: 'Surfaces',
+    columns: [
+      [{ command: 'p6RuledSurface' }, { command: 'p6RadiateSurface' }, { command: 'p6Knit' }],
+    ],
+  },
+]
+export const meshGroups: CommandGroup[] = [
+  {
+    label: 'Mesh',
+    columns: [
+      [{ command: 'importMesh', variant: 'large' }],
+      [{ command: 'p6ConvertToMesh' }, { command: 'p6MeshToBrep' }, { command: 'p6DecimateMesh' }],
+      [{ command: 'p6SegmentMesh' }, { command: 'p6MeshPrep' }],
+    ],
+  },
+  {
+    label: 'Scan to Model',
+    columns: [
+      [{ command: 'p6SurfaceFromMesh', variant: 'large' }],
+      [{ command: 'p6MeshToSolid', variant: 'large' }],
+      [{ command: 'p6MeshSections', variant: 'large' }],
+      [{ command: 'deviationAnalysis', variant: 'large' }],
+    ],
+  },
+]
+export const weldmentGroups: CommandGroup[] = [
+  {
+    label: 'Weldment',
+    columns: [
+      [{ command: 'weldment', variant: 'large' }],
+      [{ command: 'structuralMember', variant: 'large' }],
+    ],
+  },
+  {
+    label: 'Members',
+    columns: [[{ command: 'trimExtend' }, { command: 'endCap' }, { command: 'weldGusset' }]],
+  },
+  {
+    label: 'Welds',
+    columns: [[{ command: 'weldBead' }, { command: 'filletBead' }]],
+  },
+  {
+    label: 'Cut List',
+    columns: [[{ command: 'cutList', variant: 'large' }]],
+  },
+]
 export const sketchGroups = (editing: boolean): CommandGroup[] => [
   {
     label: 'Sketch',
@@ -102,7 +271,35 @@ export const sketchGroups = (editing: boolean): CommandGroup[] => [
 export const evaluateGroups: CommandGroup[] = [
   {
     label: 'Analysis',
-    columns: [[{ command: 'measure', variant: 'large' }], [{ command: 'mass', variant: 'large' }]],
+    columns: [
+      [{ command: 'measure', variant: 'large' }],
+      [{ command: 'mass', variant: 'large' }],
+      [{ command: 'draftAnalysis' }, { command: 'undercutAnalysis' }, { command: 'projectedArea' }],
+      [{ command: 'deviationAnalysis' }, { command: 'compareBodies' }],
+    ],
+  },
+  {
+    label: 'Quality',
+    columns: [
+      [{ command: 'zebraStripes', variant: 'large' }],
+      [
+        { command: 'curvatureAnalysis' },
+        { command: 'curvatureCombs' },
+        { command: 'edgeContinuity' },
+      ],
+      [{ command: 'thicknessAnalysis' }, { command: 'symmetryCheck' }],
+    ],
+  },
+  {
+    label: 'Check',
+    columns: [
+      [{ command: 'sectionProperties' }, { command: 'sensors' }, { command: 'performance' }],
+      [
+        { command: 'checkEntity' },
+        { command: 'geometryAnalysis' },
+        { command: 'compareDocuments' },
+      ],
+    ],
   },
   {
     label: 'Document',
@@ -119,6 +316,40 @@ export const evaluateGroups: CommandGroup[] = [
       [{ command: 'export', variant: 'large' }],
       [{ command: 'makeDrawing', variant: 'large' }],
     ],
+  },
+  renderGroup,
+]
+export const pmiGroups: CommandGroup[] = [
+  {
+    label: 'Features',
+    columns: [[{ command: 'pmiRecognize', variant: 'large' }]],
+  },
+  {
+    label: 'Dimensions',
+    columns: [
+      [{ command: 'sizeDimension', variant: 'large' }],
+      [{ command: 'locationDimension' }, { command: 'angleDimension' }],
+    ],
+  },
+  {
+    label: 'Tolerances',
+    columns: [
+      [{ command: 'autoTolerance', variant: 'large' }],
+      [{ command: 'pmiGtol', variant: 'large' }],
+      [{ command: 'pmiDatum' }, { command: 'pmiDatumTarget' }, { command: 'toleranceStatus' }],
+    ],
+  },
+  {
+    label: 'Notes',
+    columns: [[{ command: 'pmiNote' }, { command: 'pmiSurfaceFinish' }, { command: 'pmiWeld' }]],
+  },
+  {
+    label: 'Views',
+    columns: [[{ command: 'annotationView' }, { command: 'pmiSettings' }]],
+  },
+  {
+    label: 'Publish',
+    columns: [[{ command: 'publish3dPdf', variant: 'large' }], [{ command: 'pdfTemplate' }]],
   },
 ]
 export const assemblyGroups: CommandGroup[] = [
@@ -166,6 +397,7 @@ export const assemblyGroups: CommandGroup[] = [
     columns: [
       [{ command: 'explodedView', variant: 'large' }],
       [{ command: 'interference' }, { command: 'clearance' }, { command: 'bom' }],
+      [{ command: 'asmDefeature' }],
       [
         {
           label: 'Reference Geometry',
@@ -188,6 +420,13 @@ export const assemblyEvaluateGroups: CommandGroup[] = [
     ],
   },
   {
+    label: 'Tolerance',
+    columns: [
+      [{ command: 'stackup', variant: 'large' }],
+      [{ command: 'pairTolerances', variant: 'large' }],
+    ],
+  },
+  {
     label: 'Document',
     columns: [
       [{ command: 'bom', variant: 'large' }],
@@ -200,8 +439,10 @@ export const assemblyEvaluateGroups: CommandGroup[] = [
     columns: [
       [{ command: 'export', variant: 'large' }],
       [{ command: 'makeDrawing', variant: 'large' }],
+      [{ command: 'publish3dPdf', variant: 'large' }],
     ],
   },
+  renderGroup,
 ]
 export const drawingGroups: CommandGroup[] = [
   {
@@ -277,7 +518,17 @@ export const annotationGroups: CommandGroup[] = [
         {
           command: 'bomTable',
           variant: 'large',
-          menu: ['bomTable', 'holeTable', 'revisionTable', 'generalTable', 'toleranceTable'],
+          menu: [
+            'bomTable',
+            'holeTable',
+            'revisionTable',
+            'generalTable',
+            'toleranceTable',
+            'bendTable',
+            'punchTable',
+            'cutListTable',
+            'weldTable',
+          ],
         },
       ],
     ],
@@ -321,22 +572,25 @@ export const assemblyTabOrder = [
 export const availableTabs: { id: Tab; label: string }[] = [
   { id: 'features', label: 'Features' },
   { id: 'sketch', label: 'Sketch' },
+  { id: 'surfaces', label: 'Surfaces' },
+  { id: 'sheet_metal', label: 'Sheet Metal' },
+  { id: 'weldments', label: 'Weldments' },
+  { id: 'direct_editing', label: 'Direct Editing' },
+  { id: 'mold_tools', label: 'Mold Tools' },
+  { id: 'mesh', label: 'Mesh' },
   { id: 'evaluate', label: 'Evaluate' },
+  { id: 'pmi', label: 'Annotations' },
 ]
-export const unavailableTabs = [
-  'Layout',
-  'Surfaces',
-  'Sheet Metal',
-  'Direct Editing',
-  'Annotations',
-  'Add-ins',
-] as const
+export const unavailableTabs = ['Layout', 'Add-ins'] as const
 export const tabOrder = [
   'Features',
   'Sketch',
   'Surfaces',
   'Sheet Metal',
+  'Weldments',
   'Direct Editing',
+  'Mold Tools',
+  'Mesh',
   'Evaluate',
   'Annotations',
   'Add-ins',

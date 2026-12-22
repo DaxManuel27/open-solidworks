@@ -9,13 +9,21 @@ import { assistantSmoke } from './assistant-smoke.mjs'
 import { phase2Smoke } from './phase-2-smoke.mjs'
 import { assemblySmoke } from './assembly-smoke.mjs'
 import { drawingSmoke } from './drawing-smoke.mjs'
+import { sheetMetalSmoke } from './sheet-metal-smoke.mjs'
+import { weldmentSmoke } from './weldment-smoke.mjs'
+import { surfacingSmoke } from './surfacing-smoke.mjs'
+import { qualitySmoke } from './quality-smoke.mjs'
+import { mbdSmoke } from './mbd-smoke.mjs'
+import { publishSmoke } from './publish-smoke.mjs'
+import { visualsSmoke } from './visuals-smoke.mjs'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-process.env.OPENFORGE_CORE = join(
+process.env.OPENFORGE_CORE ??= join(
   root,
   'target/debug',
   process.platform === 'win32' ? 'openforge.exe' : 'openforge',
 )
+console.log(`Core: ${process.env.OPENFORGE_CORE}`)
 const temp = mkdtempSync(join(tmpdir(), 'openforge-smoke-'))
 app.setPath('userData', join(temp, 'profile'))
 app.setAppPath(join(root, 'apps/desktop'))
@@ -63,12 +71,16 @@ dialog.showMessageBoxSync = () => 1
 dialog.showErrorBox = (title, message) => {
   throw new Error(`${title}: ${message}`)
 }
+// Generous: software rendering on a loaded machine is slow, and only a hang should end here.
+const SMOKE_LIMIT = 45 * 60_000
+const SETTLE_LIMIT = 120_000
 const timeout = setTimeout(() => {
   console.error('Desktop smoke timed out')
   app.exit(1)
-}, 360000)
+}, SMOKE_LIMIT)
 
 async function run(win) {
+  // Limits are for a hang, not for speed: software drawing on a busy machine is slow.
   // A renderer script that never settles fails with its source instead of
   // stalling until the whole smoke times out.
   const js = (code) => {
@@ -79,14 +91,17 @@ async function run(win) {
       }),
       new Promise((_, reject) => {
         timer = setTimeout(
-          () => reject(new Error(`Renderer script did not settle in 20 s: ${code}`)),
-          20000,
+          () =>
+            reject(
+              new Error(`Renderer script did not settle in ${SETTLE_LIMIT / 1000} s: ${code}`),
+            ),
+          SETTLE_LIMIT,
         )
       }),
     ]).finally(() => clearTimeout(timer))
   }
   const wait = async (fn, label) => {
-    const deadline = Date.now() + 15000
+    const deadline = Date.now() + SETTLE_LIMIT
     while (Date.now() < deadline) {
       if (await fn()) return
       await new Promise((r) => setTimeout(r, 50))
@@ -232,6 +247,84 @@ async function run(win) {
     await assistantSmoke({ js, call, click, wait })
     return
   }
+  if (process.env.OPENFORGE_SMOKE_ONLY === 'mbd') {
+    await mbdSmoke({ js, call, wait, win })
+    return
+  }
+  if (process.env.OPENFORGE_SMOKE_ONLY === 'visuals') {
+    await visualsSmoke({
+      js,
+      call,
+      click,
+      wait,
+      win,
+      temp,
+      saveAs: (path) => (nextSave = path),
+      openAs: (path) => (nextOpen = path),
+    })
+    return
+  }
+  if (process.env.OPENFORGE_SMOKE_ONLY === 'publish') {
+    await publishSmoke({
+      js,
+      call,
+      wait,
+      win,
+      temp,
+      dialogs: {
+        save: (path) => {
+          nextSave = path
+        },
+      },
+    })
+    return
+  }
+  if (process.env.OPENFORGE_SMOKE_ONLY === 'quality') {
+    await qualitySmoke({ js, call, wait, win })
+    return
+  }
+  if (process.env.OPENFORGE_SMOKE_ONLY === 'weldment') {
+    await weldmentSmoke({ js, call, click, wait, temp })
+    return
+  }
+  if (process.env.OPENFORGE_SMOKE_ONLY === 'surfacing') {
+    await surfacingSmoke({
+      js,
+      call,
+      click,
+      wait,
+      temp,
+      win,
+      dialogs: {
+        open: (path) => {
+          nextOpen = path
+        },
+        save: (path) => {
+          nextSave = path
+        },
+      },
+    })
+    return
+  }
+  if (process.env.OPENFORGE_SMOKE_ONLY === 'sheet_metal') {
+    await sheetMetalSmoke({
+      js,
+      call,
+      click,
+      wait,
+      temp,
+      win,
+      dialogs: {
+        open: (path) => {
+          nextOpen = path
+        },
+        save: (path) => {
+          nextSave = path
+        },
+      },
+    })
+    return
+  }
   assert.equal(await js(`typeof window.require`), 'undefined', 'renderer must stay sandboxed')
   assert.equal(await js(`document.querySelector('[data-command="print"]').disabled`), true)
   assert.match(
@@ -249,24 +342,43 @@ async function run(win) {
   assert.match(await js(`document.querySelector('[data-command="undo"]').title`), /Nothing to undo/)
   assert.deepEqual(
     await js(
-      `[...document.querySelectorAll('[role="tab"]')].map(b => [b.textContent, b.disabled])`,
+      `[...document.querySelectorAll('.of-tabs [role="tab"]')].map(b => [b.textContent, b.disabled])`,
     ),
     [
       ['Features', false],
       ['Sketch', false],
-      ['Surfaces', true],
-      ['Sheet Metal', true],
-      ['Direct Editing', true],
+      ['Surfaces', false],
+      ['Sheet Metal', false],
+      ['Weldments', false],
+      ['Direct Editing', false],
+      ['Mold Tools', false],
+      ['Mesh', false],
       ['Evaluate', false],
-      ['Annotations', true],
+      ['Annotations', false],
       ['Add-ins', true],
     ],
   )
+  assert.deepEqual(
+    await js(
+      `[...document.querySelectorAll('.manager-tabs [role="tab"]')].map(b => b.textContent)`,
+    ),
+    ['Features', 'PMI', 'Display'],
+  )
   await js(`document.querySelector('#tab-features').focus()`)
-  await key('ArrowRight')
-  assert.equal(await js(`document.activeElement.id`), 'tab-sketch')
-  await key('ArrowRight')
-  assert.equal(await js(`document.activeElement.id`), 'tab-evaluate')
+  for (const id of [
+    'tab-sketch',
+    'tab-surfaces',
+    'tab-sheet_metal',
+    'tab-weldments',
+    'tab-direct_editing',
+    'tab-mold_tools',
+    'tab-mesh',
+    'tab-evaluate',
+    'tab-pmi',
+  ]) {
+    await key('ArrowRight')
+    assert.equal(await js(`document.activeElement.id`), id)
+  }
   await key('Home')
   await js(`document.querySelector('[data-command="new"]').focus()`)
   await key('ArrowRight')
@@ -276,17 +388,7 @@ async function run(win) {
   assert.equal(await js(`document.activeElement.getAttribute('data-command')`), 'open')
   await key('End')
   assert.equal(await js(`document.activeElement.getAttribute('data-command')`), 'options')
-  for (const id of [
-    'direct',
-    'zoomArea',
-    'previousView',
-    'section',
-    'display',
-    'visibility',
-    'appearance',
-    'scene',
-    'viewSettings',
-  ]) {
+  for (const id of ['direct', 'viewSettings']) {
     assert.equal(await js(`document.querySelector('[data-command="${id}"]').disabled`), true, id)
     assert.match(
       await js(`document.querySelector('[data-command="${id}"]').title`),
@@ -535,7 +637,17 @@ async function run(win) {
     await closePanel()
   }
   await click('Features')
-  for (const orientation of ['Front', 'Back', 'Left', 'Right', 'Top', 'Bottom', 'Isometric']) {
+  for (const orientation of [
+    'Front',
+    'Back',
+    'Left',
+    'Right',
+    'Top',
+    'Bottom',
+    'Isometric',
+    'Dimetric',
+    'Trimetric',
+  ]) {
     await selectMenu('Orientation', orientation)
     await new Promise((r) => setTimeout(r, 300))
   }
@@ -661,11 +773,68 @@ async function run(win) {
       },
     },
   })
+  await sheetMetalSmoke({
+    js,
+    call,
+    click,
+    wait,
+    temp,
+    win,
+    dialogs: {
+      open: (path) => {
+        nextOpen = path
+      },
+      save: (path) => {
+        nextSave = path
+      },
+    },
+  })
+  await weldmentSmoke({ js, call, click, wait, temp })
+  await surfacingSmoke({
+    js,
+    call,
+    click,
+    wait,
+    temp,
+    win,
+    dialogs: {
+      open: (path) => {
+        nextOpen = path
+      },
+      save: (path) => {
+        nextSave = path
+      },
+    },
+  })
+  await mbdSmoke({ js, call, wait, win })
+  await publishSmoke({
+    js,
+    call,
+    wait,
+    win,
+    temp,
+    dialogs: {
+      save: (path) => {
+        nextSave = path
+      },
+    },
+  })
+  await qualitySmoke({ js, call, wait, win })
+  await visualsSmoke({
+    js,
+    call,
+    click,
+    wait,
+    win,
+    temp,
+    saveAs: (path) => (nextSave = path),
+    openAs: (path) => (nextOpen = path),
+  })
   const screenshot = await win.capturePage()
   const artifact = process.env.OPENFORGE_SMOKE_SCREENSHOT
   if (artifact) writeFileSync(artifact, screenshot.toPNG())
   console.log(
-    'Desktop smoke passed: toolbar layout/themes, keyboard/menu isolation, sketch tools, dropdown panels, views, draw/extrude/revolve, body visibility/copy/split retention, scoped formulas, configurations, spatial sketches, hollow sweeps, domes, cosmetic threads, ribs with formula entry, modeled threads, boundaries, tangent lofts, undo/redo, save/reopen/import/export, assemblies (insert, mates, collision drag, patterns, interference, explode, BOM, save/reopen), drawings (make drawing, model items, driving dimensions, smart dimensions, notes, section/detail views, revision table, BOM with auto balloons, PDF/DXF export, undo/redo, save/reopen)',
+    'Desktop smoke passed: toolbar layout/themes, keyboard/menu isolation, sketch tools, dropdown panels, views, draw/extrude/revolve, body visibility/copy/split retention, scoped formulas, configurations, spatial sketches, hollow sweeps, domes, cosmetic threads, ribs with formula entry, modeled threads, boundaries, tangent lofts, undo/redo, save/reopen/import/export, assemblies (insert, mates, collision drag, patterns, interference, explode, BOM, save/reopen), drawings (make drawing, model items, driving dimensions, smart dimensions, notes, section/detail views, revision table, BOM with auto balloons, PDF/DXF export, undo/redo, save/reopen), sheet metal (base and edge flanges, flatten, gauge, flat DXF, flat pattern view, bend and punch tables), weldments (members from a sketch, trim, cut list, cut list table), surfaces (capped extruded surface, knit to solid, move face, draft analysis, parting line, parting surface, tooling split, mesh import, deviation, segment, surface from mesh, thicken), model-based definition (recognition, dimensions, datums, tolerances, 3D views), 3D PDF publishing and templates, quality analyses and evaluate tools, visuals (standard views, all 26 view cube picks, normal to flip, zoom to area and selection, rotate about vertex and edge, roll, previous view, arrow keys, perspective, display styles, tangent edges, silhouettes, body and component styles, hide/show types, glTF/OBJ/3MF export, appearances with every texture mapping, decals, component appearances)',
   )
 }
 

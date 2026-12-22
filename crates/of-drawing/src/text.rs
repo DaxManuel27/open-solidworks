@@ -74,6 +74,105 @@ pub fn has_glyph(c: char) -> bool {
     face().glyph_index(c).is_some()
 }
 
+/// Glyph outlines of a text run as closed loops (curves flattened), for
+/// filling where no font can be embedded (3D PDF markup). Placed as
+/// [`Prim::Text`] is: baseline start `at`, em size `em`, rotated by `angle`.
+/// Fill them even-odd.
+pub fn outlines(text: &str, at: P2, em: f64, angle: f64) -> Vec<Vec<P2>> {
+    struct Loops {
+        loops: Vec<Vec<P2>>,
+        current: Vec<P2>,
+        last: P2,
+        place: Box<dyn Fn(f64, f64) -> P2>,
+    }
+    impl Loops {
+        fn to(&mut self, p: P2) {
+            self.current.push((self.place)(p[0], p[1]));
+            self.last = p;
+        }
+    }
+    impl ttf_parser::OutlineBuilder for Loops {
+        fn move_to(&mut self, x: f32, y: f32) {
+            self.close();
+            self.to([f64::from(x), f64::from(y)]);
+        }
+        fn line_to(&mut self, x: f32, y: f32) {
+            self.to([f64::from(x), f64::from(y)]);
+        }
+        fn quad_to(&mut self, x1: f32, y1: f32, x: f32, y: f32) {
+            let (p0, c, p) = (
+                self.last,
+                [f64::from(x1), f64::from(y1)],
+                [f64::from(x), f64::from(y)],
+            );
+            for i in 1..=4 {
+                let t = f64::from(i) / 4.0;
+                let u = 1.0 - t;
+                self.to([
+                    u * u * p0[0] + 2.0 * u * t * c[0] + t * t * p[0],
+                    u * u * p0[1] + 2.0 * u * t * c[1] + t * t * p[1],
+                ]);
+            }
+        }
+        fn curve_to(&mut self, x1: f32, y1: f32, x2: f32, y2: f32, x: f32, y: f32) {
+            let p0 = self.last;
+            let (c1, c2) = (
+                [f64::from(x1), f64::from(y1)],
+                [f64::from(x2), f64::from(y2)],
+            );
+            let p = [f64::from(x), f64::from(y)];
+            for i in 1..=6 {
+                let t = f64::from(i) / 6.0;
+                let u = 1.0 - t;
+                let (a, b, c, d) = (u * u * u, 3.0 * u * u * t, 3.0 * u * t * t, t * t * t);
+                self.to([
+                    a * p0[0] + b * c1[0] + c * c2[0] + d * p[0],
+                    a * p0[1] + b * c1[1] + c * c2[1] + d * p[1],
+                ]);
+            }
+        }
+        fn close(&mut self) {
+            let mut l = std::mem::take(&mut self.current);
+            if l.len() > 1 && l.first() == l.last() {
+                l.pop();
+            }
+            if l.len() >= 3 {
+                self.loops.push(l);
+            }
+        }
+    }
+    let f = face();
+    let m = metrics();
+    let k = em / m.units;
+    let (s, c) = angle.sin_cos();
+    let mut out = Vec::new();
+    let mut x = 0.0;
+    for ch in text.chars() {
+        let Some(g) = f.glyph_index(ch).or_else(|| f.glyph_index('?')) else {
+            x += m.units * 0.5;
+            continue;
+        };
+        let x0 = x;
+        let mut b = Loops {
+            loops: Vec::new(),
+            current: Vec::new(),
+            last: [0.0, 0.0],
+            place: Box::new(move |gx, gy| {
+                let (px, py) = ((x0 + gx) * k, gy * k);
+                [at[0] + px * c - py * s, at[1] + px * s + py * c]
+            }),
+        };
+        f.outline_glyph(g, &mut b);
+        ttf_parser::OutlineBuilder::close(&mut b);
+        out.extend(b.loops);
+        x += f
+            .glyph_hor_advance(g)
+            .map(f64::from)
+            .unwrap_or(m.units * 0.5);
+    }
+    out
+}
+
 /// A stroke of a symbol, in units of the capital height, origin at the
 /// symbol's bottom-left.
 enum Stroke {

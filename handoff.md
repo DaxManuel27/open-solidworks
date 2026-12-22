@@ -1,3 +1,209 @@
+# Handoff: Phase 7 implemented (2026-12-22)
+
+Read this first. The Phase 6 and 5 notes below are history.
+
+## State
+
+- Branch `phase-7`, which carries Phases 5, 6 and 7. `main` has Phases 1–4.
+- Plan: `docs/phase-7-plan.md`; what was built, deviations, decisions, limits and the
+  verification run: `docs/phase-7-status.md`. Feature docs 16–19 and the catalog say what is
+  supported.
+- The GitHub Actions workflow was removed. The local checks in `AGENTS.md` are the only gate.
+- Phase 7 is complete on `phase-7`; the final local run passed (numbers in the status page).
+  Left: the merge into `main`, with the owner's go-ahead (given 2026-12-21), and for the owner:
+  Windows, macOS, a real GPU, a 3D PDF in Acrobat Reader.
+- Never commit `docs/soliworks-ui.jpeg` (clean-room rule).
+
+## Where things are
+
+- Model: `of-model/src/{pmi/,appearance,look,texture_map,textures,texture_bake,display,sun,
+section_view,sensors,evaluate,materials}.rs`; assemblies `of-assembly/src/{appearance,
+stackup}.rs`; 3D PDF `of-drawing/src/{publish,u3d}.rs`.
+- Kernel: `of-kernel-sys/cpp/{quality,pmi,colors}.cpp`; exporters `of-io/src/{scene,gltf,obj,
+threemf}.rs`.
+- Core: `openforge/src/{appearance,display,evaluate,pmi,publish,exchange_colors,
+visual_export}.rs`; method list and shapes in `docs/protocol.md`.
+- Desktop (`apps/desktop/src/renderer/src`): `display/` (Display tab), `viewport/` (materials,
+  `stage.ts` scenes and lights, `panes.ts`, `cutting.ts` sections, `view-camera.ts`), `views/`
+  (cameras, snapshots, walks), `render/` with `render.html` and `main/render-window.ts`.
+- Checks: `scripts/visuals-smoke.mjs` with scenarios in `scripts/visuals/`
+  (`OPENFORGE_SMOKE_ONLY=visuals OPENFORGE_SMOKE_VISUALS=<name>,...`); `mbd`, `publish` and
+  `quality` smoke areas; `scripts/conformance/phase-7.mjs`; `scripts/phase-7-performance.mjs`;
+  `pnpm test:viewport`, `test:render`, `check:gltf`.
+
+## Gotchas
+
+**Core**
+
+- OCCT data exchange is not thread safe: every STEP, IGES and XCAF entry point takes the lock
+  in `cpp/exchange.h`. Scratch files come from `of_model::file::scratch`.
+- cxx 1.0.198 needs `#[allow(clippy::clone_on_copy)]` on non-Copy shared structs; newer cxx
+  adds it itself and needs a higher MSRV.
+- MSVC: `windows.h` reaches every kernel source, so never name a variable `near` or `far`.
+- OCCT calls with out-parameters must not read those parameters in the same argument list.
+- Use `look::look` for resolved appearances. `Appearances::prune` and `release` take the
+  `Display` so a scene's background image survives.
+- A display-only undo, redo or `draft.commit` returns a snapshot without `scene`: the desktop
+  keeps the drawn one. Undo decides through `appearance::only_display_differs`.
+- The mapping formulas exist twice (Rust and GLSL); the shared vectors are
+  `of-model/tests/fixtures/texture-mapping.json`.
+
+**Desktop**
+
+- Display edits go through the store's `editDisplay`. Drag locally and send one edit on
+  release, or each step is an undo step.
+- Overlay geometry that borrows a mesh's buffers must be freed with `sharedGeometry` /
+  `freeShared`, or decals vanish. Overlay materials are cached and marked `userData.kept`;
+  never dispose them. `disposeUploaded` frees geometry only.
+- `engine.viewCamera` and `engine.camera` change (active pane, projection): don't cache them.
+  `engine.draw()` is the only render point and runs its passes once per pane; everything drawn
+  goes through `cutting.draw`.
+- Section `normal` points at the hidden side. Backgrounds and floors are not clipped.
+- `three-gpu-pathtracer` is pinned (0.0.27) and `render/tracer.ts` uses private fields.
+
+**Smoke**
+
+- Under load on software GL, runs can stop with "Renderer script did not settle in 20 s"
+  (no animation frame after GPU errors), sometimes near start-up; also seen on unchanged code.
+  Building the path tracer's shaders can take minutes. Raise time limits if needed; do not
+  weaken assertions.
+- The NIST PMI test passes by skipping unless `OPENFORGE_NIST_DIR` is set.
+
+---
+
+# Handoff: Phase 6 complete locally (2026-10-17)
+
+Read this first. The Phase 5 notes below are history.
+
+## State
+
+- Branch `phase-6` (local, not pushed), in the worktree `of-phase-6`, rebased onto
+  `phase-5` (3ad6bf4). Plan: `docs/phase-6-plan.md`; what was built, decisions, limits and
+  the verification run: `docs/phase-6-status.md`; P6.0 findings: `docs/phase-6-feasibility.md`.
+  Feature docs 03 (shape features), 05, 06, 09 and 12 and the catalog say what is supported.
+- Left for the owner: Phase 5's release first, then push `phase-6`, hosted CI on three
+  platforms, rebase onto `main` once Phases 4 and 5 merge, merge.
+- Never commit `docs/soliworks-ui.jpeg` (clean-room rule).
+
+## Where things are
+
+- Kernel: `of-kernel-sys/cpp/{surface,faceedit,shaping,bodytools,meshbrep}.cpp`; `of-geom`
+  `surface.rs`, `faceedit.rs`, `deform.rs`, `meshbrep.rs`.
+- Model: surface bodies in `State.surfaces`, graphics meshes in `State.meshes`, mould
+  records in `State.mold`, flattenings in `State.flattenings`; `everything()` is solids then
+  surfaces. Features in `of-model/src/{surfaces,direct,body_tools,mold,meshes}.rs`, ops in
+  `ops/{surface,direct,shaping,flatten,body_tools,mold,mesh}.rs`. Part file v7, protocol 5.
+- `of-mesh`: pure Rust meshes (readers, BVH, decimation, segmentation, fits, prep,
+  reconstruction, flattening).
+- Core: `openforge/src/surfacing.rs` (`doc.analysis`, `bodies.save`, `part.mirror`).
+- Desktop: one schema-driven panel (`panels/schema.tsx`) for every feature in
+  `toolbars/phase6.ts`; analysis and file panels in `panels/analysis.tsx`; Instant3D in
+  `viewport/instant3d.ts`.
+- Checks: `scripts/surfacing-smoke.mjs` (alone: `OPENFORGE_SMOKE_ONLY=surfacing`), conformance
+  areas 05, 06, 09, 12, `scripts/phase-6-performance.mjs` (`pnpm perf:phase6:check`).
+
+## Gotchas
+
+- Shapes cache their sub-shape maps (`Shape::map` in `ofk.h`). Code that changes a
+  shape's topology in place must call `forget()`; `compound_add` does.
+- Shapes the core has displayed carry triangulations. Operations that stretch geometry
+  (`GTransform`, NURBS conversion) must work on `BRepBuilderAPI_Copy(s, true, false)`.
+- schemars groups undocumented enum variants into one `enum` entry beside documented
+  `const`s; the generic panel reads both (`choices` in `schema.tsx`).
+- Body pickers list mesh bodies from `scene.meshes`, not `scene.bodies`.
+- With no draft, upright walls go with the core; the parting line is then the top outline.
+
+---
+
+# Handoff: Phase 5 complete locally (2026-10-17, session 11)
+
+Read this first. Earlier sections below are history.
+
+## State
+
+- Branch `phase-5` (local, not pushed). Every step of `docs/phase-5-remaining-plan.md`
+  through R4 is implemented and verified; `docs/phase-5-status.md` has what was built, the
+  decisions, limits and the verification run. Feature docs 10 and 11 say what is supported.
+- Only the release step is left, and it needs the owner: push `phase-5`, hosted CI on
+  macOS, Windows and Linux, record the run in the status doc, rebase onto `main` after
+  Phase 4 merges, merge.
+
+## This session
+
+- W6 desktop weldments (Weldments tab, panels, tree Cut List, Cut List panel, viewport beads).
+- W7 weldment drawings: `ModelSource.bodies`, `TableKind::CutList`/`Weld`,
+  `BalloonText::CutListItem`/`CutListQuantity`, `Weld.bead`, `drawing.model.bodies`.
+- R: machine frame corpus (`of-drawing/tests/frame_corpus.rs`), conformance area 11,
+  weldment smoke (`scripts/weldment-smoke.mjs`, run alone with
+  `OPENFORGE_SMOKE_ONLY=weldment`), docs.
+- Plan gaps filled: member `align`, `allow_protrusion`, `connected` (overlap/simple/coped),
+  `GussetShape::LegAngle`, `BeadPath::Smart`, cut list `name` templates.
+
+## Gotchas
+
+- Rectangular tube flats are narrower than the tube: an SHS 40's flat side spans ±14, so
+  a bead seam from a 30 mm member's top face doesn't lie on it ("faces don't meet").
+- Body-filtered views map local edge indices to the part's (`Piece.edge_map`), so
+  references still resolve against the whole part.
+- Auto balloons on weldment part views key items as `item<n>` internally and emit
+  `CutListItem` balloons; hidden items get none.
+
+## Verified on this tree
+
+Every gate in AGENTS.md, `openforge generate` current, native desktop smoke, conformance
+146/146, `perf:check`, `perf:asm:check`, `perf:draw:check`, `perf:phase5:check`.
+
+# Handoff: Phase 5 sheet metal (2026-10-16, session 10)
+
+Read this first. Earlier sections below are history.
+
+## State
+
+- Branch `phase-5` (local, not pushed), plan in `docs/phase-5-plan.md`. Phase 4 is pushed
+  with hosted CI passing; its merge into `main` is still the owner's call.
+- Model layer for P5.0–P5.4 is done: flanges, hems, jogs, sketched/swept/lofted bends, cross
+  breaks, convert/insert bends/rip, unfold/fold, normal cut, corner relief, closed and welded
+  corners, break corners (also on the flat), bend notches, tab and slot, gusset, forming tools.
+- P5.5 is done in the core, CLI/MCP and drawings: flat outline + properties
+  (`of-model/src/flat.rs`), flat DXF (`of-drawing/src/flat.rs`), `export` of a part to `.dxf`,
+  `doc.sheet_metal` (MCP `sheet_metal_info`), flat pattern views (`ModelSource.flat`), bend and
+  punch tables, `{flat_length}`-style property links. Part file v6.
+- Not started: desktop UI for any sheet metal feature (ribbon tab, panels, flatten toggle,
+  tree folder, gauge picker, flat view/table panels), conformance area 10, smoke scenario,
+  `docs/phase-5-status.md`, and P5.6–P5.9 (weldments, cut lists, weldment drawings, release).
+
+## Decisions taken this session (record in the status doc)
+
+- Closed corner: butt = selected flange stops `gap` short of the other's inside face, the
+  other is squared across the corner; overlap/underlap use `overlap_ratio` (0–1). Only the
+  flange walls are closed; bend regions keep their miter and relief.
+- Break corners skip outline corners whose sides are too short for the break.
+- Flat views look at the flat's front (its back for `Back`); other orientations are not
+  offered for flat views yet. Punch tables measure from a picked vertex or the flat's lower
+  left corner. Multibody flat views take their frame from the first flattened body.
+- Flat DXF writes non-line, non-arc curves as polylines (0.001 mm deflection).
+
+## Gotchas
+
+- `flattened()` returns the body as is when the Flat-Pattern feature is active
+  (`SheetMetalBody.flat_plane`), so outlines also work on flattened models.
+- Two mitered bend regions can touch at one point in the flat, closing a sliver beside the
+  corner relief; it counts as a cut-out (see `of-drawing/tests/flat.rs`).
+- `Sources::part/scene/locate` take a `flat` flag; flattened parts are cached separately.
+- `openforge generate` output is checked by a test: rerun it after schema changes.
+
+## Verified on this tree
+
+`cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --workspace`,
+`openforge generate --check`, `pnpm typecheck`, `lint`, `format:check`, `conformance` (98/98).
+Not run: `pnpm build`, desktop smoke, `perf:*`.
+
+## Next steps
+
+1. Desktop sheet metal UI (P5.1–P5.5 desktop items), then conformance area 10 and a smoke
+   scenario.
+2. P5.6 weldments (independent of the sheet metal UI).
+
 # Handoff: Phase 4 drawings (2026-10-15, session 8)
 
 Read this first. Earlier sections below are history.

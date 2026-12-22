@@ -4,7 +4,16 @@ import type {
   AssistantSettings,
   ChatGPTState,
 } from '../shared/assistant'
-export type CallResult = { ok: true; value: unknown } | { ok: false; error: string; code: number }
+import type { RenderedImage } from '../shared/render'
+/** A long core request's progress; `fraction` is null when it has finished. */
+export interface CoreProgress {
+  id: number
+  method: string
+  fraction: number | null
+  message: string
+}
+export type CallResult =
+  { ok: true; value: unknown } | { ok: false; error: string; code: number; errorCode?: string }
 
 export interface OpenForgeApi {
   platform: string
@@ -25,9 +34,21 @@ export interface OpenForgeApi {
   onAssistant(handler: (event: AssistantEvent) => void): () => void
   /** Call a core method (JSON-RPC). */
   call(method: string, params?: unknown): Promise<CallResult>
-  /** `part`/`document`: open an .ofp, .ofa or .ofd; `component`/`model`: an .ofp or .ofa; `import`: STEP/IGES; `step`: STEP only; `standard`: .ofstd; `template`: .ofdt. */
+  /** `part`/`document`: open an .ofp, .ofa or .ofd; `component`/`model`: an .ofp or .ofa; `import`: STEP/IGES, meshes and point clouds; `step`: STEP only; `standard`: .ofstd; `template`: .ofdt; `folder`: a folder. */
   openDialog(
-    kind: 'part' | 'document' | 'component' | 'import' | 'step' | 'model' | 'standard' | 'template',
+    kind:
+      | 'part'
+      | 'document'
+      | 'component'
+      | 'import'
+      | 'step'
+      | 'model'
+      | 'standard'
+      | 'template'
+      | 'folder'
+      | 'material_library'
+      | 'image'
+      | 'pdf_template',
   ): Promise<string | null>
   saveDialog(
     kind:
@@ -39,7 +60,12 @@ export interface OpenForgeApi {
       | 'pdf'
       | 'dxf'
       | 'drawing-export'
-      | 'standard',
+      | 'standard'
+      | 'material_library'
+      | 'image'
+      | 'pdf3d'
+      | 'video'
+      | 'pdf_template',
     defaultName: string,
   ): Promise<string | null>
   /** Report the window title, unsaved-changes state and file. */
@@ -66,10 +92,31 @@ export interface OpenForgeApi {
   }
   onMenu(handler: (command: string) => void): () => void
   onCoreCrashed(handler: () => void): () => void
+  /** Progress of long core requests (recognition, analyses, publishing, exports). */
+  onProgress(handler: (progress: CoreProgress) => void): () => void
+  /** Render a job (render/job.ts) in this document's render window. */
+  openRender(job: unknown): Promise<void>
+  /** Ask where and write a WebM recording; the path, or null if cancelled. */
+  saveRecording(video: Uint8Array, name: string): Promise<string | null>
+  /** Cancel the core requests in flight; they fail with E_CANCELLED and change nothing. */
+  cancelCore(): void
+}
+
+/** What render windows have instead. */
+export interface RenderApi {
+  /** The job to render, and word of a new one. */
+  renderJob(): Promise<unknown>
+  onRenderJob(handler: () => void): () => void
+  /** Ask where and write the picture; the path, or null if cancelled. */
+  saveImage(image: RenderedImage): Promise<string | null>
+  copyImage(image: RenderedImage): Promise<void>
+  onMenu(handler: (command: string) => void): () => void
 }
 
 declare global {
   interface Window {
     openforge: OpenForgeApi
+    /** Only in render windows, which have no `openforge`. */
+    openforgeRender: RenderApi
   }
 }

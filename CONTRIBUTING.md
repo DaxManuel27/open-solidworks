@@ -15,14 +15,15 @@ are all welcome.
 - `main` is the release branch. It only moves when a roadmap phase is complete, and every commit on
   it is a working build.
 - Each phase is built on its own branch (`phase-1`, `phase-2`, …), which is merged into `main` when
-  the phase ships.
+  the phase ships. A phase lands after the local checks pass.
 - Contributors branch from the current phase branch and open pull requests against it.
 
 ## Pull requests
 
 - Keep each pull request to one change. Open an issue first for anything large.
 - Add or update tests for behaviour you change.
-- Make sure the CI checks pass locally (listed in the README).
+- Run the [local checks](AGENTS.md#checks) and make sure they pass. There is no CI, so Windows and
+  macOS are not checked automatically: say which platform you ran them on.
 - Describe what changed and how you tested it.
 
 ## Clean-room rule

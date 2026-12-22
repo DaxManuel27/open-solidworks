@@ -52,9 +52,22 @@ Phase 3: [implementation plan](phase-3-plan.md) and [current status](phase-3-sta
 
 Phase 4: [implementation plan](phase-4-plan.md) and [current status](phase-4-status.md).
 
-Current priority, 2026-10-13: Phase 3 (assemblies) is complete and merged into `main`
-([status](phase-3-status.md)). Phase 4 (drawings) is complete on `phase-4`, with hosted CI passing; it merges into `main` on the owner's go-ahead. AI assistant
-development stays deferred until a separate decision to resume it.
+Phase 5: [implementation plan](phase-5-plan.md) and [current status](phase-5-status.md).
+
+Phase 6: [implementation plan](phase-6-plan.md) and [current status](phase-6-status.md).
+
+Phase 7: [implementation plan](phase-7-plan.md) and [current status](phase-7-status.md).
+
+Current state: Phases 1–4 are merged into `main`. On the `phase-7` branch, Phase 5
+([status](phase-5-status.md)), Phase 6 ([status](phase-6-status.md)) and Phase 7
+([status](phase-7-status.md)) are implemented. Phase 7 is complete on `phase-7`: its final
+local run passed, and it merges into `main` with the owner's go-ahead (given 2026-12-21). The
+current priority is that merge, then the checks that need the owner (Windows, macOS, a real GPU and a
+3D PDF in Acrobat Reader). Phase 8 (add-ins and automation) is next and not yet planned.
+There is no CI: a phase lands once the [local checks](../AGENTS.md#checks) pass, in
+place of the hosted runs that earlier plans and status pages ask for. Windows and macOS are not
+checked automatically. AI assistant development stays deferred until a separate decision to resume
+it.
 Keep the existing implementation and offline regressions; new CAD features continue
 to use the shared core and existing tool contracts.
 
@@ -130,7 +143,7 @@ To make contributing easy from day one:
 - CONTRIBUTING.md, issue and pull request templates, code of conduct
 - AGENTS.md / CLAUDE.md describing the architecture and conventions
 - Good-first-issue labels drawn from the feature catalog
-- CI that builds and tests every pull request on Windows, macOS and Linux
+- One list of [local checks](../AGENTS.md#checks) to run before opening a pull request (there is no CI)
 
 ## Name, license and legal
 
@@ -152,8 +165,8 @@ The biggest risk is scope: the full catalog is about 500 features, while Phase 1
 | Full-catalog scope vs timeline | Phases slip; launch feels unfinished | Ship Phase 1 as an alpha; publish the phased roadmap so users see what's coming |
 | Topological naming (references breaking when the model changes) | Fillets and sketches fail after edits, the top complaint about open-source CAD | Stable face/edge IDs designed into the core from day one, with regression tests |
 | OpenCASCADE robustness on fillets, shells and booleans | Features fail on real parts | Test corpus of real parts; clear error messages; contribute fixes upstream |
-| Rust ↔ C++ bridge complexity | Slower builds, harder contributor setup | One thin bridge crate, prebuilt OpenCASCADE binaries in CI |
-| Electron + Rust packaging on three platforms | Installers break on some systems | CI builds and smoke tests on Windows, macOS and Linux |
+| Rust ↔ C++ bridge complexity | Slower builds, harder contributor setup | One thin bridge crate, prebuilt OpenCASCADE binaries from conda-forge (`environment.yml`) |
+| Electron + Rust packaging on three platforms | Installers break on some systems | Local builds and smoke tests; Windows and macOS are not checked automatically, so they need a manual run |
 | Clean-room and trademark exposure | Legal pushback | No SolidWorks code, files, names or icons; final name checked before launch |
 | Contributor load | Owner swamped by issues and pull requests | Templates, labels, AGENTS.md, clear roadmap |
 

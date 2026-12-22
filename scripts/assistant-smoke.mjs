@@ -140,6 +140,31 @@ export async function assistantSmoke({ js, call, click, wait }) {
       async () => Math.abs((await call('mass_properties')).volume - 12000) < 0.01,
       'dimension edit undone',
     )
+    // A change to the display alone comes back without a scene; the drawn one stays.
+    const store = (expr) =>
+      js(`(() => { const s = window.__openforgeStore.getState(); return ${expr} })()`)
+    await js(`window.__drawnScene = window.__openforgeStore.getState().scene, void 0`)
+    for (const value of ['edit', 'preview']) {
+      await mode(value)
+      const style = value === 'edit' ? 'wireframe' : 'shaded'
+      steps = [
+        tool('set_display_options', { style }),
+        tool('finish_task', { summary: `Style ${style}.`, preview_only: false }),
+      ]
+      await send(`Show the plate ${style}.`)
+      await done()
+      if (value === 'preview') await click('Apply preview')
+      await wait(() => store(`s.snapshot.display.style === '${style}'`), `${style} committed`)
+      assert.ok(await store('!!s.scene && s.scene === window.__drawnScene'), 'the scene stays')
+      assert.equal(await store('s.previewScene'), null)
+      await wait(
+        () => js(`window.__openforgeNavigation.getState().tools.engine.style === '${style}'`),
+        `the view is ${style}`,
+      )
+    }
+    await mode('edit')
+    for (let i = 0; i < 2; i++) await click('Undo')
+    await wait(() => store('s.snapshot.display.style === null'), 'display edits undone')
     // A through-hole built on an inspected face remains editable.
     let top, holeSketch
     steps = [

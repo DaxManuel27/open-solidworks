@@ -1,6 +1,6 @@
 [package]
 name = "of-io"
-description = "STEP, IGES and STL import and export"
+description = "STEP, IGES, STL, glTF, OBJ and 3MF import and export"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,8 +9,11 @@ repository.workspace = true
 
 [dependencies]
 of-geom.workspace = true
+of-mesh.workspace = true
 base64.workspace = true
+glam.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 
 [lints]
 workspace = true

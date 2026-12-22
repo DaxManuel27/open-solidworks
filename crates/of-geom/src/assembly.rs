@@ -5,6 +5,7 @@ use cxx::UniquePtr;
 use glam::{DAffine3, DMat3, DVec3};
 use of_kernel_sys::ffi;
 
+use crate::colors::{FaceColor, flat, unflat};
 use crate::{Result, Shape};
 
 /// Row-major 3x4 matrix of a rigid transform.
@@ -62,9 +63,15 @@ impl StepAssemblyWriter {
         Ok(StepAssemblyWriter(ffi::step_assembly_new(name)?))
     }
 
-    /// Define a part; returns its label.
-    pub fn part(&mut self, name: &str, shape: &Shape) -> Result<u32> {
-        Ok(ffi::step_assembly_part(self.0.pin_mut(), name, &shape.0)?)
+    /// Define a part with a colour per face (none for no colours); returns
+    /// its label.
+    pub fn part(&mut self, name: &str, shape: &Shape, colors: &[FaceColor]) -> Result<u32> {
+        Ok(ffi::step_assembly_part(
+            self.0.pin_mut(),
+            name,
+            &shape.0,
+            &flat(colors),
+        )?)
     }
 
     /// Define an empty subassembly; returns its label.
@@ -72,14 +79,24 @@ impl StepAssemblyWriter {
         Ok(ffi::step_assembly_node(self.0.pin_mut(), name)?)
     }
 
-    /// Place `child` in `parent` as a named instance.
-    pub fn place(&mut self, parent: u32, child: u32, name: &str, t: &DAffine3) -> Result<()> {
+    /// Place `child` in `parent` as a named instance, with a colour of its
+    /// own if it has one. Colours of the child's bodies and faces win over it
+    /// in most readers.
+    pub fn place(
+        &mut self,
+        parent: u32,
+        child: u32,
+        name: &str,
+        t: &DAffine3,
+        color: FaceColor,
+    ) -> Result<()> {
         Ok(ffi::step_assembly_place(
             self.0.pin_mut(),
             parent,
             child,
             name,
             &rows(t),
+            color.as_ref().map_or(&[], |c| &c[..]),
         )?)
     }
 
@@ -100,10 +117,22 @@ pub struct StepInstance {
     pub placement: DAffine3,
     /// The part's shape in its own frame; `None` for assemblies.
     pub shape: Option<Shape>,
+    /// The definition's colour per face, or none when it has no colours.
+    pub colors: Vec<FaceColor>,
+    /// The colours this instance shows instead, when it has its own.
+    pub instance_colors: Option<Vec<FaceColor>>,
 }
 
-/// Read a STEP file with its product structure, depth first.
-pub fn read_step_assembly(path: &str) -> Result<Vec<StepInstance>> {
+/// A STEP file's product structure.
+pub struct StepStructure {
+    /// Depth first.
+    pub instances: Vec<StepInstance>,
+    /// Why the file's colours were left out, if they couldn't be read.
+    pub color_error: Option<String>,
+}
+
+/// Read a STEP file with its product structure.
+pub fn read_step_assembly(path: &str) -> Result<StepStructure> {
     let r = ffi::step_read(path)?;
     let mut out = Vec::new();
     for i in 0..ffi::step_read_count(&r) {
@@ -113,6 +142,9 @@ pub fn read_step_assembly(path: &str) -> Result<Vec<StepInstance>> {
             name: node.name,
             definition: node.part,
             placement: affine(&node.matrix),
+            colors: unflat(&node.colors),
+            instance_colors: (!node.instance_colors.is_empty())
+                .then(|| unflat(&node.instance_colors)),
             shape: if node.assembly {
                 None
             } else {
@@ -120,5 +152,38 @@ pub fn read_step_assembly(path: &str) -> Result<Vec<StepInstance>> {
             },
         });
     }
-    Ok(out)
+    let error = ffi::step_read_color_error(&r);
+    Ok(StepStructure {
+        instances: out,
+        color_error: (!error.is_empty()).then_some(error),
+    })
+}
+
+/// A PMI item, saved view and file in STEP AP242; see [`ffi::StepPmi`].
+pub use ffi::{StepPmi, StepPmiFile, StepView};
+
+/// Write a part with semantic PMI, saved views and a colour per face (none
+/// for no colours) as STEP AP242.
+pub fn write_step_pmi(
+    shape: &Shape,
+    name: &str,
+    items: &[StepPmi],
+    views: &[StepView],
+    colors: &[FaceColor],
+    path: &str,
+) -> Result<()> {
+    Ok(ffi::step_write_pmi(
+        &shape.0,
+        name,
+        items,
+        views,
+        &flat(colors),
+        path,
+    )?)
+}
+
+/// Read a STEP file's PMI and saved views, with faces as indices into
+/// `target`.
+pub fn read_step_pmi(path: &str, target: &Shape) -> Result<StepPmiFile> {
+    Ok(ffi::step_read_pmi(path, &target.0)?)
 }

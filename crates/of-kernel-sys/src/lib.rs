@@ -64,6 +64,87 @@ pub mod ffi {
         part: String,
         assembly: bool,
         matrix: Vec<f64>,
+        /// A part definition's own colours, four numbers per face as in
+        /// `write_step_colored`.
+        colors: Vec<f64>,
+        /// The colours this instance shows, when they aren't the
+        /// definition's.
+        instance_colors: Vec<f64>,
+    }
+
+    /// One PMI item in a STEP AP242 file. `kind`: 0 dimension, 1 geometric
+    /// tolerance, 2 datum feature, 3 presentation only. Dimension `subtype`:
+    /// 0 linear distance, 1 angle, 2 diameter, 3 radius, 4 linear size;
+    /// tolerance `subtype`: the `of_model::pmi::Characteristic` index.
+    /// Points and directions are 3 values or empty; `lines` holds segments,
+    /// 6 values each.
+    // cxx 1.0.198 clones every field in non-Copy structs, including Copy fields.
+    #[allow(clippy::clone_on_copy)]
+    #[derive(Debug, Clone, Default)]
+    struct StepPmi {
+        kind: u32,
+        subtype: u32,
+        value: f64,
+        /// Deviations from `value`: lower is usually negative.
+        upper: f64,
+        lower: f64,
+        toleranced: bool,
+        /// ISO 286 class, e.g. `H7`.
+        fit: String,
+        fit_hole: bool,
+        diameter_zone: bool,
+        /// 0 none, 1 MMC, 2 LMC.
+        modifier: u32,
+        faces_a: Vec<u32>,
+        faces_b: Vec<u32>,
+        /// A tolerance's datum references in order; a datum's letter.
+        datums: Vec<String>,
+        /// Shown text (the presentation's name).
+        text: String,
+        /// Semantic name, for what text can't say (e.g. which size).
+        name: String,
+        point: Vec<f64>,
+        text_at: Vec<f64>,
+        normal: Vec<f64>,
+        up: Vec<f64>,
+        lines: Vec<f64>,
+        /// Read: whether it carried semantics.
+        semantic: bool,
+        /// Read: a face it was tied to wasn't found on the target.
+        missing_faces: bool,
+        /// Read: a datum target's form (0 none, 1 point, 2 line, 3 area),
+        /// its number, and a line's length or an area's size, mm. Its
+        /// position is `point`.
+        target: u32,
+        target_number: u32,
+        target_size: f64,
+    }
+
+    /// A saved view in a STEP AP242 file: an orthographic camera and the PMI
+    /// it shows (indices into the file's PMI items).
+    // cxx 1.0.198 clones every field in non-Copy structs, including Copy fields.
+    #[allow(clippy::clone_on_copy)]
+    #[derive(Debug, Clone, Default)]
+    struct StepView {
+        name: String,
+        /// Eye point, mm.
+        position: Vec<f64>,
+        /// From the eye toward the model.
+        direction: Vec<f64>,
+        up: Vec<f64>,
+        /// Visible width and height at the target, mm.
+        width: f64,
+        height: f64,
+        /// Eye to target, mm.
+        distance: f64,
+        items: Vec<u32>,
+    }
+
+    /// A STEP file's PMI and saved views.
+    #[derive(Debug, Clone, Default)]
+    struct StepPmiFile {
+        items: Vec<StepPmi>,
+        views: Vec<StepView>,
     }
 
     /// Triangles grouped by face and polylines grouped by edge.
@@ -77,6 +158,8 @@ pub mod ffi {
         face_tri_start: Vec<u32>,
         edge_points: Vec<f32>,
         edge_start: Vec<u32>,
+        /// Surface texture coordinates in mm, two per position.
+        uvs: Vec<f32>,
     }
 
     // cxx 1.0.198 clones every field in non-Copy structs, including Copy fields.
@@ -141,6 +224,28 @@ pub mod ffi {
         category: u8,
         kind: u8,
         data: Vec<f64>,
+    }
+
+    /// A face's surface parameterisation. Kinds: 0 other, 1 plane, 2
+    /// cylinder, 3 cone. A plane's point at (u, v) is `origin + u x + v y`; a
+    /// cylinder's is `origin + radius (cos u x + sin u y) + v z`; a cone's is
+    /// `origin + (radius + v sin a)(cos u x + sin u y) + v cos a z` with `a`
+    /// the semi-angle. `reversed` faces have their normal opposite to the
+    /// surface's.
+    #[derive(Debug, Clone, Copy, Default)]
+    struct FaceFrame {
+        kind: u8,
+        origin: Vec3,
+        x: Vec3,
+        y: Vec3,
+        z: Vec3,
+        radius: f64,
+        semi_angle: f64,
+        umin: f64,
+        umax: f64,
+        vmin: f64,
+        vmax: f64,
+        reversed: bool,
     }
 
     #[derive(Debug, Clone, Copy, Default)]
@@ -408,6 +513,25 @@ pub mod ffi {
         fn vertex_faces(s: &Shape) -> Vec<u32>;
         fn tessellate(s: &Shape, linear: f64, angular: f64) -> Result<Mesh>;
         fn edge_samples(s: &Shape, edge: u32, linear: f64, angular: f64) -> Result<Vec<f64>>;
+        /// `[kmin, kmax]` per node of `tessellate`'s triangulation with the
+        /// same tolerances, convex positive; NaN where undefined.
+        fn vertex_curvatures(s: &Shape, linear: f64, angular: f64) -> Result<Vec<f64>>;
+        /// `[x y z angle]` at evenly spaced points along an edge shared by two faces.
+        fn edge_continuity(s: &Shape, edge: u32, samples: u32) -> Result<Vec<f64>>;
+        /// `[x y z k nx ny nz]` at evenly spaced points along an edge.
+        fn curve_curvature(s: &Shape, edge: u32, samples: u32) -> Result<Vec<f64>>;
+        /// Area, centroid and area inertia about the centroid of faces.
+        fn surface_props(s: &Shape) -> Result<MassProps>;
+        /// Per face `[valid area perimeter continuity]`, per edge
+        /// `[valid length tolerance continuity degenerate]`, per vertex
+        /// `[tolerance]`; continuity 0 C0 .. 4 C2.
+        fn entity_report(s: &Shape) -> Result<Vec<f64>>;
+        /// Per edge: 1 convex, -1 concave, 0 tangent or free.
+        fn edge_convexity(s: &Shape) -> Result<Vec<i8>>;
+        /// Per edge: 0 sharp or free, 1 between tangent faces, 2 a smooth seam.
+        fn edge_smoothness(s: &Shape) -> Result<Vec<u8>>;
+        /// Repair faces, wires and edges at a precision.
+        fn fix_shape(s: &Shape, precision: f64) -> Result<UniquePtr<Shape>>;
         fn mass_props(s: &Shape) -> Result<MassProps>;
         fn bbox(s: &Shape) -> BBox;
         fn face_info(s: &Shape, face: u32) -> Result<FaceInfo>;
@@ -428,11 +552,234 @@ pub mod ffi {
         /// Edges a face meets itself along (cylinder seams), possibly
         /// repeated, except those on the silhouette seen along `view`.
         fn seam_edges(s: &Shape, view: &Vec3) -> Vec<u32>;
+        fn face_frame(s: &Shape, face: u32) -> Result<FaceFrame>;
+        /// The inverse of `flatten`: the parts of `region` (planar faces in
+        /// `frame`'s plane) over each face's flat image, mapped back onto the
+        /// face's surface. `owners` gets the face each result came from.
+        fn fold_faces(
+            s: &Shape,
+            faces: &[u32],
+            maps: &[f64],
+            frame: &Frame,
+            region: &Shape,
+            owners: &mut Vec<u32>,
+        ) -> Result<UniquePtr<Shape>>;
+        /// A solid bounded by planar polygons: `points` are xyz triples and
+        /// `faces` is, per face, its vertex count then its vertex indices.
+        fn polyhedron(points: &[f64], faces: &[u32]) -> Result<UniquePtr<Shape>>;
+        /// Faces of `s` mapped into `frame`'s plane, each by an affine map of
+        /// its (u, v) parameters (six values per face: x = a u + b v + c,
+        /// y = d u + e v + f), joined into one region and extruded along
+        /// `thickness`. `sources` gets, per face of the result: the index of
+        /// the edge of `s` it was extruded from, -1 for the face in the plane,
+        /// -2 for the opposite face, -3 when unknown.
+        fn flatten(
+            s: &Shape,
+            faces: &[u32],
+            maps: &[f64],
+            frame: &Frame,
+            thickness: &Vec3,
+            sources: &mut Vec<i64>,
+            simplify: bool,
+        ) -> Result<UniquePtr<Shape>>;
 
+        /// Faces sewn into shells within `tolerance`; `free_edges` gets the
+        /// number of edges left on only one face.
+        fn sew(
+            faces: &Shape,
+            tolerance: f64,
+            hist: &mut Vec<HistoryEntry>,
+            free_edges: &mut u32,
+        ) -> Result<UniquePtr<Shape>>;
+        /// A solid from each closed shell.
+        fn solidify(shells: &Shape, hist: &mut Vec<HistoryEntry>) -> Result<UniquePtr<Shape>>;
+        /// Faces moved `distance` along their normals; 0 copies them.
+        fn offset_shape(
+            s: &Shape,
+            distance: f64,
+            hist: &mut Vec<HistoryEntry>,
+        ) -> Result<UniquePtr<Shape>>;
+        /// A surface thickened into a solid, toward its normal when positive.
+        fn thicken(
+            s: &Shape,
+            thickness: f64,
+            hist: &mut Vec<HistoryEntry>,
+        ) -> Result<UniquePtr<Shape>>;
+        /// Faces removed, with their neighbours extended to close the gap.
+        fn defeature(
+            s: &Shape,
+            faces: &[u32],
+            hist: &mut Vec<HistoryEntry>,
+        ) -> Result<UniquePtr<Shape>>;
+        /// Faces removed, leaving open shells.
+        fn remove_faces(
+            s: &Shape,
+            faces: &[u32],
+            hist: &mut Vec<HistoryEntry>,
+        ) -> Result<UniquePtr<Shape>>;
+        /// A patch bounded by `edges`. Edge i meets face `support_of[i]` of
+        /// `supports` (-1 for none) with continuity `orders[i]`: 0 contact,
+        /// 1 tangent, 2 curvature. The patch passes through `constraints`.
+        /// `max_error` gets the largest distance from the boundary.
+        fn fill(
+            edges: &Shape,
+            supports: &Shape,
+            support_of: &[i32],
+            orders: &[u8],
+            constraints: &Shape,
+            max_error: &mut f64,
+        ) -> Result<UniquePtr<Shape>>;
+        /// An open or closed profile swept along a path, as a surface.
+        fn sweep_surface(
+            profile: &Shape,
+            path: &Shape,
+            frame: &Frame,
+            orientation: u8,
+            hist: &mut Vec<HistoryEntry>,
+        ) -> Result<UniquePtr<Shape>>;
+        /// A surface through open or closed wires, in order.
+        fn loft_surface(
+            profiles: &Shape,
+            ruled: bool,
+            preserve: bool,
+            hist: &mut Vec<HistoryEntry>,
+        ) -> Result<UniquePtr<Shape>>;
+        /// Each shell of a shape, with bare faces as shells of their own.
+        fn shells_of(s: &Shape) -> Result<UniquePtr<Shape>>;
+        /// Edges used by only one face, as a compound.
+        fn free_edges(s: &Shape) -> Result<UniquePtr<Shape>>;
+        /// The solids of `body` cut by `surface`: the pieces on the side its
+        /// normal points to are removed, or the other side's with `flip`.
+        fn cut_with_surface(
+            body: &Shape,
+            surface: &Shape,
+            flip: bool,
+            hist: &mut Vec<HistoryEntry>,
+        ) -> Result<UniquePtr<Shape>>;
+        /// A surface through open or closed sections and direction-2 curves
+        /// crossing them, patched cell by cell and sewn into a shell.
+        fn boundary_surface(
+            sections: &Shape,
+            guides: &Shape,
+            hist: &mut Vec<HistoryEntry>,
+        ) -> Result<UniquePtr<Shape>>;
+        /// A planar face bounded by a closed loop of edges.
+        fn planar_face(edges: &Shape) -> Result<UniquePtr<Shape>>;
+        /// A flat face with its outline offset in its plane: outward when
+        /// positive, inward when negative, with sharp corners.
+        fn outline_offset(face: &Shape, distance: f64) -> Result<UniquePtr<Shape>>;
+        /// A strip of straight lines from edge `edge` of `s`; `size` is its
+        /// length and, for mode 2, the taper angle.
+        /// Modes: 0 tangent to face `face`, 1 normal to it, 2 tapered to
+        /// `vector` at `angle`, 3 perpendicular to `vector`, 4 along `vector`
+        /// made square to the edge. Strips leave the face unless `alternate`.
+        fn ruled_strip(
+            s: &Shape,
+            edge: u32,
+            face: i32,
+            mode: u8,
+            vector: &Vec3,
+            size: &[f64],
+            alternate: bool,
+        ) -> Result<UniquePtr<Shape>>;
+        /// Face `face` of `s` continued `distance` past its edge `edge`, on its
+        /// own surface.
+        fn extend_strip(s: &Shape, edge: u32, face: u32, distance: f64)
+        -> Result<UniquePtr<Shape>>;
+        /// Face `face` of `s` on its surface's natural bounds.
+        fn untrim_face(s: &Shape, face: u32) -> Result<UniquePtr<Shape>>;
+        /// Face `face` of `s` with control points moved: `moves` holds u, v
+        /// (0..1) and a displacement per move; `fixed` pole rows at each
+        /// boundary stay put. Its edges don't move.
+        fn freeform_face(
+            s: &Shape,
+            face: u32,
+            grid: u32,
+            moves: &[f64],
+            fixed: u32,
+            hist: &mut Vec<HistoryEntry>,
+        ) -> Result<UniquePtr<Shape>>;
+        /// A shape scaled about `center` by `factors` along x, y and z.
+        fn scale_shape(
+            s: &Shape,
+            center: &Vec3,
+            factors: &Vec3,
+            hist: &mut Vec<HistoryEntry>,
+        ) -> Result<UniquePtr<Shape>>;
+        /// Planar faces closing each flat loop of free edges.
+        fn cap_loops(s: &Shape) -> Result<UniquePtr<Shape>>;
+        /// A copy of `s` as B-splines refined `refine` times per span, whose
+        /// control points can be moved.
+        fn deformable_new(s: &Shape, refine: u32) -> Result<UniquePtr<Deformable>>;
+        /// Every control point: face surfaces, then edge curves, then vertices.
+        fn deformable_points(d: &Deformable) -> Vec<f64>;
+        /// The shape with the control points moved to `points`.
+        fn deformable_apply(
+            d: Pin<&mut Deformable>,
+            points: &[f64],
+            hist: &mut Vec<HistoryEntry>,
+        ) -> Result<UniquePtr<Shape>>;
+        /// A shell of planar triangles sharing their edges: `points` are xyz
+        /// triples, `triangles` index them three at a time.
+        fn mesh_brep(points: &[f64], triangles: &[u32]) -> Result<UniquePtr<Shape>>;
+        /// A solid of a closed, consistently oriented shell (a mesh B-rep),
+        /// turned outward; no repair, so it's quick for many faces.
+        fn oriented_solid(shell: &Shape, hist: &mut Vec<HistoryEntry>) -> Result<UniquePtr<Shape>>;
+        /// An analytic face over a parameter box `[u0 u1 v0 v1]`. Kinds: 1
+        /// plane, 2 cylinder (r1), 3 cone (r1 at the origin, r2 half angle),
+        /// 4 sphere (r1), 5 torus (r1 major, r2 minor).
+        fn primitive_face(
+            kind: u8,
+            frame: &Frame,
+            r1: f64,
+            r2: f64,
+            bounds: &[f64],
+        ) -> Result<UniquePtr<Shape>>;
+        /// A smooth face through an `nu` × `nv` grid of points, row by row.
+        fn bspline_face(points: &[f64], nu: u32, nv: u32) -> Result<UniquePtr<Shape>>;
+        /// A vertex at a point.
+        fn make_vertex(p: &Vec3) -> UniquePtr<Shape>;
+        /// A face's surface extended `length` past its boundary in every
+        /// direction it can go, as an untrimmed face.
+        fn extend_face(face: &Shape, length: f64) -> Result<UniquePtr<Shape>>;
+        /// The closed regions a set of faces encloses, as solids.
+        fn cells(faces: &Shape) -> Result<UniquePtr<Shape>>;
+        /// 1 inside the solid, -1 outside, 0 on its boundary.
+        fn classify(solid: &Shape, point: &Vec3) -> Result<i8>;
+        /// A point strictly inside a solid.
+        fn inner_point(solid: &Shape) -> Result<Vec3>;
+        /// Faces of `s` with a point within `tolerance` of `target`.
+        fn faces_on(s: &Shape, target: &Shape, tolerance: f64) -> Result<Vec<u32>>;
+        /// Neighbouring faces and edges on one surface merged.
+        fn unify(s: &Shape, hist: &mut Vec<HistoryEntry>) -> Result<UniquePtr<Shape>>;
+        /// Faces with their inner loops (holes) removed.
+        fn remove_holes(
+            s: &Shape,
+            faces: &[u32],
+            hist: &mut Vec<HistoryEntry>,
+        ) -> Result<UniquePtr<Shape>>;
+        /// The number of direct children of a compound, solid or shell.
+        fn child_count(s: &Shape) -> u32;
+        fn child(s: &Shape, index: u32) -> Result<UniquePtr<Shape>>;
         fn write_step(s: &Shape, path: &str) -> Result<()>;
         fn read_step(path: &str) -> Result<UniquePtr<Shape>>;
         fn write_iges(s: &Shape, path: &str) -> Result<()>;
         fn read_iges(path: &str) -> Result<UniquePtr<Shape>>;
+        /// Write a part with its colours: per face red, green, blue (sRGB)
+        /// and opacity, 0-1, with red below 0 for a face without a colour;
+        /// or no numbers when no face has one.
+        fn write_step_colored(s: &Shape, name: &str, colors: &[f64], path: &str) -> Result<()>;
+        fn write_iges_colored(s: &Shape, name: &str, colors: &[f64], path: &str) -> Result<()>;
+        /// Everything in a STEP or IGES file as one shape, with its colours.
+        fn read_colored(path: &str, iges: bool, colors: &mut Vec<f64>) -> Result<UniquePtr<Shape>>;
+        /// For each of `faces` of `target`, the face of `source` it is, or
+        /// `u32::MAX`. `hints` are the ones to try first.
+        fn match_faces(
+            source: &Shape,
+            target: &Shape,
+            faces: &[u32],
+            hints: &[u32],
+        ) -> Result<Vec<u32>>;
         fn write_stl(s: &Shape, path: &str, linear: f64, angular: f64, ascii: bool) -> Result<()>;
 
         /// The shape placed by a row-major 3x4 rigid transform, sharing its
@@ -444,18 +791,27 @@ pub mod ffi {
 
         /// A STEP file with product structure. Label 0 is the root assembly.
         type StepAssembly;
+        /// A shape as B-splines whose control points can be moved.
+        type Deformable;
         fn step_assembly_new(name: &str) -> Result<UniquePtr<StepAssembly>>;
         /// Add a part definition; returns its label.
-        fn step_assembly_part(a: Pin<&mut StepAssembly>, name: &str, s: &Shape) -> Result<u32>;
+        fn step_assembly_part(
+            a: Pin<&mut StepAssembly>,
+            name: &str,
+            s: &Shape,
+            colors: &[f64],
+        ) -> Result<u32>;
         /// Add an (empty) subassembly definition; returns its label.
         fn step_assembly_node(a: Pin<&mut StepAssembly>, name: &str) -> Result<u32>;
-        /// Place `child` inside `parent` by a row-major 3x4 transform.
+        /// Place `child` inside `parent` by a row-major 3x4 transform, with a
+        /// colour over its own when `color` has four numbers.
         fn step_assembly_place(
             a: Pin<&mut StepAssembly>,
             parent: u32,
             child: u32,
             name: &str,
             matrix: &[f64],
+            color: &[f64],
         ) -> Result<()>;
         fn step_assembly_write(a: Pin<&mut StepAssembly>, path: &str) -> Result<()>;
 
@@ -463,8 +819,24 @@ pub mod ffi {
         type StepRead;
         fn step_read(path: &str) -> Result<UniquePtr<StepRead>>;
         fn step_read_count(r: &StepRead) -> u32;
+        /// Why the file's colours were left out; empty when they weren't.
+        fn step_read_color_error(r: &StepRead) -> String;
         fn step_read_node(r: &StepRead, i: u32) -> Result<StepNode>;
         fn step_read_shape(r: &StepRead, i: u32) -> Result<UniquePtr<Shape>>;
+
+        /// Write a part with semantic PMI (and its presentation) as STEP
+        /// AP242. Faces are indices into `s`.
+        fn step_write_pmi(
+            s: &Shape,
+            name: &str,
+            items: &[StepPmi],
+            views: &[StepView],
+            colors: &[f64],
+            path: &str,
+        ) -> Result<()>;
+        /// Read a STEP file's PMI, with faces as indices into `target`
+        /// (matched by geometry, so healing on import doesn't matter).
+        fn step_read_pmi(path: &str, target: &Shape) -> Result<StepPmiFile>;
     }
 }
 

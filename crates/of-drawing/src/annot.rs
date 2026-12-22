@@ -26,6 +26,75 @@ fn d2(p: P2) -> DVec2 {
     DVec2::from(p)
 }
 
+/// A PMI dimension's geometry and text, from the part's annotations.
+fn pmi_measure(
+    part: &of_assembly::cache::Part,
+    id: u32,
+) -> Result<(Measure, dims::ValueText), String> {
+    use of_model::pmi::AnnotationKind3d;
+    let doc = part.doc();
+    let a = doc
+        .pmi
+        .annotation(id)
+        .ok_or_else(|| format!("annotation {id} no longer exists"))?;
+    let laid = of_model::pmi::evaluate::evaluate(&doc.pmi, part.state(), doc.units);
+    let s = laid
+        .annotations
+        .iter()
+        .find(|x| x.id == id)
+        .ok_or_else(|| format!("annotation {id} no longer exists"))?;
+    if s.dangling {
+        return Err(s
+            .error
+            .clone()
+            .unwrap_or_else(|| "its geometry is missing".into()));
+    }
+    let mut lines = s.text.iter();
+    let text = dims::ValueText {
+        main: lines.next().cloned().unwrap_or_default(),
+        stack: None,
+        after: String::new(),
+        below: lines.cloned().collect::<Vec<_>>().join(" "),
+        boxed: s.boxed,
+    };
+    if let Some([a3, b3]) = s.ends {
+        let (a3, b3) = (DVec3::from_array(a3), DVec3::from_array(b3));
+        let dir = (b3 - a3).normalize_or_zero();
+        if dir != DVec3::ZERO {
+            return Ok((Measure::Linear { a: a3, b: b3, dir }, text));
+        }
+    }
+    let AnnotationKind3d::Size { feature, .. } = &a.kind else {
+        return Err("only distances and sizes show as drawing dimensions".into());
+    };
+    let f = laid
+        .features
+        .iter()
+        .find(|x| x.id == *feature)
+        .ok_or("its feature is missing")?;
+    // A pattern's size is its first member's.
+    let f = doc
+        .pmi
+        .feature(*feature)
+        .and_then(|x| x.members.first())
+        .and_then(|m| laid.features.iter().find(|x| x.id == *m))
+        .unwrap_or(f);
+    let (radius, diameter) = match (f.sizes.get("diameter"), f.sizes.get("radius")) {
+        (Some(d), _) => (d / 2.0, true),
+        (None, Some(r)) => (*r, false),
+        _ => return Err("this size shows only in 3D".into()),
+    };
+    Ok((
+        Measure::Radial {
+            center: DVec3::from_array(f.anchor),
+            radius,
+            axis: DVec3::from_array(f.direction),
+            diameter,
+        },
+        text,
+    ))
+}
+
 /// A model dimension's geometry, worked out from the part.
 fn model_measure(part: &of_assembly::cache::Part, key: &str) -> Result<Measure, String> {
     let doc = part.doc();
@@ -374,7 +443,23 @@ impl Drawing {
             } => {
                 let at = self.ann_pos(sheet, a, *at)?;
                 let items = self.bom_items(sheet, *table);
-                let resolve = |c: &BalloonText| balloon_text(c, &items);
+                // Weldment balloons number the leader's part's cut list.
+                let weldment = std::iter::once(content)
+                    .chain(lower)
+                    .chain(stacked)
+                    .any(|c| {
+                        matches!(
+                            c,
+                            BalloonText::CutListItem { .. } | BalloonText::CutListQuantity { .. }
+                        )
+                    });
+                let cut = match (weldment, leader) {
+                    (true, crate::document::Anchor::Model { target, .. }) => {
+                        self.view_cut_list(sheet, target.view).ok()
+                    }
+                    _ => None,
+                };
+                let resolve = |c: &BalloonText| balloon_text(c, &items, cut.as_ref());
                 let size = size.unwrap_or(std.text_height() * 3.0);
                 let upper = resolve(content);
                 let low = match (shape, lower) {
@@ -383,6 +468,11 @@ impl Drawing {
                         BalloonText::Item { component } => Some(resolve(&BalloonText::Quantity {
                             component: component.clone(),
                         })),
+                        BalloonText::CutListItem { body } => {
+                            Some(resolve(&BalloonText::CutListQuantity {
+                                body: body.clone(),
+                            }))
+                        }
                         _ => None,
                     },
                     _ => None,
@@ -662,11 +752,36 @@ impl Drawing {
                 all_around,
                 field,
                 tail,
+                bead,
             } => {
                 let at = self.ann_pos(sheet, a, *at)?;
                 let on = self
                     .anchor_point(sheet, leader)
                     .ok_or("the weld's view is gone")?;
+                // A linked bead fills the arrow side and tail from the model.
+                let (arrow, tail) = match (bead, leader) {
+                    (Some(bead), crate::document::Anchor::Model { target, .. }) => {
+                        let part = self.view_part(sheet, target.view)?;
+                        let w = part
+                            .state()
+                            .welds
+                            .iter()
+                            .find(|w| w.feature == *bead)
+                            .ok_or("the weld symbol's bead is gone")?;
+                        let side = crate::symbols::WeldSide {
+                            symbol: arrow
+                                .as_ref()
+                                .map_or(crate::symbols::WeldSymbol::Fillet, |s| s.symbol),
+                            size: std.number(w.size, std.precision()),
+                            length: arrow.as_ref().map(|s| s.length.clone()).unwrap_or_default(),
+                            contour: arrow.as_ref().map(|s| s.contour).unwrap_or_default(),
+                        };
+                        let tail = w.process.clone().unwrap_or_else(|| tail.clone());
+                        (Some(side), tail)
+                    }
+                    _ => (arrow.clone(), tail.clone()),
+                };
+                let (arrow, tail) = (&arrow, &tail);
                 Ink {
                     g,
                     std,
@@ -785,6 +900,28 @@ impl Drawing {
                 let h = t.text_height.unwrap_or(std.text_height() * 0.75);
                 for (range, at, anchor, cells) in pieces {
                     tables::draw(g, &cells, range, at, anchor, h, &std, &owner);
+                }
+                if let TableKind::Bend {
+                    view,
+                    show_tags: true,
+                } = &t.kind
+                    && let Ok((r, flat)) = self.flat_items(sheet, *view)
+                {
+                    let h = std.text_height() * 0.8;
+                    let thin = Pen::new(LineStyle::Continuous, std.thin_line());
+                    for (i, b) in flat.bends.iter().enumerate() {
+                        // A fifth along the line, clear of the bend note at its middle.
+                        let at = r.to_sheet(b.a + (b.b - b.a) * 0.2);
+                        for prim in text::layout(
+                            &(i + 1).to_string(),
+                            [at[0] + 1.0, at[1] + 1.0],
+                            h,
+                            0.0,
+                            HAlign::Left,
+                        ) {
+                            g.push(prim, thin, layers::TABLES, &owner);
+                        }
+                    }
                 }
                 if let TableKind::Hole {
                     holes,
@@ -1194,14 +1331,24 @@ impl Drawing {
                 }
                 Ok(())
             }
-            DimKind::Model { view, key } => {
+            DimKind::Model { view, .. } | DimKind::Pmi { view, .. } => {
                 let r = self.resolve(sheet, *view)?;
                 let path = self.model_path(&r.model);
                 if crate::model::is_assembly(&path) {
                     return Err("model dimensions come from part views".into());
                 }
-                let part = self.sources.part(&path, r.model.configuration)?;
-                let m = model_measure(&part, key)?;
+                let part =
+                    self.sources
+                        .part(&path, r.model.configuration, r.model.flat.is_some())?;
+                // PMI brings its own text, tolerance included.
+                let (m, fixed) = match &d.kind {
+                    DimKind::Pmi { annotation, .. } => {
+                        let (m, t) = pmi_measure(&part, *annotation)?;
+                        (m, Some(t))
+                    }
+                    DimKind::Model { key, .. } => (model_measure(&part, key)?, None),
+                    _ => unreachable!(),
+                };
                 let anchor = measure_anchor(&m, &r);
                 let at = DVec2::new(anchor[0] + d.at[0], anchor[1] + d.at[1]);
                 let l = view_only(r);
@@ -1209,7 +1356,9 @@ impl Drawing {
                     Measure::Linear { a, b, dir } => {
                         let (sa, sb) = (d2(l.sheet(a)), d2(l.sheet(b)));
                         let u = d2(p(l.view.frame.project(dir))).normalize_or(DVec2::X);
-                        let t = value_text(d, m.value(), &std, false, m.value());
+                        let t = fixed
+                            .clone()
+                            .unwrap_or_else(|| value_text(d, m.value(), &std, false, m.value()));
                         dims::draw_linear(&mut pt, sa, sb, u, at, &t, d.arrows);
                     }
                     Measure::Radial {
@@ -1219,7 +1368,9 @@ impl Drawing {
                         diameter,
                     } => {
                         let dd = with_prefix(if diameter { "⌀" } else { "R" });
-                        let t = value_text(&dd, m.value(), &std, false, m.value());
+                        let t = fixed
+                            .clone()
+                            .unwrap_or_else(|| value_text(&dd, m.value(), &std, false, m.value()));
                         if axis_side_on(&l, axis) {
                             let across =
                                 l.view.frame.toward.cross(axis).normalize_or(l.view.frame.x);
@@ -1352,6 +1503,164 @@ impl Drawing {
                 c
             }
             TableKind::GeneralTolerance { class } => tables::tolerance_cells(*class),
+            TableKind::CutList { view, columns } => {
+                let list = self.view_cut_list(sheet, *view)?;
+                let columns: Vec<String> = if columns.is_empty() {
+                    ["DESCRIPTION", "LENGTH", "ANGLE1", "ANGLE2"]
+                        .map(String::from)
+                        .to_vec()
+                } else {
+                    columns.iter().map(|c| c.to_uppercase()).collect()
+                };
+                let rows = list
+                    .items
+                    .iter()
+                    .filter(|i| !i.excluded)
+                    .map(|i| {
+                        let mut row = vec![
+                            i.number.map_or_else(String::new, |n| n.to_string()),
+                            i.quantity.to_string(),
+                        ];
+                        row.extend(
+                            columns
+                                .iter()
+                                .map(|c| i.properties.get(c).cloned().unwrap_or_default()),
+                        );
+                        row
+                    })
+                    .collect();
+                let mut header = vec!["ITEM NO.".to_string(), "QTY.".to_string()];
+                header.extend(columns.iter().cloned());
+                let mut align = vec![HAlign::Center, HAlign::Center];
+                align.extend(columns.iter().map(|c| {
+                    if c == "DESCRIPTION" || c == "MATERIAL" {
+                        HAlign::Left
+                    } else {
+                        HAlign::Right
+                    }
+                }));
+                tables::Cells {
+                    header,
+                    rows,
+                    align,
+                    title: None,
+                }
+            }
+            TableKind::Weld { view } => {
+                let std = self.doc.standard;
+                let list = self.view_cut_list(sheet, *view)?;
+                let rows = list
+                    .welds
+                    .beads
+                    .iter()
+                    .enumerate()
+                    .map(|(i, w)| {
+                        vec![
+                            (i + 1).to_string(),
+                            w.symbol.clone().unwrap_or_default(),
+                            std.number(w.size, std.precision()),
+                            std.number(w.length, std.precision()),
+                            w.material.clone().unwrap_or_default(),
+                            w.process.clone().unwrap_or_default(),
+                        ]
+                    })
+                    .collect();
+                tables::Cells {
+                    header: ["ITEM", "SYMBOL", "SIZE", "LENGTH", "MATERIAL", "PROCESS"]
+                        .map(String::from)
+                        .to_vec(),
+                    rows,
+                    align: vec![
+                        HAlign::Center,
+                        HAlign::Left,
+                        HAlign::Right,
+                        HAlign::Right,
+                        HAlign::Left,
+                        HAlign::Left,
+                    ],
+                    title: None,
+                }
+            }
+            TableKind::Bend { view, .. } => {
+                let std = self.doc.standard;
+                let (_, flat) = self.flat_items(sheet, *view)?;
+                let rows = flat
+                    .bends
+                    .iter()
+                    .enumerate()
+                    .map(|(i, b)| {
+                        vec![
+                            (i + 1).to_string(),
+                            if b.up { "UP" } else { "DOWN" }.to_string(),
+                            format!("{}°", std.number(b.angle.to_degrees(), 1)),
+                            std.number(b.radius, std.precision()),
+                            allowance_text(&b.allowance, &std),
+                        ]
+                    })
+                    .collect();
+                tables::Cells {
+                    header: ["TAG", "DIRECTION", "ANGLE", "RADIUS", "ALLOWANCE"]
+                        .map(String::from)
+                        .to_vec(),
+                    rows,
+                    align: vec![
+                        HAlign::Center,
+                        HAlign::Center,
+                        HAlign::Right,
+                        HAlign::Right,
+                        HAlign::Left,
+                    ],
+                    title: None,
+                }
+            }
+            TableKind::Punch { view, origin } => {
+                let std = self.doc.standard;
+                let (r, flat) = self.flat_items(sheet, *view)?;
+                let o = match origin {
+                    Some(pick) => {
+                        let lo = self.locate(sheet, &pick.target)?;
+                        let p = pick_point(&lo, pick);
+                        DVec2::new(p.dot(r.frame.x), p.dot(r.frame.y))
+                    }
+                    None => flat.corner,
+                };
+                let ids: Vec<String> = flat
+                    .punches
+                    .iter()
+                    .map(|p| p.id.clone().unwrap_or_else(|| "-".into()))
+                    .collect();
+                let rows = flat
+                    .punches
+                    .iter()
+                    .zip(&ids)
+                    .enumerate()
+                    .map(|(i, (p, id))| {
+                        vec![
+                            (i + 1).to_string(),
+                            std.number(p.at.x - o.x, std.precision()),
+                            std.number(p.at.y - o.y, std.precision()),
+                            format!("{}°", std.number(p.angle.to_degrees(), 1)),
+                            id.clone(),
+                            ids.iter().filter(|x| *x == id).count().to_string(),
+                        ]
+                    })
+                    .collect();
+                tables::Cells {
+                    header: ["TAG", "X LOC", "Y LOC", "ANGLE", "PUNCH ID", "QTY"]
+                        .map(String::from)
+                        .to_vec(),
+                    rows,
+                    align: vec![
+                        HAlign::Center,
+                        HAlign::Right,
+                        HAlign::Right,
+                        HAlign::Right,
+                        HAlign::Left,
+                        HAlign::Right,
+                    ],
+                    title: None,
+                }
+            }
             TableKind::Hole {
                 origin,
                 holes,
@@ -1465,6 +1774,7 @@ impl Drawing {
         let (part, pose) = self.sources.locate(
             &path,
             loc.view.model.configuration,
+            loc.view.model.flat.is_some(),
             loc.view.exploded,
             &r.entity,
         )?;
@@ -1629,7 +1939,9 @@ impl Drawing {
         let Some((_, first, path)) = cands.first().cloned() else {
             return Ok(Vec::new());
         };
-        let part = self.sources.part(&path, first.model.configuration)?;
+        let part =
+            self.sources
+                .part(&path, first.model.configuration, first.model.flat.is_some())?;
         let doc = part.doc().clone();
         if opts.dimensions {
             let mut taken: Vec<String> = existing;
@@ -1861,6 +2173,215 @@ impl Drawing {
                 }
             }
         }
+        if opts.pmi && !doc.pmi.annotations.is_empty() {
+            use of_model::pmi::{AnnotationKind3d, Target};
+            let laid = of_model::pmi::evaluate::evaluate(&doc.pmi, part.state(), doc.units);
+            // PMI already on the drawing isn't imported again.
+            let mut shown: Vec<u32> = self
+                .doc
+                .sheets
+                .iter()
+                .flat_map(|s| s.annotations.iter())
+                .filter_map(|a| match &a.kind {
+                    AnnotationKind::Dimension(d) => match d.kind {
+                        DimKind::Pmi { annotation, .. } => Some(annotation),
+                        _ => None,
+                    },
+                    _ => None,
+                })
+                .collect();
+            // Frames by rows and face, datum flags by letter.
+            let existing_frames: Vec<(Vec<crate::symbols::GtolRow>, Option<of_model::Ref>)> = self
+                .doc
+                .sheets
+                .iter()
+                .flat_map(|s| s.annotations.iter())
+                .filter_map(|a| match &a.kind {
+                    AnnotationKind::Gtol { rows, leader, .. } => Some((
+                        rows.clone(),
+                        match leader {
+                            Some(Anchor::Model { target, .. }) => {
+                                Some(target.entity.entity.clone())
+                            }
+                            _ => None,
+                        },
+                    )),
+                    _ => None,
+                })
+                .collect();
+            let existing_datums: Vec<String> = self
+                .doc
+                .sheets
+                .iter()
+                .flat_map(|s| s.annotations.iter())
+                .filter_map(|a| match &a.kind {
+                    AnnotationKind::DatumFeature { label, .. } => Some(label.clone()),
+                    _ => None,
+                })
+                .collect();
+            let face_of = |t: &Target| -> Option<of_model::Ref> {
+                match t {
+                    Target::Topology { reference } => Some(reference.clone()),
+                    Target::Feature { id } => {
+                        let f = doc.pmi.feature(*id)?;
+                        f.faces.first().cloned().or_else(|| {
+                            f.members
+                                .first()
+                                .and_then(|m| doc.pmi.feature(*m))
+                                .and_then(|m| m.faces.first().cloned())
+                        })
+                    }
+                    Target::Component { .. } => None,
+                }
+            };
+            let mut labels: std::collections::HashMap<u32, usize> = Default::default();
+            for a in &doc.pmi.annotations {
+                if a.hidden || shown.contains(&a.id) {
+                    continue;
+                }
+                let Some(s) = laid.annotations.iter().find(|x| x.id == a.id) else {
+                    continue;
+                };
+                if s.dangling {
+                    continue;
+                }
+                let normal = DVec3::from_array(s.normal).normalize_or_zero();
+                // Its annotation view's direction picks the drawing view.
+                let facing = |r: &Resolved| {
+                    normal != DVec3::ZERO && r.frame.toward.dot(normal).abs() > 0.999
+                };
+                let kind = match &a.kind {
+                    AnnotationKind3d::Location { .. } | AnnotationKind3d::Size { .. } => {
+                        let Ok((m, _)) = pmi_measure(&part, a.id) else {
+                            continue;
+                        };
+                        let fits = |r: &Resolved| trueness(&m, r) > 0.999;
+                        let Some((vid, r, _)) = cands
+                            .iter()
+                            .find(|(_, r, _)| fits(r) && facing(r))
+                            .or_else(|| cands.iter().find(|(_, r, _)| fits(r)))
+                        else {
+                            continue;
+                        };
+                        let at = default_at(&m, r, boxes.get(vid).copied(), |side| {
+                            let k = stacked.entry((*vid, side[0], side[1])).or_default();
+                            *k += 1;
+                            *k - 1
+                        });
+                        let anchor = measure_anchor(&m, r);
+                        let dim = Dimension::new(
+                            DimKind::Pmi {
+                                view: *vid,
+                                annotation: a.id,
+                            },
+                            [at[0] - anchor[0], at[1] - anchor[1]],
+                        );
+                        shown.push(a.id);
+                        out.push(Annotation {
+                            id: alloc(),
+                            attach: Some(*vid),
+                            layer: None,
+                            kind: AnnotationKind::Dimension(Box::new(dim)),
+                        });
+                        continue;
+                    }
+                    AnnotationKind3d::Gtol {
+                        target,
+                        rows,
+                        above,
+                    } => (face_of(target), Some((rows.clone(), above.clone())), None),
+                    AnnotationKind3d::Datum { label, target } => {
+                        (face_of(target), None, Some(label.clone()))
+                    }
+                    AnnotationKind3d::Note { text, .. } => {
+                        let Some((vid, r, _)) = cands
+                            .iter()
+                            .find(|(_, r, _)| facing(r))
+                            .or_else(|| cands.first())
+                        else {
+                            continue;
+                        };
+                        let k = labels.entry(*vid).or_default();
+                        *k += 1;
+                        let corner = boxes
+                            .get(vid)
+                            .map_or(r.origin, |b| DVec2::new(b[0][0], b[0][1]));
+                        out.push(Annotation {
+                            id: alloc(),
+                            attach: Some(*vid),
+                            layer: None,
+                            kind: AnnotationKind::Note {
+                                at: [corner.x, corner.y - 6.0 * *k as f64],
+                                text: text.clone(),
+                                height: None,
+                                leader: None,
+                                jog: false,
+                                border: Default::default(),
+                                angle: 0.0,
+                            },
+                        });
+                        continue;
+                    }
+                    _ => continue,
+                };
+                let (Some(face), frame, datum) = kind else {
+                    continue;
+                };
+                let already = match (&frame, &datum) {
+                    (Some((rows, _)), _) => existing_frames
+                        .iter()
+                        .any(|(r, f)| r == rows && f.as_ref() == Some(&face)),
+                    (None, Some(label)) => existing_datums.contains(label),
+                    _ => true,
+                };
+                if already {
+                    continue;
+                }
+                let Some((vid, r, _)) = cands
+                    .iter()
+                    .find(|(_, r, _)| facing(r))
+                    .or_else(|| cands.first())
+                else {
+                    continue;
+                };
+                let point = DVec3::from_array(s.anchor);
+                let on_view = r.frame.project(point);
+                let sheet = DVec2::from(r.to_sheet(on_view));
+                let k = labels.entry(*vid).or_default();
+                *k += 1;
+                let at = sheet + DVec2::new(12.0, 8.0 + 9.0 * (*k - 1) as f64);
+                let anchor = Anchor::Model {
+                    target: ViewRef {
+                        view: *vid,
+                        entity: CompRef {
+                            component: Vec::new(),
+                            entity: face,
+                        },
+                    },
+                    at: on_view.to_array(),
+                };
+                let kind = match (frame, datum) {
+                    (Some((rows, above)), _) => AnnotationKind::Gtol {
+                        at: at.to_array(),
+                        leader: Some(anchor),
+                        rows,
+                        above,
+                    },
+                    (None, Some(label)) => AnnotationKind::DatumFeature {
+                        at: at.to_array(),
+                        label,
+                        target: anchor,
+                    },
+                    _ => continue,
+                };
+                out.push(Annotation {
+                    id: alloc(),
+                    attach: Some(*vid),
+                    layer: None,
+                    kind,
+                });
+            }
+        }
         Ok(out)
     }
 
@@ -1941,8 +2462,43 @@ impl Drawing {
             .and_then(|v| v.bbox)
             .ok_or("the view has nothing drawn")?;
         let r = self.resolve(&sheet, view)?;
-        // One edge per top-level component, from what the view drew.
+        // A weldment part's view is ballooned by cut list item instead.
+        let path = self.model_path(&r.model);
+        let weldment = if crate::model::is_assembly(&path) {
+            None
+        } else {
+            let part = self.sources.part(&path, r.model.configuration, false)?;
+            if part.state().weldment.is_some() {
+                let list = of_model::weldment::cutlist::cut_list(part.doc(), part.state())?;
+                Some((part, list))
+            } else {
+                None
+            }
+        };
+        // Which cut list item, by one of its bodies, an edge belongs to.
+        let item_of = |e: &CompRef| -> Option<(Vec<String>, of_model::BodyId)> {
+            let (part, list) = weldment.as_ref()?;
+            let state = part.state();
+            let (of_model::geom::Kind::Edge, global) = state.index_of(&e.entity).ok()? else {
+                return None;
+            };
+            let whole = &state.body.as_ref()?.shape;
+            let body = state.bodies.iter().find(|b| {
+                b.geometry
+                    .shape
+                    .indices_in(whole, of_model::geom::Kind::Edge)
+                    .is_ok_and(|ix| ix.contains(&global))
+            })?;
+            let item = list
+                .items
+                .iter()
+                .find(|i| !i.excluded && i.bodies.contains(&body.id))?;
+            Some((vec![format!("item{}", item.number?)], body.id.clone()))
+        };
+        // One edge per top-level component (or cut list item), from what the
+        // view drew.
         let mut picks: Vec<(Vec<String>, CompRef, P2)> = Vec::new();
+        let mut bodies: Vec<Option<of_model::BodyId>> = Vec::new();
         for item in &render.graphics.items {
             let Owner::View {
                 view: v,
@@ -1951,10 +2507,17 @@ impl Drawing {
             else {
                 continue;
             };
-            if *v != view || e.component.is_empty() {
+            if *v != view {
                 continue;
             }
-            let top = vec![e.component[0].clone()];
+            let (top, body) = match &weldment {
+                Some(_) => match item_of(e) {
+                    Some((key, body)) => (key, Some(body)),
+                    None => continue,
+                },
+                None if e.component.is_empty() => continue,
+                None => (vec![e.component[0].clone()], None),
+            };
             if picks.iter().any(|p| p.0 == top) {
                 continue;
             }
@@ -1973,8 +2536,9 @@ impl Drawing {
                 _ => continue,
             };
             picks.push((top, e.clone(), at));
+            bodies.push(body);
         }
-        if ignore_multiple {
+        if ignore_multiple && weldment.is_none() {
             // One balloon per BOM row.
             let rows = self
                 .bom_rows(&sheet, view, of_assembly::bom::BomType::TopLevel)
@@ -1999,8 +2563,8 @@ impl Drawing {
         let n = picks.len().max(1);
         let mut out = Vec::new();
         let mut places: Vec<P2> = Vec::new();
-        for (next, (i, (key, entity, on))) in
-            (self.doc.next_id..).zip(picks.into_iter().enumerate())
+        for (next, (i, ((key, entity, on), body))) in
+            (self.doc.next_id..).zip(picks.into_iter().zip(bodies).enumerate())
         {
             let at = match layout {
                 BalloonLayout::Circular => {
@@ -2063,7 +2627,10 @@ impl Drawing {
                         target: ViewRef { view, entity },
                         at: [local.x, local.y],
                     },
-                    content: BalloonText::Item { component: key },
+                    content: match body {
+                        Some(body) => BalloonText::CutListItem { body },
+                        None => BalloonText::Item { component: key },
+                    },
                     lower: None,
                     shape: crate::annotations::BalloonShape::Circle,
                     size: None,
@@ -2131,6 +2698,11 @@ pub struct ModelItems {
     /// Centerlines and center marks of cylinders.
     #[serde(default)]
     pub axes: bool,
+    /// The part's 3D annotations (PMI): dimensions with their tolerances,
+    /// geometric tolerances, datums and notes, each in the view facing its
+    /// annotation view.
+    #[serde(default = "yes")]
+    pub pmi: bool,
 }
 
 fn yes() -> bool {
@@ -2144,6 +2716,7 @@ impl Default for ModelItems {
             hole_callouts: true,
             threads: true,
             axes: false,
+            pmi: true,
         }
     }
 }
@@ -2198,7 +2771,137 @@ struct BomItem {
 /// Rows of a table shown at a sheet position from a corner.
 type TablePiece = (std::ops::Range<usize>, P2, tables::Corner, tables::Cells);
 
-fn balloon_text(c: &BalloonText, items: &[BomItem]) -> String {
+/// A bend of a flat pattern view, in view-plane mm.
+struct ViewBend {
+    a: DVec2,
+    b: DVec2,
+    /// Toward the viewer.
+    up: bool,
+    angle: f64,
+    radius: f64,
+    allowance: of_model::sheet_metal::Allowance,
+}
+
+/// A form of a flat pattern view, in view-plane mm.
+struct ViewPunch {
+    at: DVec2,
+    angle: f64,
+    id: Option<String>,
+}
+
+/// What a flat pattern view shows of its bends and forms.
+struct FlatItems {
+    bends: Vec<ViewBend>,
+    punches: Vec<ViewPunch>,
+    /// Lower left corner of the flat, view-plane mm.
+    corner: DVec2,
+}
+
+/// How a bend's allowance reads in a bend table.
+fn allowance_text(a: &of_model::sheet_metal::Allowance, std: &crate::standard::Standard) -> String {
+    use of_model::sheet_metal::Allowance;
+    match a {
+        Allowance::KFactor { k } => format!("K {}", std.number(*k, 3)),
+        Allowance::BendAllowance { value } => format!("BA {}", std.number(*value, std.precision())),
+        Allowance::BendDeduction { value } => format!("BD {}", std.number(*value, std.precision())),
+        Allowance::BendTable { .. } => "BEND TABLE".into(),
+        Allowance::BendCalculation { .. } => "CALCULATION".into(),
+    }
+}
+
+impl Drawing {
+    /// The part a view shows (not flattened, every body).
+    fn view_part(
+        &mut self,
+        sheet: &Sheet,
+        view: u32,
+    ) -> Result<std::rc::Rc<of_assembly::cache::Part>, String> {
+        let r = self.resolve(sheet, view)?;
+        let path = self.model_path(&r.model);
+        if crate::model::is_assembly(&path) {
+            return Err("cut lists and weld tables come from a part view".into());
+        }
+        self.sources.part(&path, r.model.configuration, false)
+    }
+
+    /// The weldment cut list of the part a view shows.
+    pub fn view_cut_list(
+        &mut self,
+        sheet: &Sheet,
+        view: u32,
+    ) -> Result<of_model::weldment::cutlist::CutList, String> {
+        let part = self.view_part(sheet, view)?;
+        of_model::weldment::cutlist::cut_list(part.doc(), part.state())
+    }
+
+    /// Bends and forms of flat pattern view `view` of `sheet`.
+    fn flat_items(&mut self, sheet: &Sheet, view: u32) -> Result<(Resolved, FlatItems), String> {
+        let r = self.resolve(sheet, view)?;
+        if r.model.flat.is_none() {
+            return Err("bend and punch tables need a flat pattern view".into());
+        }
+        let path = self.model_path(&r.model);
+        let part = self.sources.part(&path, r.model.configuration, true)?;
+        let state = part.state();
+        let at = |p: [f64; 3]| r.frame.project(DVec3::from(p));
+        let mut out = FlatItems {
+            bends: Vec::new(),
+            punches: Vec::new(),
+            corner: DVec2::ZERO,
+        };
+        for record in &state.sheet_metal {
+            let Some(plane) = record.flat_plane else {
+                continue;
+            };
+            let facing = plane.normal.dot(r.frame.toward);
+            if facing.abs() < 1.0 - 1e-9 {
+                continue;
+            }
+            for l in &record.bend_lines {
+                let allowance = record
+                    .bends
+                    .iter()
+                    .find(|b| Some(b.feature) == l.feature && Some(b.index) == l.index)
+                    .map_or_else(|| record.params.allowance.clone(), |b| b.allowance.clone());
+                out.bends.push(ViewBend {
+                    a: at(l.a),
+                    b: at(l.b),
+                    up: l.up == (facing > 0.0),
+                    angle: l.angle,
+                    radius: l.radius,
+                    allowance,
+                });
+            }
+            for m in &record.form_marks {
+                out.punches.push(ViewPunch {
+                    at: at(m.center),
+                    angle: m.angle,
+                    id: m.punch_id.clone(),
+                });
+            }
+        }
+        if let Some(body) = &state.body {
+            let shape = &body.shape;
+            let pts: Vec<DVec2> = (0..shape.count(of_model::geom::Kind::Vertex))
+                .filter_map(|v| shape.vertex_point(v).ok())
+                .map(|p| r.frame.project(p))
+                .collect();
+            if !pts.is_empty() {
+                out.corner = pts.iter().fold(DVec2::splat(f64::MAX), |a, b| a.min(*b));
+            }
+        }
+        Ok((r, out))
+    }
+}
+
+fn balloon_text(
+    c: &BalloonText,
+    items: &[BomItem],
+    cut: Option<&of_model::weldment::cutlist::CutList>,
+) -> String {
+    let item_of = |body: &of_model::BodyId| {
+        cut.and_then(|l| l.items.iter().find(|i| i.bodies.contains(body)))
+    };
     let find = |component: &Vec<String>| {
         items.iter().find(|r| {
             r.components
@@ -2217,6 +2920,12 @@ fn balloon_text(c: &BalloonText, items: &[BomItem]) -> String {
         BalloonText::Property { component, name } => find(component)
             .and_then(|r| r.properties.get(name).cloned())
             .unwrap_or_default(),
+        BalloonText::CutListItem { body } => item_of(body)
+            .and_then(|i| i.number)
+            .map_or_else(|| "?".into(), |n| n.to_string()),
+        BalloonText::CutListQuantity { body } => {
+            item_of(body).map_or_else(|| "?".into(), |i| i.quantity.to_string())
+        }
     }
 }
 
@@ -2436,7 +3145,7 @@ pub fn picks_of(k: &DimKind) -> Vec<&Pick> {
         DimKind::Baseline { base, points, .. } => std::iter::once(base).chain(points).collect(),
         DimKind::Chain { points, .. } => points.iter().collect(),
         DimKind::AngularRunning { base, lines } => std::iter::once(base).chain(lines).collect(),
-        DimKind::Model { .. } => Vec::new(),
+        DimKind::Model { .. } | DimKind::Pmi { .. } => Vec::new(),
     }
 }
 

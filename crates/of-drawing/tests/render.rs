@@ -28,6 +28,7 @@ fn plate(dir: &Scratch) -> std::path::PathBuf {
     doc.material = Some(of_model::materials::Material {
         name: "Steel".into(),
         density: 7850.0,
+        ..Default::default()
     });
     save(&doc, &dir.path("plate.ofp"))
 }
@@ -41,6 +42,8 @@ fn model_view(id: u32, path: &std::path::Path, orientation: Orientation, at: [f6
                 path: path.to_string_lossy().into_owned(),
                 hash: None,
                 configuration: None,
+                flat: None,
+                bodies: None,
             },
             orientation,
             exploded: false,

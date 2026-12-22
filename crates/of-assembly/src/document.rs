@@ -580,7 +580,34 @@ pub struct AssemblyDocument {
     /// Interferences the user chose to ignore, as sorted component key paths.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ignored_interferences: Vec<[String; 2]>,
+    /// Dimensions and tolerances on assembly features (file v2).
+    #[serde(default, skip_serializing_if = "of_model::pmi::Pmi::is_empty")]
+    pub pmi: of_model::pmi::Pmi,
+    /// Scene, lights, cameras and saved views (file v2).
+    #[serde(default, skip_serializing_if = "of_model::display::Display::is_empty")]
+    pub display: of_model::display::Display,
+    /// Appearance and display style overrides per component (file v2).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub overrides: Vec<ComponentOverride>,
+    /// Tolerance stack-up studies (file v2).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stackups: Vec<crate::stackup::StackupStudy>,
+    /// Images used by override appearances, by content hash.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub textures: BTreeMap<String, of_model::appearance::Texture>,
     pub next_id: u32,
+}
+
+/// How one component instance looks in this assembly, over its own file.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct ComponentOverride {
+    /// Instance keys from the top, as in [`CompRef::component`].
+    #[schemars(length(min = 1))]
+    pub component: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub appearance: Option<of_model::appearance::Appearance>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub style: Option<of_model::display::DisplayStyle>,
 }
 
 impl Default for AssemblyDocument {
@@ -596,6 +623,11 @@ impl Default for AssemblyDocument {
             reference: Document::default(),
             properties: BTreeMap::new(),
             ignored_interferences: Vec::new(),
+            pmi: Default::default(),
+            display: Default::default(),
+            overrides: Vec::new(),
+            stackups: Vec::new(),
+            textures: BTreeMap::new(),
             next_id: 1,
         }
     }
@@ -728,6 +760,19 @@ impl AssemblyDocument {
             return Err("the active configuration does not exist".into());
         }
         self.reference.validate()?;
+        self.pmi.validate()?;
+        self.display.validate()?;
+        for o in &self.overrides {
+            if o.component.is_empty() {
+                return Err("a component override names no component".into());
+            }
+            if let Some(a) = &o.appearance {
+                a.validate().map_err(|e| format!("{}: {e}", a.name))?;
+                if let Some(id) = a.stored().find(|id| !self.textures.contains_key(*id)) {
+                    return Err(format!("{}: texture {id} is missing", a.name));
+                }
+            }
+        }
         for f in &self.reference.features {
             use of_model::FeatureKind as K;
             if !matches!(

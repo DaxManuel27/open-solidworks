@@ -18,6 +18,7 @@
 #include "of-kernel-sys/src/lib.rs.h"
 
 #include <BRepAdaptor_Surface.hxx>
+#include <algorithm>
 #include <string>
 #include <Geom_Plane.hxx>
 #include <Geom_OffsetSurface.hxx>

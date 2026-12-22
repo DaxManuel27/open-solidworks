@@ -13,7 +13,14 @@ import {
   assemblyTabs,
   availableTabs as partTabs,
   evaluateGroups,
+  pmiGroups,
   featureGroups,
+  sheetMetalGroups,
+  weldmentGroups,
+  surfaceGroups,
+  directGroups,
+  moldGroups,
+  meshGroups,
   sketchGroups,
   tabOrder as partTabOrder,
   unavailableTabs,
@@ -50,9 +57,23 @@ export function CommandManager() {
               : isAssembly
                 ? assemblyEvaluateGroups
                 : evaluateGroups
-            : tab === 'features'
-              ? featureGroups
-              : sketchGroups(editing)
+            : tab === 'pmi'
+              ? pmiGroups
+              : tab === 'features'
+                ? featureGroups
+                : tab === 'sheet_metal'
+                  ? sheetMetalGroups
+                  : tab === 'weldments'
+                    ? weldmentGroups
+                    : tab === 'surfaces'
+                      ? surfaceGroups
+                      : tab === 'direct_editing'
+                        ? directGroups
+                        : tab === 'mold_tools'
+                          ? moldGroups
+                          : tab === 'mesh'
+                            ? meshGroups
+                            : sketchGroups(editing)
   useEffect(() => {
     const el = track.current!
     const update = () =>

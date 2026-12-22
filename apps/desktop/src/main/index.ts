@@ -13,6 +13,7 @@ import {
 import { CoreError, CoreProcess, findCore } from './core'
 import { chatGPT, chatGPTState, openChatGPTUsage, cancelChatGPTSignIn } from './assistant/chatgpt'
 import { AssistantCoordinator } from './assistant/coordinator'
+import { registerRenderWindows } from './render-window'
 import { loadSettings, publicSettings, saveSettings } from './assistant/settings'
 import type { AssistantRequest, AssistantSettings } from '../shared/assistant'
 
@@ -52,6 +53,7 @@ function startCore(doc: Doc): void {
     // Restart so the user can keep working (unsaved changes are lost).
     setTimeout(() => startCore(doc), 500)
   }
+  core.onProgress = (progress) => doc.win.webContents.send('core:progress', progress)
   core.start()
 }
 
@@ -120,6 +122,12 @@ function buildMenu(): void {
       submenu: [
         // Bare-key accelerators would swallow typing, so F is handled in the renderer.
         item('Zoom to Fit (F)', 'zoom-fit'),
+        item('Zoom to Area', 'zoom-area'),
+        item('Zoom to Selection', 'zoom-selection'),
+        item('Previous View', 'previous-view'),
+        item('Rotate About Entity', 'rotate-about'),
+        item('Roll View', 'roll-view'),
+        { type: 'separator' },
         item('Front', 'view-front', 'CmdOrCtrl+1'),
         item('Back', 'view-back', 'CmdOrCtrl+2'),
         item('Left', 'view-left', 'CmdOrCtrl+3'),
@@ -127,7 +135,24 @@ function buildMenu(): void {
         item('Top', 'view-top', 'CmdOrCtrl+5'),
         item('Bottom', 'view-bottom', 'CmdOrCtrl+6'),
         item('Isometric', 'view-iso', 'CmdOrCtrl+7'),
+        item('Dimetric', 'view-dimetric'),
+        item('Trimetric', 'view-trimetric'),
         item('Normal To', 'view-normal', 'CmdOrCtrl+8'),
+        item('Perspective', 'perspective'),
+        {
+          label: 'Viewports',
+          submenu: [
+            item('Single View', 'viewport-single'),
+            item('Two Views, Side by Side', 'viewport-two-horizontal'),
+            item('Two Views, Stacked', 'viewport-two-vertical'),
+            item('Four Views', 'viewport-four'),
+            item('Link Views', 'viewport-linked'),
+          ],
+        },
+        item('Orientation Dialog', 'orientation-dialog'),
+        item('Cameras', 'cameras'),
+        item('Snapshots', 'snapshots'),
+        item('Walk-through', 'walk-through'),
         { type: 'separator' },
         { role: 'toggleDevTools' },
         { role: 'togglefullscreen' },
@@ -144,6 +169,18 @@ function buildMenu(): void {
     { role: 'windowMenu' },
   ]
   Menu.setApplicationMenu(Menu.buildFromTemplate(template))
+}
+
+/** Show one of the app's pages: from the dev server, or as built. */
+function loadPage(win: BrowserWindow, page: string, query: Record<string, string> = {}): void {
+  const devUrl = process.env['ELECTRON_RENDERER_URL']
+  if (!app.isPackaged && devUrl) {
+    const url = new URL(page, devUrl)
+    for (const [k, v] of Object.entries(query)) url.searchParams.set(k, v)
+    void win.loadURL(url.toString())
+  } else {
+    void win.loadFile(join(__dirname, '../renderer', page), { query })
+  }
 }
 
 /** Open a window for a document: a file, a new assembly or drawing (maybe of a model), or a new part. */
@@ -214,14 +251,7 @@ function createWindow(options: {
   if (options.open) query['open'] = options.open
   if (options.kind) query['kind'] = options.kind
   if (options.model) query['model'] = options.model
-  const devUrl = process.env['ELECTRON_RENDERER_URL']
-  if (!app.isPackaged && devUrl) {
-    const url = new URL(devUrl)
-    for (const [k, v] of Object.entries(query)) url.searchParams.set(k, v)
-    void win.loadURL(url.toString())
-  } else {
-    void win.loadFile(join(__dirname, '../renderer/index.html'), { query })
-  }
+  loadPage(win, 'index.html', query)
   return win
 }
 
@@ -235,9 +265,22 @@ ipcMain.handle('core:call', async (e, method: string, params: unknown) => {
   } catch (err) {
     // Errors cross the IPC boundary as values so the message survives intact.
     const error = err as CoreError
-    return { ok: false, error: error.message, code: error.code ?? -1 }
+    return {
+      ok: false,
+      error: error.message,
+      code: error.code ?? -1,
+      errorCode: error.errorCode,
+    }
   }
 })
+
+registerRenderWindows({
+  isDocument: (sender) => !!docOf(sender),
+  load: loadPage,
+  preload: join(__dirname, '../preload/render.js'),
+})
+
+ipcMain.on('core:cancel', (e) => docOf(e.sender)?.core?.cancel())
 
 const assistantOf = (sender: WebContents) => {
   const doc = docOf(sender)
@@ -277,55 +320,127 @@ ipcMain.on('chatgpt:cancel', () => chatGPT().cancel())
 ipcMain.on('assistant:stop', (e) => assistantOf(e.sender).stop())
 
 type OpenKind =
-  'part' | 'document' | 'component' | 'import' | 'step' | 'model' | 'standard' | 'template'
+  | 'part'
+  | 'document'
+  | 'component'
+  | 'import'
+  | 'step'
+  | 'model'
+  | 'standard'
+  | 'template'
+  | 'folder'
+  | 'material_library'
+  | 'image'
+  | 'pdf_template'
+
+const IMPORT_FILTERS = [
+  {
+    name: 'Models, meshes and point clouds',
+    extensions: [
+      'step',
+      'stp',
+      'iges',
+      'igs',
+      'stl',
+      'obj',
+      'off',
+      'ply',
+      '3mf',
+      'amf',
+      'xyz',
+      'txt',
+      'asc',
+    ],
+  },
+  { name: 'STEP or IGES', extensions: ['step', 'stp', 'iges', 'igs'] },
+  { name: 'Meshes', extensions: ['stl', 'obj', 'off', 'ply', '3mf', 'amf'] },
+  { name: 'Point clouds', extensions: ['xyz', 'txt', 'asc'] },
+]
+
+const OPEN_FILTERS: Record<Exclude<OpenKind, 'folder'>, Electron.FileFilter[]> = {
+  part: [DOCUMENT_FILTER, PART_FILTER, ASSEMBLY_FILTER, DRAWING_FILTER],
+  document: [DOCUMENT_FILTER, PART_FILTER, ASSEMBLY_FILTER, DRAWING_FILTER],
+  component: [MODEL_FILTER, PART_FILTER, ASSEMBLY_FILTER],
+  model: [MODEL_FILTER, PART_FILTER, ASSEMBLY_FILTER],
+  standard: [{ name: 'Drafting Standard', extensions: ['ofstd'] }],
+  template: [{ name: 'Sheet Format', extensions: ['ofdt'] }],
+  step: [{ name: 'STEP', extensions: ['step', 'stp'] }],
+  import: IMPORT_FILTERS,
+  material_library: [{ name: 'Material Library', extensions: ['ofmat'] }],
+  image: [{ name: 'Images', extensions: ['png', 'jpg', 'jpeg'] }],
+  pdf_template: [{ name: '3D PDF Template', extensions: ['oft3d'] }],
+}
+
 ipcMain.handle('dialog:open', async (e, kind: OpenKind) => {
-  const filters =
-    kind === 'part' || kind === 'document'
-      ? [DOCUMENT_FILTER, PART_FILTER, ASSEMBLY_FILTER, DRAWING_FILTER]
-      : kind === 'component' || kind === 'model'
-        ? [MODEL_FILTER, PART_FILTER, ASSEMBLY_FILTER]
-        : kind === 'standard'
-          ? [{ name: 'Drafting Standard', extensions: ['ofstd'] }]
-          : kind === 'template'
-            ? [{ name: 'Sheet Format', extensions: ['ofdt'] }]
-            : kind === 'step'
-              ? [{ name: 'STEP', extensions: ['step', 'stp'] }]
-              : [{ name: 'STEP or IGES', extensions: ['step', 'stp', 'iges', 'igs'] }]
   const win = BrowserWindow.fromWebContents(e.sender) ?? undefined
-  const r = await dialog.showOpenDialog(win!, { properties: ['openFile'], filters })
+  if (kind === 'folder') {
+    const r = await dialog.showOpenDialog(win!, {
+      properties: ['openDirectory', 'createDirectory'],
+    })
+    return r.canceled ? null : (r.filePaths[0] ?? null)
+  }
+  const r = await dialog.showOpenDialog(win!, {
+    properties: ['openFile'],
+    filters: OPEN_FILTERS[kind] ?? IMPORT_FILTERS,
+  })
   return r.canceled ? null : (r.filePaths[0] ?? null)
 })
 
 type SaveKind =
-  'part' | 'assembly' | 'drawing' | 'export' | 'csv' | 'pdf' | 'dxf' | 'drawing-export' | 'standard'
+  | 'part'
+  | 'assembly'
+  | 'drawing'
+  | 'export'
+  | 'csv'
+  | 'pdf'
+  | 'dxf'
+  | 'drawing-export'
+  | 'standard'
+  | 'material_library'
+  | 'image'
+  | 'pdf3d'
+  | 'video'
+  | 'pdf_template'
+
+const SAVE_FILTERS: Record<SaveKind, Electron.FileFilter[]> = {
+  part: [PART_FILTER],
+  assembly: [ASSEMBLY_FILTER],
+  drawing: [DRAWING_FILTER],
+  csv: [{ name: 'CSV', extensions: ['csv'] }],
+  pdf: [{ name: 'PDF', extensions: ['pdf'] }],
+  dxf: [{ name: 'DXF', extensions: ['dxf'] }],
+  'drawing-export': [
+    { name: 'PDF', extensions: ['pdf'] },
+    { name: 'DXF', extensions: ['dxf'] },
+  ],
+  standard: [{ name: 'Drafting Standard', extensions: ['ofstd'] }],
+  export: [
+    { name: 'STEP', extensions: ['step'] },
+    { name: 'STL', extensions: ['stl'] },
+    { name: 'IGES', extensions: ['iges'] },
+    { name: 'glTF binary', extensions: ['glb'] },
+    { name: 'glTF', extensions: ['gltf'] },
+    { name: 'OBJ', extensions: ['obj'] },
+    { name: '3MF', extensions: ['3mf'] },
+  ],
+  material_library: [{ name: 'Material Library', extensions: ['ofmat'] }],
+  image: [
+    { name: 'PNG', extensions: ['png'] },
+    { name: 'JPEG', extensions: ['jpg', 'jpeg'] },
+    { name: 'TIFF', extensions: ['tif', 'tiff'] },
+    { name: 'BMP', extensions: ['bmp'] },
+  ],
+  pdf3d: [{ name: '3D PDF', extensions: ['pdf'] }],
+  video: [{ name: 'WebM video', extensions: ['webm'] }],
+  pdf_template: [{ name: '3D PDF Template', extensions: ['oft3d'] }],
+}
+
 ipcMain.handle('dialog:save', async (e, kind: SaveKind, defaultName: string) => {
-  const filters =
-    kind === 'part'
-      ? [PART_FILTER]
-      : kind === 'assembly'
-        ? [ASSEMBLY_FILTER]
-        : kind === 'drawing'
-          ? [DRAWING_FILTER]
-          : kind === 'csv'
-            ? [{ name: 'CSV', extensions: ['csv'] }]
-            : kind === 'pdf'
-              ? [{ name: 'PDF', extensions: ['pdf'] }]
-              : kind === 'dxf'
-                ? [{ name: 'DXF', extensions: ['dxf'] }]
-                : kind === 'drawing-export'
-                  ? [
-                      { name: 'PDF', extensions: ['pdf'] },
-                      { name: 'DXF', extensions: ['dxf'] },
-                    ]
-                  : kind === 'standard'
-                    ? [{ name: 'Drafting Standard', extensions: ['ofstd'] }]
-                    : [
-                        { name: 'STEP', extensions: ['step'] },
-                        { name: 'STL', extensions: ['stl'] },
-                        { name: 'IGES', extensions: ['iges'] },
-                      ]
   const win = BrowserWindow.fromWebContents(e.sender) ?? undefined
-  const r = await dialog.showSaveDialog(win!, { defaultPath: defaultName, filters })
+  const r = await dialog.showSaveDialog(win!, {
+    defaultPath: defaultName,
+    filters: SAVE_FILTERS[kind] ?? SAVE_FILTERS.export,
+  })
   return r.canceled ? null : (r.filePath ?? null)
 })
 

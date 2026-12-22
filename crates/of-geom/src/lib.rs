@@ -7,17 +7,31 @@
 //! [`History`] every operation returns.
 
 mod assembly;
+mod colors;
 mod curves;
+mod deform;
+mod faceedit;
 mod hlr;
+mod meshbrep;
 mod plane;
 mod profile;
+mod sheet;
+mod surface;
 
-pub use assembly::{STEP_ROOT, StepAssemblyWriter, StepInstance, read_step_assembly};
+pub use assembly::{
+    STEP_ROOT, StepAssemblyWriter, StepInstance, StepPmi, StepPmiFile, StepStructure, StepView,
+    read_step_assembly, read_step_pmi, write_step_pmi,
+};
+pub use colors::FaceColor;
 pub use curves::{Curve3, EndTangent};
+pub use faceedit::{Replaced, compose};
 pub use glam::{DAffine3, DMat3, DVec2, DVec3};
 pub use hlr::{Curve2d, EdgeClass, HlrEdge, HlrQuality};
+pub use meshbrep::Analytic;
 pub use plane::Plane;
 pub use profile::{Curve2, Profile, ProfileFace};
+pub use sheet::{FaceFrame, FaceSurface, FlatSource, UvMap};
+pub use surface::{Continuity, FillEdge, Knitted, Ruled};
 
 use cxx::UniquePtr;
 use of_kernel_sys::ffi;
@@ -214,6 +228,8 @@ pub struct Mesh {
     pub edge_points: Vec<f32>,
     /// Edge i owns points `edge_start[i]..edge_start[i + 1]`.
     pub edge_start: Vec<u32>,
+    /// Surface texture coordinates in mm, two per position.
+    pub uvs: Vec<f32>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -225,6 +241,47 @@ pub struct MassProps {
     pub inertia: DMat3,
     pub principal_moments: DVec3,
     pub principal_axes: [DVec3; 3],
+}
+
+fn mass_props_of(m: ffi::MassProps) -> MassProps {
+    let i = &m.inertia;
+    let axes: Vec<DVec3> = m.principal_axes.iter().map(|a| dv3(*a)).collect();
+    MassProps {
+        volume: m.volume,
+        area: m.area,
+        center: dv3(m.center),
+        inertia: DMat3::from_cols_array(&[i[0], i[3], i[6], i[1], i[4], i[7], i[2], i[5], i[8]]),
+        principal_moments: dv3(m.principal_moments),
+        principal_axes: [axes[0], axes[1], axes[2]],
+    }
+}
+
+/// One face in an [`EntityReport`]. Continuity is 0 C0, 1 G1, 2 C1, 3 G2,
+/// 4 C2 or better.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct FaceReport {
+    pub valid: bool,
+    pub area: f64,
+    pub perimeter: f64,
+    pub continuity: u8,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct EdgeReport {
+    pub valid: bool,
+    pub length: f64,
+    /// The kernel's tolerance: how far the edge may be from its faces.
+    pub tolerance: f64,
+    pub continuity: u8,
+    pub degenerate: bool,
+}
+
+/// Checks of every face, edge and vertex, by index.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct EntityReport {
+    pub faces: Vec<FaceReport>,
+    pub edges: Vec<EdgeReport>,
+    pub vertex_tolerances: Vec<f64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -480,7 +537,42 @@ impl Shape {
             face_tri_start: m.face_tri_start,
             edge_points: m.edge_points,
             edge_start: m.edge_start,
+            uvs: m.uvs,
         })
+    }
+
+    /// Principal curvatures `[kmin, kmax]` (1/mm, convex positive) at every
+    /// position of [`Shape::mesh`] with the same tolerances; NaN where
+    /// undefined.
+    pub fn vertex_curvatures(&self, linear: f64, angular: f64) -> Result<Vec<[f64; 2]>> {
+        let raw = ffi::vertex_curvatures(&self.0, linear, angular)?;
+        Ok(raw.chunks_exact(2).map(|c| [c[0], c[1]]).collect())
+    }
+
+    /// The angle between the two faces along an edge, at evenly spaced
+    /// points: `(point, radians)`.
+    pub fn edge_continuity(&self, edge: u32, samples: u32) -> Result<Vec<(DVec3, f64)>> {
+        let raw = ffi::edge_continuity(&self.0, edge, samples)?;
+        Ok(raw
+            .chunks_exact(4)
+            .map(|c| (DVec3::new(c[0], c[1], c[2]), c[3]))
+            .collect())
+    }
+
+    /// Curvature along an edge at evenly spaced points: point, curvature
+    /// (1/mm) and the unit normal toward the centre (zero when straight).
+    pub fn curve_curvature(&self, edge: u32, samples: u32) -> Result<Vec<(DVec3, f64, DVec3)>> {
+        let raw = ffi::curve_curvature(&self.0, edge, samples)?;
+        Ok(raw
+            .chunks_exact(7)
+            .map(|c| {
+                (
+                    DVec3::new(c[0], c[1], c[2]),
+                    c[3],
+                    DVec3::new(c[4], c[5], c[6]),
+                )
+            })
+            .collect())
     }
 
     /// Points along an edge.
@@ -493,19 +585,64 @@ impl Shape {
     }
 
     pub fn mass_props(&self) -> Result<MassProps> {
-        let m = ffi::mass_props(&self.0)?;
-        let i = &m.inertia;
-        let axes: Vec<DVec3> = m.principal_axes.iter().map(|a| dv3(*a)).collect();
-        Ok(MassProps {
-            volume: m.volume,
-            area: m.area,
-            center: dv3(m.center),
-            inertia: DMat3::from_cols_array(&[
-                i[0], i[3], i[6], i[1], i[4], i[7], i[2], i[5], i[8],
-            ]),
-            principal_moments: dv3(m.principal_moments),
-            principal_axes: [axes[0], axes[1], axes[2]],
+        Ok(mass_props_of(ffi::mass_props(&self.0)?))
+    }
+
+    /// Area properties of faces: `area`, `center` (the centroid) and the
+    /// area inertia tensor about it (unit surface density). `volume` is 0.
+    pub fn surface_props(&self) -> Result<MassProps> {
+        Ok(mass_props_of(ffi::surface_props(&self.0)?))
+    }
+
+    /// Validity, sizes, tolerances and continuity of every sub-shape.
+    pub fn entity_report(&self) -> Result<EntityReport> {
+        let raw = ffi::entity_report(&self.0)?;
+        let (nf, ne) = (
+            self.count(Kind::Face) as usize,
+            self.count(Kind::Edge) as usize,
+        );
+        let faces = raw[..4 * nf]
+            .chunks_exact(4)
+            .map(|c| FaceReport {
+                valid: c[0] > 0.5,
+                area: c[1],
+                perimeter: c[2],
+                continuity: c[3] as u8,
+            })
+            .collect();
+        let edges = raw[4 * nf..4 * nf + 5 * ne]
+            .chunks_exact(5)
+            .map(|c| EdgeReport {
+                valid: c[0] > 0.5,
+                length: c[1],
+                tolerance: c[2],
+                continuity: c[3] as u8,
+                degenerate: c[4] > 0.5,
+            })
+            .collect();
+        let vertices = raw[4 * nf + 5 * ne..].to_vec();
+        Ok(EntityReport {
+            faces,
+            edges,
+            vertex_tolerances: vertices,
         })
+    }
+
+    /// How faces meet along each edge: 1 convex (outside corner), -1
+    /// concave (inside corner), 0 tangent, a seam or free.
+    pub fn edge_convexity(&self) -> Result<Vec<i8>> {
+        Ok(ffi::edge_convexity(&self.0)?)
+    }
+
+    /// How each edge should be drawn: 0 sharp or free, 1 a tangent edge (the
+    /// faces are G1 along it), 2 the smooth seam of a closed face.
+    pub fn edge_smoothness(&self) -> Result<Vec<u8>> {
+        Ok(ffi::edge_smoothness(&self.0)?)
+    }
+
+    /// Repair faces, wires and edges with shape healing at `precision` mm.
+    pub fn fix(&self, precision: f64) -> Result<Shape> {
+        Ok(Shape(ffi::fix_shape(&self.0, precision)?))
     }
 
     pub fn bbox(&self) -> Option<BBox> {
@@ -633,6 +770,29 @@ mod tests {
             // Outward: the normal points away from the box center.
             assert!(f.normal.dot(f.centroid - DVec3::splat(5.0)) > 0.0);
         }
+    }
+
+    #[test]
+    fn edge_convexity_tells_corners_from_tangent_edges() {
+        let count = |s: &Shape| {
+            let c = s.edge_convexity().unwrap();
+            [1, -1, 0].map(|k| c.iter().filter(|x| **x == k).count())
+        };
+        let b = Shape::make_box(20.0, 20.0, 10.0).unwrap();
+        assert_eq!(count(&b), [12, 0, 0]);
+        // A step cut from one side leaves one inside corner.
+        let tool = Shape::make_box(30.0, 10.0, 10.0)
+            .unwrap()
+            .transform(&DAffine3::from_translation(DVec3::new(-5.0, -5.0, 5.0)))
+            .unwrap()
+            .shape;
+        let step = b.boolean(BoolOp::Cut, &tool).unwrap().shape;
+        assert_eq!(count(&step), [17, 1, 0]);
+        // Filleting it leaves two tangent edges, and arcs across the ends.
+        let c = step.edge_convexity().unwrap();
+        let inside = c.iter().position(|x| *x == -1).unwrap() as u32;
+        let round = step.fillet(&[inside], 2.0).unwrap().shape;
+        assert_eq!(count(&round), [19, 0, 2]);
     }
 
     #[test]

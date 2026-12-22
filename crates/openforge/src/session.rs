@@ -6,7 +6,7 @@ use of_model::geom::{DVec2, DVec3, Kind};
 use of_model::sketch::{self as sk, Geometry, Id, Sketch, tools};
 use of_model::{
     Document, FeatureId, FeatureKind, Import, ImportFormat, Model, Ref, SketchFeature, State,
-    Units, file, materials, measure,
+    Units, file, materials,
 };
 use of_protocol::{ErrorCode, RpcError};
 use serde::Deserialize;
@@ -36,7 +36,13 @@ pub struct Session {
     assembly: Option<Box<crate::asm::AsmSession>>,
     /// The open drawing, when the document is a drawing.
     drawing: Option<Box<crate::drawing::DrawSession>>,
+    /// Recent analysis results by request and revision, so reopening an
+    /// analysis on an unchanged model is instant.
+    analyses: Vec<(String, u64, Value)>,
 }
+
+/// Analysis results kept per session.
+const ANALYSIS_CACHE: usize = 6;
 
 type R = Result<Value, RpcError>;
 
@@ -95,6 +101,7 @@ impl Session {
             editing: None,
             assembly: None,
             drawing: None,
+            analyses: Vec::new(),
         }
     }
 
@@ -124,6 +131,11 @@ impl Session {
         &mut self.model
     }
 
+    /// The part's file, once saved or opened.
+    pub(crate) fn path(&self) -> Option<&Path> {
+        self.path.as_deref()
+    }
+
     pub(crate) fn revision(&self) -> u64 {
         self.revision
     }
@@ -133,7 +145,7 @@ impl Session {
     }
 
     /// Snapshot the document before changing it.
-    fn checkpoint(&mut self) {
+    pub(crate) fn checkpoint(&mut self) {
         self.undo.push(self.model.doc.clone());
         if self.undo.len() > UNDO_LIMIT {
             self.undo.remove(0);
@@ -157,11 +169,22 @@ impl Session {
 
     /// The model the user is picking on. Previews are drawn over it but
     /// never picked, so picked references always exist in the real model.
-    fn visible(&mut self) -> State {
+    pub(crate) fn visible(&mut self) -> State {
         self.display().clone()
     }
 
-    fn snapshot(&mut self) -> Value {
+    pub(crate) fn snapshot(&mut self) -> Value {
+        let mut v = self.tree();
+        // How the scene clients already have looks now.
+        let state = self.visible();
+        v["look"] = crate::appearance::look(&self.model.doc, &state);
+        v
+    }
+
+    /// The snapshot without the look, which a scene carries itself.
+    fn tree(&mut self) -> Value {
+        // Forming tool files may have changed on disk.
+        self.model.refresh_files();
         self.model.rebuild();
         let mut v = views::snapshot(&self.model);
         v["path"] = json!(self.path);
@@ -169,12 +192,16 @@ impl Session {
         v["can_undo"] = json!(!self.undo.is_empty());
         v["can_redo"] = json!(!self.redo.is_empty());
         v["editing"] = json!(self.editing);
+        // Parts without PMI pay nothing for it.
+        if !self.model.doc.pmi.is_empty() {
+            v["pmi"] = self.pmi_state();
+        }
         v
     }
 
     /// Snapshot plus the scene to draw.
     fn full(&mut self) -> R {
-        let mut v = self.snapshot();
+        let mut v = self.tree();
         let doc = self.model.doc.clone();
         let state = self.display().clone();
         v["scene"] = views::scene(&doc, &state).map_err(fail)?;
@@ -240,6 +267,9 @@ impl Session {
     /// Methods an open assembly answers; the rest stay with parts.
     fn for_assembly(method: &str) -> bool {
         method.starts_with("asm.")
+            || method.starts_with("display.")
+            || method.starts_with("appearance.")
+            || matches!(method, "publish.pdf" | "publish.preview")
             || matches!(
                 method,
                 "doc.info"
@@ -259,10 +289,16 @@ impl Session {
             method,
             "core.info"
                 | "materials.list"
+                | "materials.save_library"
+                | "appearance.library"
                 | "units.parse"
                 | "hole.sizes"
                 | "hole.dims"
                 | "assistant.tools"
+                | "publish.templates"
+                | "publish.template.read"
+                | "publish.image.read"
+                | "publish.template.save"
         )
     }
 
@@ -297,11 +333,15 @@ impl Session {
                     .to_string();
                 p.path.with_file_name(format!("{stem} parts"))
             });
-            let asm = of_assembly::exchange::import_step(&p.path, &folder).map_err(fail)?;
+            let (asm, colors) =
+                of_assembly::exchange::import_step(&p.path, &folder).map_err(fail)?;
             *self = Session::new();
             self.assembly = Some(Box::new(crate::asm::AsmSession::from_assembly(asm)));
             let mut v = self.assembly.as_mut().unwrap().full()?;
             v["folder"] = json!(folder);
+            if colors != Default::default() {
+                v["color_import"] = json!(colors);
+            }
             v["revision"] = json!(self.revision);
             v["generation"] = json!(self.generation);
             return Ok(v);
@@ -428,6 +468,18 @@ impl Session {
     fn handle_inner(&mut self, method: &str, params: Value) -> R {
         if method.starts_with("draft.") {
             return self.draft_request(method, params);
+        }
+        if method.starts_with("pmi.") {
+            return self.pmi_request(method, params);
+        }
+        if method.starts_with("publish.") {
+            return self.publish_request(method, params);
+        }
+        if method.starts_with("appearance.") {
+            return self.appearance_request(method, params);
+        }
+        if method.starts_with("display.") {
+            return self.display_request(method, params);
         }
         match method {
             "assistant.tools" => Ok(crate::tools::assistant_catalog()),
@@ -746,12 +798,16 @@ impl Session {
                     "mirror_components".into(),
                     "interference_detection".into(),
                     "exploded_views".into(),
+                    "appearances".into(),
+                    "display_settings".into(),
                     "assembly_bom".into(),
                     "hardware_library".into(),
                     "step_assembly_structure".into(),
                     "part_v4_read".into(),
                     "part_v5_read".into(),
                     "drawings".into(),
+                    "sheet_metal".into(),
+                    "flat_pattern_dxf".into(),
                 ],
             })),
             "body.display" => {
@@ -799,11 +855,17 @@ impl Session {
                 } else {
                     (&mut self.redo, &mut self.undo)
                 };
-                let Some(doc) = from.pop() else {
+                let Some(mut doc) = from.pop() else {
                     return self.full();
                 };
                 to.push(self.model.doc.clone());
                 self.dirty = true;
+                if self.editing.is_none()
+                    && crate::appearance::only_display_differs(&mut self.model.doc, &mut doc)
+                {
+                    self.model.doc = doc;
+                    return Ok(self.snapshot());
+                }
                 self.replace_doc(doc);
                 self.full()
             }
@@ -819,19 +881,55 @@ impl Session {
             }
             "doc.set_material" => {
                 let p: SetMaterial = args(params)?;
-                let m = match (p.name, p.density) {
-                    (None, _) => None,
-                    (Some(n), Some(d)) => Some(materials::Material {
+                let m = match (p.material, p.name, p.density) {
+                    (Some(m), _, _) => {
+                        m.validate().map_err(RpcError::params)?;
+                        Some(m)
+                    }
+                    (None, None, _) => None,
+                    (None, Some(n), Some(d)) => Some(materials::Material {
                         name: n,
                         density: d,
+                        ..Default::default()
                     }),
-                    (Some(n), None) => Some(
+                    (None, Some(n), None) => Some(
                         materials::by_name(&n)
                             .ok_or_else(|| RpcError::params(format!("unknown material {n}")))?,
                     ),
                 };
                 self.checkpoint();
                 self.model.doc.material = m;
+                Ok(self.snapshot())
+            }
+            "doc.cut_list" => {
+                self.model.rebuild();
+                let list =
+                    of_model::weldment::cutlist::cut_list(&self.model.doc, self.model.state())
+                        .map_err(fail)?;
+                Ok(
+                    json!({ "settings": self.model.doc.cut_list, "items": list.items, "welds": list.welds }),
+                )
+            }
+            "doc.cut_list.set" => {
+                let p: SetCutList = args(params)?;
+                for id in p
+                    .settings
+                    .groups
+                    .iter()
+                    .flatten()
+                    .chain(&p.settings.excluded)
+                    .chain(p.settings.overrides.keys())
+                    .chain(p.settings.sub_weldments.iter().flat_map(|s| &s.bodies))
+                {
+                    if self.model.state().solid(id).is_err() {
+                        return Err(RpcError::coded(
+                            ErrorCode::UnknownRef,
+                            format!("no body {}", id.0),
+                        ));
+                    }
+                }
+                self.checkpoint();
+                self.model.doc.cut_list = p.settings;
                 Ok(self.snapshot())
             }
             "doc.properties.set" => {
@@ -1140,25 +1238,186 @@ impl Session {
                 }
             }
             "measure" => {
-                let p: Measure = args(params)?;
+                let p: crate::evaluate::MeasureParams = args(params)?;
                 let state = self.visible();
                 Ok(json!(
-                    measure::measure(&state, &p.refs)
+                    of_model::evaluate::measure(&state, &p.refs, &p.options)
                         .map_err(|e| RpcError::coded(ErrorCode::UnknownRef, e))?
                 ))
             }
+            "section_properties" => {
+                let p: crate::evaluate::SectionParams = args(params)?;
+                self.model.rebuild();
+                crate::evaluate::section(&self.model, &p).map_err(fail)
+            }
+            "sensor.add" => {
+                let p: crate::evaluate::AddSensor = args(params)?;
+                let id = self
+                    .model
+                    .doc
+                    .sensors
+                    .iter()
+                    .map(|s| s.id)
+                    .max()
+                    .unwrap_or(0)
+                    + 1;
+                let sensor = of_model::sensors::Sensor {
+                    id,
+                    name: p.name.unwrap_or_else(|| format!("Sensor{id}")),
+                    kind: p.sensor,
+                    limit: p.limit,
+                    enabled: true,
+                };
+                if let Some(l) = &sensor.limit {
+                    l.validate().map_err(RpcError::params)?;
+                }
+                self.checkpoint();
+                self.model.doc.sensors.push(sensor);
+                let mut v = self.snapshot();
+                v["created"] = json!(id);
+                Ok(v)
+            }
+            "sensor.update" => {
+                let p: crate::evaluate::UpdateSensor = args(params)?;
+                let mut doc = self.model.doc.clone();
+                let s = doc
+                    .sensors
+                    .iter_mut()
+                    .find(|s| s.id == p.id)
+                    .ok_or_else(|| RpcError::params(format!("no sensor {}", p.id)))?;
+                if let Some(n) = p.name {
+                    s.name = n;
+                }
+                if let Some(l) = p.limit {
+                    s.limit = l;
+                }
+                if let Some(e) = p.enabled {
+                    s.enabled = e;
+                }
+                doc.validate().map_err(RpcError::params)?;
+                self.checkpoint();
+                self.model.doc = doc;
+                Ok(self.snapshot())
+            }
+            "sensor.delete" => {
+                let p: crate::evaluate::SensorRef = args(params)?;
+                if !self.model.doc.sensors.iter().any(|s| s.id == p.id) {
+                    return Err(RpcError::params(format!("no sensor {}", p.id)));
+                }
+                self.checkpoint();
+                self.model.doc.sensors.retain(|s| s.id != p.id);
+                Ok(self.snapshot())
+            }
+            "doc.mass_override" => {
+                let p: crate::evaluate::SetMassOverride = args(params)?;
+                if let Some(o) = &p.value {
+                    o.validate().map_err(RpcError::params)?;
+                }
+                self.checkpoint();
+                self.model.doc.mass_override = p.value;
+                Ok(self.snapshot())
+            }
+            "doc.set_body_material" => {
+                let p: crate::evaluate::SetBodyMaterial = args(params)?;
+                self.model.rebuild();
+                if self.model.state().any_body(&p.body).is_err() {
+                    return Err(RpcError::coded(ErrorCode::UnknownBody, "no such body"));
+                }
+                if let Some(m) = &p.material {
+                    m.validate().map_err(RpcError::params)?;
+                }
+                self.checkpoint();
+                match p.material {
+                    Some(m) => self.model.doc.body_materials.insert(p.body, m),
+                    None => self.model.doc.body_materials.remove(&p.body),
+                };
+                Ok(self.snapshot())
+            }
+            "doc.check" => {
+                let p: crate::evaluate::CheckParams = args(params)?;
+                self.model.rebuild();
+                crate::evaluate::check(&self.model, &p).map_err(fail)
+            }
+            "doc.geometry_analysis" => {
+                let p: crate::evaluate::GeometryParams = args(params)?;
+                self.model.rebuild();
+                crate::evaluate::geometry(&self.model, &p).map_err(fail)
+            }
+            "doc.statistics" => {
+                let p: crate::evaluate::StatisticsParams = args(params)?;
+                if p.rebuild {
+                    self.model.rebuild_all();
+                } else {
+                    self.model.rebuild();
+                }
+                Ok(crate::evaluate::statistics(&self.model))
+            }
+            "doc.compare" => {
+                let p: crate::evaluate::CompareParams = args(params)?;
+                self.model.rebuild();
+                crate::evaluate::compare(&self.model, &p).map_err(fail)
+            }
+            "weldment.profiles" => {
+                use of_model::weldment::{Family, profiles};
+                let p: WeldmentProfiles = args(params)?;
+                match (p.family, p.size) {
+                    (Some(family), Some(size)) => {
+                        let s = profiles::section(family, &size).map_err(fail)?;
+                        let (area, centroid, ixx, iyy) = profiles::properties(&s);
+                        let outline: Vec<[f64; 2]> = profiles::outline_points(&s)
+                            .into_iter()
+                            .map(|q| q.to_array())
+                            .collect();
+                        Ok(json!({
+                            "family": family, "size": size, "width": s.size.x, "height": s.size.y,
+                            "wall": s.wall, "area": area, "centroid": centroid.to_array(),
+                            "ixx": ixx, "iyy": iyy, "outline": outline,
+                        }))
+                    }
+                    (Some(_), None) | (None, Some(_)) => {
+                        Err(RpcError::params("give both family and size, or neither"))
+                    }
+                    (None, None) => Ok(json!({
+                        "families": Family::ALL.iter().map(|f| json!({
+                            "family": f, "label": f.label(), "standard": f.standard(),
+                            "sizes": profiles::sizes(*f),
+                        })).collect::<Vec<_>>(),
+                    })),
+                }
+            }
+            "sheet_metal.gauges" => {
+                let p: SheetMetalGauges = args(params)?;
+                let gauges = match &p.table {
+                    Some(t) => json!(of_model::sheet_tables::gauge_table(t).map_err(fail)?),
+                    None => Value::Null,
+                };
+                Ok(json!({
+                    "tables": of_model::sheet_tables::built_in_gauge_tables(),
+                    "gauges": gauges,
+                }))
+            }
+            "doc.sheet_metal" => {
+                let p: SheetMetalInfo = args(params)?;
+                self.model.rebuild();
+                Ok(crate::sheet::info(&self.model, p.outline))
+            }
             "mass_properties" => {
-                let state = self.model.state().clone();
-                Ok(json!(
-                    measure::mass_properties(&self.model.doc, &state).map_err(fail)?
-                ))
+                let p: crate::evaluate::MassParams = args(params)?;
+                self.model.rebuild();
+                crate::evaluate::mass(&self.model, &p).map_err(fail)
             }
             "export" => {
                 let p: Export = args(params)?;
-                let format = p
-                    .format
-                    .or_else(|| of_io::ExportFormat::from_path(&p.path))
-                    .ok_or_else(|| RpcError::params("export as .step, .iges or .stl"))?;
+                let flat = p
+                    .path
+                    .extension()
+                    .is_some_and(|e| e.eq_ignore_ascii_case("dxf"));
+                let format = p.format.or_else(|| of_io::ExportFormat::from_path(&p.path));
+                if format.is_none() && !flat {
+                    return Err(RpcError::params(
+                        "export as .step, .iges, .stl, .gltf, .glb, .obj or .3mf, or a flat pattern as .dxf",
+                    ));
+                }
                 let export_model;
                 let model = if let Some(configuration) = p.configuration {
                     let mut doc = self.model.doc.clone();
@@ -1178,31 +1437,164 @@ impl Session {
                         "resolve feature errors before exporting this configuration",
                     ));
                 }
-                let body = model
-                    .state()
-                    .body
-                    .as_ref()
-                    .ok_or_else(|| fail("there's nothing to export"))?;
-                of_io::export(&body.shape, &p.path, format).map_err(fail)?;
+                let Some(format) = format else {
+                    // A part's .dxf is its flat patterns.
+                    let files = crate::sheet::export_dxf(model, &p).map_err(fail)?;
+                    return Ok(json!({ "path": p.path, "files": files }));
+                };
+                if let Some(tolerance) = format.scene_tolerance() {
+                    let export = crate::visual_export::part(model, &p.path, format, tolerance)?;
+                    return export.write(&p.path, format);
+                }
+                let state = model.state();
+                let meshes: Vec<&of_model::mesh::TriMesh> =
+                    state.meshes.iter().map(|m| &*m.mesh).collect();
+                let body = state.everything();
+                if body.is_none() && meshes.is_empty() {
+                    return Err(fail("there's nothing to export"));
+                }
+                let colors = of_model::colors::face_colors(&model.doc, state);
+                if p.pmi
+                    && matches!(format, of_io::ExportFormat::Step)
+                    && (!model.doc.pmi.annotations.is_empty()
+                        || !model.doc.display.views3d.is_empty())
+                    && let Some(body) = body
+                {
+                    let out = of_model::pmi::step::to_step(&model.doc.pmi, state, model.doc.units);
+                    let views = of_model::pmi::step::views_to_step(
+                        &model.doc.display.views3d,
+                        &model.doc.pmi,
+                        &out,
+                    );
+                    let name = p
+                        .path
+                        .file_stem()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or("Part");
+                    let path = p
+                        .path
+                        .to_str()
+                        .ok_or_else(|| fail("the file path isn't valid UTF-8"))?;
+                    of_model::geom::write_step_pmi(
+                        &body.shape,
+                        name,
+                        &out.items,
+                        &views,
+                        &colors,
+                        path,
+                    )
+                    .map_err(|e| fail(e.0))?;
+                    return Ok(json!({
+                        "path": p.path,
+                        "pmi": {
+                            "written": out.written.len(),
+                            "skipped": out.skipped,
+                            "views": views.len(),
+                        },
+                    }));
+                }
+                of_io::export_all(body.map(|b| &b.shape), &meshes, &p.path, format, &colors)
+                    .map_err(fail)?;
                 Ok(json!({ "path": p.path }))
             }
+            "doc.analysis" => {
+                let key = params.to_string();
+                let revision = self.revision;
+                if let Some((_, _, v)) = self
+                    .analyses
+                    .iter()
+                    .find(|(k, r, _)| *k == key && *r == revision)
+                {
+                    return Ok(v.clone());
+                }
+                let p: crate::surfacing::AnalysisParams = args(params)?;
+                self.model.rebuild();
+                let v = crate::surfacing::analysis(&self.model, &p).map_err(fail)?;
+                self.analyses.retain(|(_, r, _)| *r == revision);
+                if self.analyses.len() >= ANALYSIS_CACHE {
+                    self.analyses.remove(0);
+                }
+                self.analyses.push((key, revision, v.clone()));
+                Ok(v)
+            }
+            "bodies.save" => {
+                let p: crate::surfacing::SaveBodies = args(params)?;
+                self.model.rebuild();
+                crate::surfacing::save_bodies(&self.model, self.path.as_deref(), &p).map_err(fail)
+            }
+            "part.mirror" => {
+                let p: crate::surfacing::MirrorPart = args(params)?;
+                crate::surfacing::mirror_part(self.path.as_deref(), &p).map_err(fail)
+            }
             "import" => {
-                let p: FilePath = args(params)?;
+                let p: ImportFile = args(params)?;
                 let data = of_io::read_import(&p.path).map_err(fail)?;
                 let format = match data.kind {
                     of_io::ImportKind::Step => ImportFormat::Step,
                     of_io::ImportKind::Iges => ImportFormat::Iges,
+                    of_io::ImportKind::Stl => ImportFormat::Stl,
+                    of_io::ImportKind::Obj => ImportFormat::Obj,
+                    of_io::ImportKind::Off => ImportFormat::Off,
+                    of_io::ImportKind::Ply => ImportFormat::Ply,
+                    of_io::ImportKind::ThreeMf => ImportFormat::ThreeMf,
+                    of_io::ImportKind::Amf => ImportFormat::Amf,
+                    of_io::ImportKind::Points => ImportFormat::Points,
                 };
                 self.checkpoint();
                 let id = self.model.doc.add(FeatureKind::Import(Import {
                     format,
                     source: data.source.clone(),
                     data: data.data,
+                    mesh: p.mesh,
                 }));
                 self.model.doc.feature_mut(id).unwrap().name = data.source;
                 self.model.invalidate(id);
+                // Semantic PMI comes in on the imported faces.
+                let mut report = Value::Null;
+                if p.pmi && format == ImportFormat::Step {
+                    self.model.rebuild();
+                    let read = match (self.model.state().everything(), p.path.to_str()) {
+                        (Some(body), Some(path)) => {
+                            of_model::geom::read_step_pmi(path, &body.shape).map_err(|e| e.0)
+                        }
+                        _ => Ok(of_model::geom::StepPmiFile::default()),
+                    };
+                    match read {
+                        Ok(file) if !file.items.is_empty() || !file.views.is_empty() => {
+                            let mut pmi = self.model.doc.pmi.clone();
+                            let got = of_model::pmi::step::from_step(
+                                &file.items,
+                                self.model.state(),
+                                &mut pmi,
+                            );
+                            if !got.added.is_empty() {
+                                self.model.doc.pmi = pmi;
+                            }
+                            let views = of_model::pmi::step::views_from_step(
+                                &file.views,
+                                &got,
+                                &mut self.model.doc.display,
+                            );
+                            report = json!({
+                                "added": got.added.len(),
+                                "features": got.features.len(),
+                                "views": views.len(),
+                                "skipped": got.skipped,
+                            });
+                        }
+                        Ok(_) => {}
+                        Err(e) => report = json!({ "added": 0, "error": e }),
+                    }
+                }
+                let colors = self.import_colors(id, format, &p.path);
                 let mut v = self.full()?;
                 v["id"] = json!(id);
+                if !colors.is_null() {
+                    v["color_import"] = colors;
+                }
+                if !report.is_null() {
+                    v["pmi_import"] = report;
+                }
                 Ok(v)
             }
             "hole.sizes" => {
@@ -1216,11 +1608,12 @@ impl Session {
                 Ok(json!({ "diameter": d.diameter, "cbore": d.cbore, "csink": d.csink }))
             }
             "materials.list" => {
-                let list: Vec<Value> = materials::LIBRARY
-                    .iter()
-                    .map(|(n, d)| json!({ "name": n, "density": d }))
-                    .collect();
-                Ok(json!(list))
+                let p: crate::evaluate::ListMaterials = args(params)?;
+                Ok(crate::evaluate::list_materials(&p))
+            }
+            "materials.save_library" => {
+                let p: crate::evaluate::SaveLibrary = args(params)?;
+                crate::evaluate::save_library(&p).map_err(fail)
             }
             "units.parse" => {
                 #[derive(Deserialize)]
@@ -1242,6 +1635,25 @@ impl Session {
                 RpcError::METHOD_NOT_FOUND,
                 format!("unknown method {method}"),
             )),
+        }
+    }
+
+    /// Turn the colours of a file just imported as `id` into appearance
+    /// assignments; null when it has none.
+    fn import_colors(&mut self, id: FeatureId, format: ImportFormat, path: &Path) -> Value {
+        if !matches!(format, ImportFormat::Step | ImportFormat::Iges) {
+            return Value::Null;
+        }
+        self.model.rebuild();
+        match crate::exchange_colors::read(self.model.state(), id, format, path) {
+            Ok(None) => Value::Null,
+            Ok(Some((assignments, report))) => {
+                for a in assignments {
+                    self.model.doc.appearances.assign(a.target, a.appearance);
+                }
+                json!(report)
+            }
+            Err(e) => json!({ "error": e }),
         }
     }
 
@@ -1447,7 +1859,7 @@ impl Session {
     /// assistants that can't click on geometry.
     fn topology(&mut self) -> R {
         let state = self.visible();
-        let Some(body) = &state.body else {
+        let Some(body) = state.everything() else {
             return Ok(json!({ "faces": [], "edges": [] }));
         };
         let r3 = |v: of_model::geom::DVec3| [round(v.x), round(v.y), round(v.z)];

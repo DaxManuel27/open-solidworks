@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
-import type { CallResult, OpenForgeApi } from './api'
+import type { CallResult, CoreProgress, OpenForgeApi } from './api'
 import type { AssistantEvent } from '../shared/assistant'
 
 // The renderer's only door to the outside world.
@@ -57,6 +57,15 @@ const api: OpenForgeApi = {
     ipcRenderer.on('menu', listener)
     return () => ipcRenderer.removeListener('menu', listener)
   },
+  onProgress: (handler) => {
+    const listener = (_e: IpcRendererEvent, progress: CoreProgress) => handler(progress)
+    ipcRenderer.on('core:progress', listener)
+    return () => ipcRenderer.removeListener('core:progress', listener)
+  },
+  openRender: (job) => ipcRenderer.invoke('render:open', job) as Promise<void>,
+  saveRecording: (video, name) =>
+    ipcRenderer.invoke('recording:save', video, name) as Promise<string | null>,
+  cancelCore: () => ipcRenderer.send('core:cancel'),
   onCoreCrashed: (handler) => {
     const listener = () => handler()
     ipcRenderer.on('core:crashed', listener)

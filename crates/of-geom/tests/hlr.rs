@@ -178,3 +178,41 @@ fn cylinder_seams_facing_the_viewer_are_not_drawn() {
             .all(|e| matches!(e.curve, Curve2d::Line(..)))
     );
 }
+
+/// The flags the viewport hides tangent edges by, which match the smooth
+/// edges exact hidden-line removal finds.
+#[test]
+fn edge_smoothness_finds_tangent_edges_and_seams() {
+    let shape = plate();
+    let count = |s: &Shape, kind: u8| {
+        let flags = s.edge_smoothness().unwrap();
+        assert_eq!(flags.len(), s.count(Kind::Edge) as usize);
+        flags.iter().filter(|f| **f == kind).count()
+    };
+    // Only the hole's seam is smooth.
+    assert_eq!((count(&shape, 1), count(&shape, 2)), (0, 1));
+    let block = Shape::make_box(40.0, 20.0, 10.0).unwrap();
+    let round = block.fillet(&[0], 2.0).unwrap().shape;
+    // A fillet joins its two neighbours along two tangent edges.
+    assert_eq!((count(&round, 1), count(&round, 2)), (2, 0));
+    // From an oblique direction, where no outline covers an edge.
+    let oblique = Plane::new(
+        DVec3::ZERO,
+        DVec3::new(1.0, -1.0, 0.0),
+        DVec3::new(1.0, 1.0, 1.0),
+    );
+    let smooth: std::collections::BTreeSet<u32> = round
+        .hidden_lines(&oblique, HlrQuality::Exact, true, 0.01)
+        .unwrap()
+        .iter()
+        .filter(|e| e.class == EdgeClass::Smooth)
+        .filter_map(|e| e.source)
+        .collect();
+    let flagged = round.edge_smoothness().unwrap();
+    let flagged = (0..).zip(flagged).filter(|(_, f)| *f == 1).map(|(i, _)| i);
+    assert_eq!(smooth, flagged.collect());
+    // A plain box and a free sheet have none.
+    assert!(block.edge_smoothness().unwrap().iter().all(|f| *f == 0));
+    let sheet = Shape::plane_face(&Plane::new(DVec3::ZERO, DVec3::X, DVec3::Z)).unwrap();
+    assert!(sheet.edge_smoothness().unwrap().iter().all(|f| *f == 0));
+}

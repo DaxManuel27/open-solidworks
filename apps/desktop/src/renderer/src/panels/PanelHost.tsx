@@ -3,12 +3,87 @@ import { SpatialPanel } from './spatial'
 import { DomePanel } from './dome'
 import { FaceFilletPanel } from './face-fillet'
 import { RibPanel } from './rib'
+import { CutListPanel } from './weldment/cutlist'
+import { EndCapPanel, TrimExtendPanel, WeldBeadPanel, WeldGussetPanel } from './weldment/details'
+import { StructuralMemberPanel } from './weldment/members'
+import {
+  BaseFlangePanel,
+  EdgeFlangePanel,
+  HemPanel,
+  LoftedBendPanel,
+  MiterFlangePanel,
+  SweptFlangePanel,
+} from './sheet-metal/flanges'
+import {
+  ConvertPanel,
+  CrossBreakPanel,
+  FoldPanel,
+  InsertBendsPanel,
+  JogPanel,
+  NormalCutPanel,
+  RipPanel,
+  SketchedBendPanel,
+  UnfoldPanel,
+} from './sheet-metal/bends'
+import {
+  BendNotchPanel,
+  BreakCornerPanel,
+  ClosedCornerPanel,
+  CornerReliefPanel,
+  WeldedCornerPanel,
+} from './sheet-metal/corners'
+import {
+  FlatPatternPanel,
+  FormToolPanel,
+  FormingToolPanel,
+  GussetPanel,
+  TabAndSlotPanel,
+} from './sheet-metal/details'
 import { WrapPanel } from './wrap'
+import { LightsPanel } from './lights'
+import { ScenePanel } from './scene'
+import { FeatureFormPanel } from './schema'
+import {
+  AsmDefeaturePanel,
+  ComparePanel,
+  DeviationPanel,
+  DraftAnalysisPanel,
+  MirrorPartPanel,
+  ProjectedAreaPanel,
+  SaveBodiesPanel,
+  UndercutPanel,
+} from './analysis'
+import {
+  CombsPanel,
+  CurvaturePanel,
+  EdgeContinuityPanel,
+  SymmetryPanel,
+  ThicknessPanel,
+  ZebraPanel,
+} from './quality'
+import {
+  CheckPanel,
+  CompareDocumentsPanel,
+  GeometryAnalysisPanel,
+  PerformancePanel,
+  SectionPropertiesPanel,
+  SensorsPanel,
+} from './evaluate'
+import { AutoTolerancePanel, PairTolerancesPanel, StackupPanel, ToleranceStatusPanel } from './mbd'
+import { AnnotationPanel, type AnnotationType, AnnotationViewPanel, PmiSettingsPanel } from './pmi'
+import { PdfTemplatePanel, Publish3dPdfPanel } from './publish'
 import { AdvancedDressupPanel, BoundaryPanel, CurvePanel, SweepLoftPanel } from './advanced'
 import { ConfigurationsPanel } from './configurations'
 import { EquationsPanel } from './equations'
 import { BodiesPanel } from './bodies'
+import { AppearancePanel } from '../display/AppearancePanel'
+import { DecalPanel } from '../display/DecalPanel'
+import { ModelBreakPanel, ModelSectionPanel } from './section'
+import { RecordPanel, RenderPanel, SolarPanel } from './render'
 import type { Panel } from '../store'
+import { CamerasPanel } from '../views/Cameras'
+import { SnapshotsPanel } from '../views/Snapshots'
+import { WalkThroughPanel } from '../views/WalkThrough'
 import {
   ChamferPanel,
   CircularPatternPanel,
@@ -152,6 +227,10 @@ export function PanelHost({ panel }: { panel: Panel }) {
       return <InterferencePanel key={key} />
     case 'clearance':
       return <ClearancePanel key={key} />
+    case 'pair_tolerances':
+      return <PairTolerancesPanel key={key} />
+    case 'stackup':
+      return <StackupPanel key={key} />
     case 'bom':
       return <BomPanel key={key} />
     case 'component_properties':
@@ -172,6 +251,150 @@ export function PanelHost({ panel }: { panel: Panel }) {
       return <FaceFilletPanel key={key} panel={panel} />
     case 'rib':
       return <RibPanel key={key} panel={panel} />
+    case 'structural_member':
+      return <StructuralMemberPanel key={key} panel={panel} />
+    case 'trim_extend':
+      return <TrimExtendPanel key={key} panel={panel} />
+    case 'end_cap':
+      return <EndCapPanel key={key} panel={panel} />
+    case 'weld_gusset':
+      return <WeldGussetPanel key={key} panel={panel} />
+    case 'weld_bead':
+      return <WeldBeadPanel key={key} panel={panel} />
+    case 'cut_list':
+      return <CutListPanel key={key} />
+    case 'base_flange':
+      return <BaseFlangePanel key={key} panel={panel} />
+    case 'edge_flange':
+      return <EdgeFlangePanel key={key} panel={panel} />
+    case 'miter_flange':
+      return <MiterFlangePanel key={key} panel={panel} />
+    case 'hem':
+      return <HemPanel key={key} panel={panel} />
+    case 'jog':
+      return <JogPanel key={key} panel={panel} />
+    case 'sketched_bend':
+      return <SketchedBendPanel key={key} panel={panel} />
+    case 'swept_flange':
+      return <SweptFlangePanel key={key} panel={panel} />
+    case 'lofted_bend':
+      return <LoftedBendPanel key={key} panel={panel} />
+    case 'cross_break':
+      return <CrossBreakPanel key={key} panel={panel} />
+    case 'insert_bends':
+      return <InsertBendsPanel key={key} panel={panel} />
+    case 'convert_to_sheet_metal':
+      return <ConvertPanel key={key} panel={panel} />
+    case 'rip':
+      return <RipPanel key={key} panel={panel} />
+    case 'unfold':
+      return <UnfoldPanel key={key} panel={panel} />
+    case 'fold':
+      return <FoldPanel key={key} panel={panel} />
+    case 'normal_cut':
+      return <NormalCutPanel key={key} panel={panel} />
+    case 'corner_relief':
+      return <CornerReliefPanel key={key} panel={panel} />
+    case 'closed_corner':
+      return <ClosedCornerPanel key={key} panel={panel} />
+    case 'welded_corner':
+      return <WeldedCornerPanel key={key} panel={panel} />
+    case 'break_corner':
+      return <BreakCornerPanel key={key} panel={panel} />
+    case 'bend_notch':
+      return <BendNotchPanel key={key} panel={panel} />
+    case 'tab_and_slot':
+      return <TabAndSlotPanel key={key} panel={panel} />
+    case 'sheet_metal_gusset':
+      return <GussetPanel key={key} panel={panel} />
+    case 'form_tool':
+      return <FormToolPanel key={key} panel={panel} />
+    case 'forming_tool':
+      return <FormingToolPanel key={key} panel={panel} />
+    case 'flat_pattern':
+      return <FlatPatternPanel key={key} panel={panel} />
+    case 'feature_form':
+      return <FeatureFormPanel key={key} panel={panel} />
+    case 'cameras':
+      return <CamerasPanel key={key} />
+    case 'snapshots':
+      return <SnapshotsPanel key={key} />
+    case 'walk_through':
+      return <WalkThroughPanel key={key} />
+    case 'draft_analysis':
+      return <DraftAnalysisPanel key={key} />
+    case 'curvature_analysis':
+      return <CurvaturePanel key={key} />
+    case 'zebra_stripes':
+      return <ZebraPanel key={key} />
+    case 'thickness_analysis':
+      return <ThicknessPanel key={key} />
+    case 'edge_continuity':
+      return <EdgeContinuityPanel key={key} />
+    case 'curvature_combs':
+      return <CombsPanel key={key} />
+    case 'symmetry_check':
+      return <SymmetryPanel key={key} />
+    case 'section_properties':
+      return <SectionPropertiesPanel key={key} />
+    case 'model_section':
+      return <ModelSectionPanel key={key} />
+    case 'model_break':
+      return <ModelBreakPanel key={key} />
+    case 'sensors':
+      return <SensorsPanel key={key} />
+    case 'performance':
+      return <PerformancePanel key={key} />
+    case 'check_entity':
+      return <CheckPanel key={key} />
+    case 'geometry_analysis':
+      return <GeometryAnalysisPanel key={key} />
+    case 'compare_documents':
+      return <CompareDocumentsPanel key={key} />
+    case 'annotation':
+      return (
+        <AnnotationPanel
+          key={key}
+          variant={(panel.variant ?? 'note') as AnnotationType}
+          editing={panel.pmi}
+        />
+      )
+    case 'pmi_settings':
+      return <PmiSettingsPanel key={key} />
+    case 'auto_tolerance':
+      return <AutoTolerancePanel key={key} />
+    case 'tolerance_status':
+      return <ToleranceStatusPanel key={key} />
+    case 'annotation_view':
+      return <AnnotationViewPanel key={key} />
+    case 'publish_3d_pdf':
+      return <Publish3dPdfPanel key={key} />
+    case 'render':
+      return <RenderPanel key={key} />
+    case 'record_video':
+      return <RecordPanel key={key} />
+    case 'solar_access':
+      return <SolarPanel key={key} />
+    case 'pdf_template':
+      return <PdfTemplatePanel key={key} />
+    case 'appearance':
+      return <AppearancePanel key={key} />
+    case 'decal':
+      return <DecalPanel key={key} variant={panel.variant} />
+    case 'undercut_analysis':
+      return <UndercutPanel key={key} />
+    case 'deviation_analysis':
+      return <DeviationPanel key={key} />
+    case 'compare_bodies':
+      return <ComparePanel key={key} />
+    case 'projected_area':
+      return <ProjectedAreaPanel key={key} />
+    case 'save_bodies':
+      return <SaveBodiesPanel key={key} />
+    case 'mirror_part':
+      return <MirrorPartPanel key={key} />
+    case 'asm_defeature':
+      return <AsmDefeaturePanel key={key} />
     case 'wrap':
       return <WrapPanel key={key} panel={panel} />
     case 'cosmetic_thread':
@@ -238,6 +461,10 @@ export function PanelHost({ panel }: { panel: Panel }) {
       return <MaterialPanel key={key} />
     case 'units':
       return <UnitsPanel key={key} />
+    case 'scene':
+      return <ScenePanel key={key} />
+    case 'lights':
+      return <LightsPanel key={key} />
     case 'export':
       return <ExportPanel key={key} />
   }

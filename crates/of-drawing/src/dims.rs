@@ -7,6 +7,8 @@ use of_model::geom::{DVec2, DVec3};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+pub use of_model::pmi::{FitDisplay, Tolerance};
+
 use crate::document::ViewRef;
 use crate::graphics::{Graphics, HAlign, LineStyle, Owner, P2, Pen, Prim};
 use crate::locate::Geo;
@@ -122,53 +124,16 @@ pub enum DimKind {
         view: u32,
         key: String,
     },
+    /// A part's 3D annotation (PMI) shown in a view, with its tolerance;
+    /// it follows the model and the annotation as they change.
+    Pmi {
+        view: u32,
+        annotation: u32,
+    },
 }
 
 fn spacing() -> f64 {
     8.0
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum FitDisplay {
-    /// `⌀20 H7/g6`.
-    #[default]
-    Classes,
-    /// `⌀20 H7/g6` with the limit deviations.
-    ClassesWithTolerance,
-    /// Only the limit deviations.
-    ToleranceOnly,
-}
-
-/// Tolerance of a dimension; values in mm (or degrees for angles).
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case", tag = "type")]
-pub enum Tolerance {
-    #[default]
-    None,
-    /// Theoretically exact: the value in a box.
-    Basic,
-    /// `+plus` over `-minus` beside the value.
-    Bilateral { plus: f64, minus: f64 },
-    /// Upper and lower limits instead of the value.
-    Limit { plus: f64, minus: f64 },
-    /// `±value`.
-    Symmetric { value: f64 },
-    /// `MIN` after the value.
-    Min,
-    /// `MAX` after the value.
-    Max,
-    /// ISO 286 classes; a hole class, a shaft class or both.
-    Fit {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        hole: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        shaft: Option<String>,
-        #[serde(default)]
-        display: FitDisplay,
-    },
-    /// Covered by the general tolerance table.
-    General,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
@@ -258,7 +223,7 @@ impl Dimension {
             DimKind::Baseline { base, points, .. } => std::iter::once(base).chain(points).collect(),
             DimKind::Chain { points, .. } => points.iter().collect(),
             DimKind::AngularRunning { base, lines } => std::iter::once(base).chain(lines).collect(),
-            DimKind::Model { view, .. } => return vec![*view],
+            DimKind::Model { view, .. } | DimKind::Pmi { view, .. } => return vec![*view],
         };
         let mut v: Vec<u32> = picks.iter().map(|p| p.target.view).collect();
         v.dedup();
@@ -346,6 +311,7 @@ pub fn point_of(g: &Geo, w: Which) -> DVec3 {
 
 /// The text of a value with tolerance, prefix and suffix: main line and an
 /// optional stacked pair (upper, lower) set beside it.
+#[derive(Debug, Clone, Default)]
 pub struct ValueText {
     pub main: String,
     pub stack: Option<(String, String)>,

@@ -101,6 +101,19 @@ pub struct FilePath {
 }
 
 #[derive(Deserialize, JsonSchema)]
+pub struct ImportFile {
+    pub path: PathBuf,
+    /// For meshes and point clouds: graphics body, surface or solid, the
+    /// units scale and the facet limit.
+    #[serde(default)]
+    pub mesh: Option<of_model::meshes::MeshImport>,
+    /// STEP: bring in the file's semantic PMI (dimensions, tolerances,
+    /// datums) as annotations on the imported faces.
+    #[serde(default = "yes")]
+    pub pmi: bool,
+}
+
+#[derive(Deserialize, JsonSchema)]
 pub struct SavePath {
     /// Omitted saves to the path the part was opened from.
     pub path: Option<PathBuf>,
@@ -108,14 +121,69 @@ pub struct SavePath {
 
 #[derive(Deserialize, JsonSchema)]
 pub struct Export {
-    /// `.step`, `.stp`, `.iges`, `.igs` or `.stl`; the extension picks the format.
+    /// `.step`, `.stp`, `.iges`, `.igs`, `.stl`, `.gltf`, `.glb`, `.obj` or
+    /// `.3mf`; the extension picks the format. `.dxf` writes the flat patterns of the part's sheet metal bodies.
     pub path: PathBuf,
     /// Configuration ID; omitted exports the active configuration.
     #[schemars(range(min = 1))]
     pub configuration: Option<u32>,
+    /// STEP: write the part's PMI as semantic AP242 PMI with its
+    /// presentation. Annotations STEP can't carry are listed in `pmi.skipped`.
+    #[serde(default = "yes")]
+    pub pmi: bool,
     #[serde(default)]
     #[schemars(skip)]
     pub format: Option<of_io::ExportFormat>,
+    /// Flat pattern DXF: the sheet metal bodies to write (IDs from part_info
+    /// `bodies`); omitted writes every sheet metal body.
+    #[serde(default)]
+    pub bodies: Option<Vec<BodyId>>,
+    /// Flat pattern DXF: one file per body (`name-Body 1.dxf`, ...) instead of
+    /// all side by side in one.
+    #[serde(default)]
+    pub per_body: bool,
+    /// Flat pattern DXF: write bend notes (`UP 90° R1`) beside the bend lines.
+    #[serde(default = "yes")]
+    pub bend_notes: bool,
+    /// Flat pattern DXF version.
+    #[serde(default)]
+    pub dxf_version: Option<of_drawing::dxf::DxfVersion>,
+}
+
+fn yes() -> bool {
+    true
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct SetCutList {
+    /// The whole settings object: manual groups, exclusions, overrides,
+    /// sub-weldments, separate and sort.
+    pub settings: of_model::weldment::cutlist::CutListSettings,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct WeldmentProfiles {
+    /// With `size`: that profile's outline and section properties.
+    #[serde(default)]
+    pub family: Option<of_model::weldment::Family>,
+    #[serde(default)]
+    pub size: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct SheetMetalGauges {
+    /// A built-in table (`steel`, `stainless`, `aluminum`) or a CSV path;
+    /// omitted lists the built-in tables only.
+    #[serde(default)]
+    pub table: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct SheetMetalInfo {
+    /// Include each flat pattern's outline, bend lines and form marks in
+    /// flat millimetres.
+    #[serde(default)]
+    pub outline: bool,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -209,13 +277,6 @@ pub struct DeleteFeatures {
 }
 
 #[derive(Deserialize, JsonSchema)]
-pub struct Measure {
-    /// One to four face, edge or vertex refs.
-    #[schemars(length(min = 1, max = 4))]
-    pub refs: Vec<Ref>,
-}
-
-#[derive(Deserialize, JsonSchema)]
 pub struct SetMaterial {
     /// Library name such as `Aluminum 6061`, or a custom name with `density`.
     /// Omitted clears the material.
@@ -223,6 +284,10 @@ pub struct SetMaterial {
     /// kg/m³, for a custom material.
     #[schemars(extend("exclusiveMinimum" = 0))]
     pub density: Option<f64>,
+    /// A complete material with its properties, as from a custom library;
+    /// takes the place of `name` and `density`.
+    #[serde(default)]
+    pub material: Option<of_model::materials::Material>,
 }
 
 #[derive(Deserialize, JsonSchema)]

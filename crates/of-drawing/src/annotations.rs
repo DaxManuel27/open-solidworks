@@ -9,6 +9,8 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+pub use of_model::pmi::symbols::{FinishProcess, TargetKind};
+
 use crate::document::{Anchor, ViewRef};
 use crate::hatch::Pattern;
 
@@ -169,6 +171,10 @@ pub enum AnnotationKind {
         /// Tail text (process, specification).
         #[serde(default, skip_serializing_if = "String::is_empty")]
         tail: String,
+        /// A weld bead feature of the model whose size, symbol text and
+        /// process fill the arrow side and tail.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        bead: Option<of_model::FeatureId>,
     },
     /// A hatched or filled closed region (sheet or view coordinates).
     AreaHatch {
@@ -244,6 +250,14 @@ pub enum BalloonText {
     Text {
         text: String,
     },
+    /// The weldment cut list item number of the item holding a body.
+    CutListItem {
+        body: of_model::BodyId,
+    },
+    /// That item's quantity.
+    CutListQuantity {
+        body: of_model::BodyId,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
@@ -272,28 +286,6 @@ pub enum MarkPattern {
     Linear,
     /// Marks joined by a center circle through them.
     Circular,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum FinishProcess {
-    /// Any process allowed (basic symbol).
-    #[default]
-    Any,
-    /// Material removal required (bar across).
-    Removal,
-    /// Material removal prohibited (circle).
-    NoRemoval,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum TargetKind {
-    #[default]
-    Point,
-    Line,
-    /// A hatched circular area of the given size.
-    Area,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -359,6 +351,13 @@ impl AnnotationKind {
                 crate::tables::TableKind::Hole { origin, holes, .. } => {
                     out.push(origin.target.view);
                     out.extend(holes.iter().map(|h| h.view));
+                }
+                crate::tables::TableKind::Bend { view, .. }
+                | crate::tables::TableKind::CutList { view, .. }
+                | crate::tables::TableKind::Weld { view } => out.push(*view),
+                crate::tables::TableKind::Punch { view, origin } => {
+                    out.push(*view);
+                    out.extend(origin.iter().map(|o| o.target.view));
                 }
                 _ => {}
             },

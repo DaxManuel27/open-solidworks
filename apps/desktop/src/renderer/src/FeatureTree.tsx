@@ -1,6 +1,10 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
+import { DisplayStyleMenu } from './DisplayStyleMenu'
+import { sensorValue } from './panels/evaluate'
 import type { FeatureView, Ref } from './protocol'
+import { useCutList } from './panels/weldment/cutlist'
 import { type PanelType, useStore } from './store'
+import { FORM_FEATURES } from './toolbars/phase6'
 
 const ICONS: Record<string, string> = {
   sketch: '✎',
@@ -20,6 +24,17 @@ const ICONS: Record<string, string> = {
   circular_pattern: '✲',
   mirror: '⧓',
   import: '⬇',
+  base_flange: '▭',
+  edge_flange: '⌐',
+  miter_flange: '⌐',
+  hem: '⊃',
+  flat_pattern: '▬',
+  weldment: '⌗',
+  structural_member: '▥',
+  trim_extend: '✂',
+  end_cap: '▣',
+  weld_gusset: '◺',
+  weld_bead: '〰',
 }
 
 const STD: { ref: Ref; name: string }[] = [
@@ -42,6 +57,36 @@ export function panelFor(f: FeatureView): PanelType | null {
       return f.params['cut'] ? 'loft_cut' : 'loft'
     case 'boundary':
       return f.params['cut'] ? 'boundary_cut' : 'boundary'
+    case 'structural_member':
+    case 'trim_extend':
+    case 'end_cap':
+    case 'weld_gusset':
+    case 'weld_bead':
+    case 'base_flange':
+    case 'edge_flange':
+    case 'miter_flange':
+    case 'hem':
+    case 'jog':
+    case 'sketched_bend':
+    case 'swept_flange':
+    case 'lofted_bend':
+    case 'cross_break':
+    case 'insert_bends':
+    case 'convert_to_sheet_metal':
+    case 'rip':
+    case 'unfold':
+    case 'fold':
+    case 'normal_cut':
+    case 'corner_relief':
+    case 'closed_corner':
+    case 'welded_corner':
+    case 'break_corner':
+    case 'bend_notch':
+    case 'tab_and_slot':
+    case 'sheet_metal_gusset':
+    case 'form_tool':
+    case 'forming_tool':
+    case 'flat_pattern':
     case 'cosmetic_thread':
     case 'sketch3d':
     case 'draft':
@@ -82,6 +127,10 @@ export function editFeature(f: FeatureView): void {
     void s.editSketch(f.id)
     return
   }
+  if (FORM_FEATURES[f.type]) {
+    s.openPanel({ type: 'feature_form', variant: f.type, editing: f.id })
+    return
+  }
   const p = panelFor(f)
   if (p) s.openPanel({ type: p, editing: f.id })
 }
@@ -105,11 +154,16 @@ interface Menu {
 export function FeatureTree() {
   const snapshot = useStore((s) => s.snapshot)
   const bodies = useStore((s) => s.scene?.bodies) ?? []
+  const hoverFeature = useStore((s) => s.hoverFeature)
+  const mold = useStore((s) => s.snapshot?.mold)
+  const cutList = useCutList()
   const editing = useStore((s) => !!s.panel || !!s.sketch || s.busy)
   const treeSelection = useStore((s) => s.treeSelection)
   const selection = useStore((s) => s.selection)
   const run = useStore((s) => s.run)
   const [menu, setMenu] = useState<Menu | null>(null)
+  const [bodyMenu, setBodyMenu] = useState<{ x: number; y: number; id: string } | null>(null)
+  const closeBodyMenu = useCallback(() => setBodyMenu(null), [])
   const [renaming, setRenaming] = useState<number | null>(null)
   const [drop, setDrop] = useState<number | null>(null)
 
@@ -192,6 +246,12 @@ export function FeatureTree() {
     </button>
   )
 
+  // Dependency display: the hovered feature's parents and children.
+  const hovered = features.find((f) => f.id === hoverFeature)
+  const parents = new Set(hovered?.depends_on ?? [])
+  const children = new Set(
+    hovered ? features.filter((f) => f.depends_on?.includes(hovered.id)).map((f) => f.id) : [],
+  )
   const rows: React.ReactNode[] = []
   features.forEach((f, i) => {
     if (i === rollback) rows.push(<RollbackBar key="rb" />)
@@ -206,6 +266,8 @@ export function FeatureTree() {
           f.rolled_back ? 'rolled-back' : '',
           f.error ? 'error' : '',
           drop === i ? 'drop' : '',
+          parents.has(f.id) ? 'parent' : '',
+          children.has(f.id) ? 'child' : '',
         ].join(' ')}
         draggable={renaming !== f.id}
         onDragStart={(e) => e.dataTransfer.setData('text/plain', String(f.id))}
@@ -331,33 +393,185 @@ export function FeatureTree() {
           </div>
         )
       })}
-      <div className="tree-item meta">Bodies ({bodies.length})</div>
-      {bodies.map((body) => (
-        <div className="tree-item" key={body.id}>
-          <input
-            type="checkbox"
-            aria-label={`Show ${body.name}`}
-            checked={!body.hidden}
-            onChange={() => void run('body.display', { id: body.id, hidden: !body.hidden })}
-          />
-          <button
-            className="link"
-            onClick={() => {
-              const index = body.faces[0]
-              if (index !== undefined) void useStore.getState().pick({ kind: 'face', index }, false)
-            }}
-            onDoubleClick={() => {
-              const name = prompt('Body name', body.name)
-              if (name?.trim()) void run('body.display', { id: body.id, name })
-            }}
-            title="Select; double-click to rename"
+      {!!snapshot.sensors?.length && (
+        <>
+          <div
+            className="tree-item meta"
+            onDoubleClick={() => void useStore.getState().openPanel({ type: 'sensors' })}
+            title="Double-click to manage sensors"
           >
-            {body.name}
-          </button>
-        </div>
-      ))}
+            Sensors ({snapshot.sensors.length})
+            {snapshot.sensors.some((x) => x.alert) && <span className="tree-alert"> ⚠</span>}
+          </div>
+          {snapshot.sensors.map((x) => (
+            <div
+              key={`sensor-${x.id}`}
+              className={`tree-item${x.alert ? ' alert' : ''}`}
+              title={x.error ?? (x.alert ? 'Outside its limit' : undefined)}
+              onDoubleClick={() => void useStore.getState().openPanel({ type: 'sensors' })}
+            >
+              <span className="icon">{x.alert ? '⚠' : '◔'}</span>
+              <span className="name">
+                {x.name}: {x.sensor.enabled ? sensorValue(x, snapshot.units) : 'off'}
+              </span>
+            </div>
+          ))}
+        </>
+      )}
+      {!!snapshot.sheet_metal?.length && (
+        <>
+          <div className="tree-item meta">Sheet Metal ({snapshot.sheet_metal.length})</div>
+          {snapshot.sheet_metal.map((sm) => {
+            const owner = snapshot.features.find((f) => f.id === sm.feature)
+            const g = sm.parameters.gauge
+            return (
+              <div
+                className="tree-item"
+                key={sm.feature}
+                title="Double-click to edit this body's sheet metal parameters"
+                onDoubleClick={() => owner && editFeature(owner)}
+              >
+                <span className="icon">▭</span>
+                <span className="name">
+                  {sm.name ?? 'Sheet metal'} ·{' '}
+                  {g ? `gauge ${g.gauge}` : `${sm.parameters.thickness} mm`} · {sm.bends} bend
+                  {sm.bends === 1 ? '' : 's'}
+                  {sm.flattened ? ' · flat' : ''}
+                </span>
+              </div>
+            )
+          })}
+        </>
+      )}
+      {cutList && (
+        <>
+          <div
+            className="tree-item meta"
+            title="Double-click to edit the cut list"
+            onDoubleClick={() => useStore.getState().openPanel({ type: 'cut_list' })}
+          >
+            Cut List ({cutList.items.filter((i) => !i.excluded).length})
+          </div>
+          {cutList.items.map((item) => (
+            <div
+              className={`tree-item ${item.excluded ? 'suppressed' : ''}`}
+              key={item.bodies[0]}
+              onDoubleClick={() => useStore.getState().openPanel({ type: 'cut_list' })}
+            >
+              <span className="icon">▤</span>
+              <span className="name">
+                {item.folder ? `${item.folder} / ` : ''}
+                {item.number ? `${item.number}. ` : ''}
+                {cutList.settings.name ? (
+                  item.name
+                ) : (
+                  <>
+                    {item.properties['DESCRIPTION']}
+                    {item.properties['LENGTH'] ? ` · ${item.properties['LENGTH']} mm` : ''}
+                  </>
+                )}{' '}
+                × {item.quantity}
+              </span>
+            </div>
+          ))}
+          {cutList.welds.beads.length > 0 && (
+            <div className="tree-item meta">
+              Weld Folder ({cutList.welds.beads.length} beads,{' '}
+              {cutList.welds.total_length.toFixed(0)} mm)
+            </div>
+          )}
+        </>
+      )}
+      {(
+        [
+          ['solid', 'Solid Bodies'],
+          ['surface', 'Surface Bodies'],
+          ['mesh', 'Mesh Bodies'],
+        ] as const
+      ).map(([kind, title]) => {
+        const list = bodies.filter((b) => (b.kind ?? 'solid') === kind)
+        if (!list.length && kind !== 'solid') return null
+        return (
+          <div key={kind}>
+            <div className="tree-item meta">
+              {title} ({list.length})
+            </div>
+            {list.map((body) => (
+              <div
+                className="tree-item"
+                key={body.id}
+                data-body={body.id}
+                onContextMenu={(e) => {
+                  e.preventDefault()
+                  setBodyMenu({ x: e.clientX, y: e.clientY, id: body.id })
+                }}
+              >
+                <input
+                  type="checkbox"
+                  aria-label={`Show ${body.name}`}
+                  checked={!body.hidden}
+                  onChange={() => void run('body.display', { id: body.id, hidden: !body.hidden })}
+                />
+                <button
+                  className="link"
+                  onClick={() => {
+                    const index = body.faces[0]
+                    if (index !== undefined)
+                      void useStore.getState().pick({ kind: 'face', index }, false)
+                  }}
+                  onDoubleClick={() => {
+                    const name = prompt('Body name', body.name)
+                    if (name?.trim()) void run('body.display', { id: body.id, name })
+                  }}
+                  title={
+                    body.kind === 'mesh'
+                      ? `${body.triangles ?? 0} triangles; double-click to rename, right-click for its display style`
+                      : 'Select; double-click to rename, right-click for its display style'
+                  }
+                >
+                  {body.name}
+                </button>
+              </div>
+            ))}
+          </div>
+        )
+      })}
+      {mold && (mold.parting_lines.length > 0 || mold.cores.length > 0) && (
+        <>
+          <div className="tree-item meta">Mould</div>
+          {mold.parting_lines.map((p) => (
+            <div className="tree-item" key={`pl${p.feature}`}>
+              Parting line: {p.edges} edges, {p.openings} openings
+            </div>
+          ))}
+          {mold.shut_off.length > 0 && (
+            <div className="tree-item">Shut-off surfaces ({mold.shut_off.length})</div>
+          )}
+          {mold.parting_surfaces.length > 0 && (
+            <div className="tree-item">Parting surfaces ({mold.parting_surfaces.length})</div>
+          )}
+          {mold.cavities.length > 0 && (
+            <div className="tree-item">Cavity bodies ({mold.cavities.length})</div>
+          )}
+          {mold.cores.length > 0 && (
+            <div className="tree-item">Core bodies ({mold.cores.length})</div>
+          )}
+        </>
+      )}
       {rows}
       <div className="tree-tail" {...dropZone(features.length)} />
+      {bodyMenu && (
+        <DisplayStyleMenu
+          at={bodyMenu}
+          onClose={closeBodyMenu}
+          value={snapshot.display?.body_styles[bodyMenu.id] ?? null}
+          onChange={(style) =>
+            void useStore
+              .getState()
+              .editDisplay('display.body_style.set', { bodies: [bodyMenu.id], style })
+          }
+        />
+      )}
       {menu && (
         <div
           className="context-menu"

@@ -17,5 +17,8 @@ node_modules/
 
 # Benchmark run output (scripts/bench.mjs)
 /bench/results/*
-# The recorded transcript that `pnpm bench` replays in CI.
+# The recorded transcript that `pnpm bench` replays.
 !/bench/results/reference.json
+
+# Downloaded test data (scripts/nist/fetch.sh)
+/.tools/

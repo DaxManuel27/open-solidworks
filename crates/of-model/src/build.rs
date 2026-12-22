@@ -55,13 +55,51 @@ pub struct State {
     pub sketches3d: HashMap<FeatureId, (of_sketch::spatial::Sketch3D, SolveReport)>,
     pub curves: HashMap<FeatureId, crate::curves::CurveBody>,
     pub bodies: Vec<crate::SolidBody>,
-    /// Derived aggregate cache for legacy feature operations and whole-part I/O.
+    /// Surface (zero-thickness) bodies. They are kept apart from `bodies`, so
+    /// solid features and the `body` aggregate never see them.
+    pub surfaces: Vec<crate::SolidBody>,
+    /// Derived aggregate cache of the solids, for legacy feature operations
+    /// and whole-part measurement.
     pub body: Option<Body>,
+    /// The solids then the surfaces in one compound, for references, display
+    /// and export. `None` while there are no surfaces, when `body` serves.
+    /// Solid sub-shapes have the same indices here as in `body`.
+    pub(crate) all: Option<Body>,
     pub datums: HashMap<FeatureId, Datum>,
     /// Each sketch's plane and solved geometry.
     pub sketches: HashMap<FeatureId, (Plane, Sketch)>,
     pub(crate) tools: HashMap<FeatureId, Vec<Tool>>,
+    /// Sheet metal bodies, with their parameters and bends.
+    pub sheet_metal: Vec<crate::sheet_metal::SheetMetalBody>,
+    /// The part's material, for features that take defaults from it.
+    pub material: Option<String>,
+    /// A sheet metal body flattened by Unfold, waiting for its Fold.
+    pub(crate) unfolded: Option<crate::ops::sheet::Unfolded>,
     pub(crate) tool_order: Vec<FeatureId>,
+    /// Files features read (forming tools), with their content hash when
+    /// built, so edits to them can rebuild the features.
+    pub files: Vec<(FeatureId, std::path::PathBuf, u64)>,
+    /// The Weldment feature, once the part is a weldment.
+    pub weldment: Option<FeatureId>,
+    /// Structural member bodies, for the cut list.
+    pub members: Vec<crate::weldment::MemberRecord>,
+    /// Weld beads, for the weld folder.
+    pub welds: Vec<crate::weldment::WeldRecord>,
+    /// Graphics mesh bodies.
+    pub meshes: Vec<crate::meshes::MeshBody>,
+    /// Mould folders and parting lines.
+    pub mold: crate::mold::MoldState,
+    /// How much each Surface Flatten stretched its faces, for display.
+    pub flattenings: HashMap<FeatureId, std::sync::Arc<crate::meshes::Flattening>>,
+}
+
+/// A content hash for change detection.
+pub(crate) fn file_hash(path: &std::path::Path) -> Option<u64> {
+    use std::hash::{Hash, Hasher};
+    let bytes = std::fs::read(path).ok()?;
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    bytes.hash(&mut h);
+    Some(h.finish())
 }
 
 /// How a feature's rebuild went.
@@ -88,6 +126,8 @@ pub struct Model {
     /// and any equation error that `states[i]` was built from. A state is reused
     /// only while its input and every earlier input are unchanged.
     inputs: Vec<(Feature, Option<String>)>,
+    /// Seconds each cached state took to build, for performance evaluation.
+    times: Vec<f64>,
     /// Features built since the model was created, for cache diagnostics.
     builds: usize,
 }
@@ -100,6 +140,7 @@ impl Model {
             statuses: Vec::new(),
             empty: State::default(),
             inputs: Vec::new(),
+            times: Vec::new(),
             builds: 0,
         };
         m.rebuild();
@@ -110,9 +151,21 @@ impl Model {
     /// any earlier state whose effective definition changed, such as a feature
     /// driven by an equation on the edited one.
     pub fn invalidate_from(&mut self, index: usize) {
+        self.times.truncate(index);
         self.states.truncate(index);
         self.statuses.truncate(index);
         self.inputs.truncate(index);
+    }
+
+    /// Seconds each built feature took the last time it was rebuilt, in
+    /// tree order (features past the rollback bar are absent).
+    pub fn build_times(&self) -> Vec<(FeatureId, f64)> {
+        self.doc
+            .features
+            .iter()
+            .zip(&self.times)
+            .map(|(f, t)| (f.id, *t))
+            .collect()
     }
 
     /// How many features have been built since this model was created.
@@ -148,7 +201,13 @@ impl Model {
         };
         let input = evaluation.document.features[i].clone();
         let error = evaluation.errors.get(&input.id).cloned();
+        crate::progress::report(
+            i as f64 / self.doc.features.len().max(1) as f64,
+            &format!("Rebuilding {}", input.name),
+        );
+        let started = std::time::Instant::now();
         let (state, status) = evaluated_feature(evaluation, i, prev);
+        self.times.push(started.elapsed().as_secs_f64());
         self.builds += 1;
         self.states.push(state);
         self.statuses.push(status);
@@ -208,6 +267,29 @@ impl Model {
     pub fn rebuild_all(&mut self) {
         self.invalidate_from(0);
         self.rebuild();
+    }
+
+    /// Rebuild from the first feature whose files (forming tools) changed on
+    /// disk since it was built. Returns whether any had.
+    pub fn refresh_files(&mut self) -> bool {
+        // Only features already built can be stale.
+        let Some(built) = self.states.last() else {
+            return false;
+        };
+        let changed = built
+            .files
+            .iter()
+            .filter(|(_, path, hash)| file_hash(path) != Some(*hash))
+            .filter_map(|(id, _, _)| self.doc.index_of(*id))
+            .min();
+        match changed {
+            Some(i) => {
+                self.invalidate_from(i);
+                self.rebuild();
+                true
+            }
+            None => false,
+        }
     }
 
     /// The model at the rollback bar (or the end).
@@ -343,8 +425,9 @@ fn evaluated_feature(
     build_feature(&mut evaluation.document, index, prev)
 }
 
-fn build_feature(doc: &mut Document, index: usize, prev: State) -> (State, FeatureStatus) {
+fn build_feature(doc: &mut Document, index: usize, mut prev: State) -> (State, FeatureStatus) {
     let f: Feature = doc.features[index].clone();
+    prev.material = doc.material.as_ref().map(|m| m.name.clone());
     let mut status = FeatureStatus {
         id: f.id,
         error: None,
@@ -401,6 +484,17 @@ fn build_feature(doc: &mut Document, index: usize, prev: State) -> (State, Featu
 }
 
 fn build_scoped(
+    id: FeatureId,
+    kind: &FeatureKind,
+    scope: Option<&[crate::BodyId]>,
+    prev: &State,
+    state: &mut State,
+) -> RResult<()> {
+    build_scoped_bodies(id, kind, scope, prev, state)?;
+    state.aggregate_all()
+}
+
+fn build_scoped_bodies(
     id: FeatureId,
     kind: &FeatureKind,
     scope: Option<&[crate::BodyId]>,
@@ -490,6 +584,63 @@ fn build_kind(id: FeatureId, kind: &FeatureKind, prev: &State, state: &mut State
         FeatureKind::Combine(p) => return crate::bodies::combine(id, p, prev, state),
         FeatureKind::MoveBody(p) => return crate::bodies::move_body(id, p, prev, state),
         FeatureKind::SplitBody(p) => return crate::bodies::split_body(id, p, prev, state),
+        FeatureKind::DeleteBody(p) => return ops::body_tools::delete_body(id, p, prev, state),
+        FeatureKind::Intersect(p) => return ops::body_tools::intersect(id, p, prev, state),
+        FeatureKind::Scale(p) => return ops::body_tools::scale(id, p, prev, state),
+        FeatureKind::Heal(p) => return ops::body_tools::heal(id, p, prev, state),
+        FeatureKind::Flex(p) => return ops::body_tools::flex(id, p, prev, state),
+        FeatureKind::Deform(p) => return ops::body_tools::deform(id, p, prev, state),
+        FeatureKind::Indent(p) => return ops::body_tools::indent(id, p, prev, state),
+        FeatureKind::InsertPart(p) => return ops::body_tools::insert_part(id, p, prev, state),
+        FeatureKind::Defeature(p) => return ops::body_tools::defeature(id, p, prev, state),
+        FeatureKind::Slicing(p) => return ops::body_tools::slicing(id, p, prev, state),
+        FeatureKind::PartingLine(p) => return ops::mold::parting_line(id, p, prev, state),
+        FeatureKind::ShutOffSurfaces(p) => return ops::mold::shut_off(id, p, prev, state),
+        FeatureKind::PartingSurface(p) => return ops::mold::parting_surface(id, p, prev, state),
+        FeatureKind::ToolingSplit(p) => return ops::mold::tooling_split(id, p, prev, state),
+        FeatureKind::MoldCore(p) => return ops::mold::mold_core(id, p, prev, state),
+        FeatureKind::ConvertToMesh(p) => return ops::mesh::convert_to_mesh(id, p, prev, state),
+        FeatureKind::DecimateMesh(p) => return ops::mesh::decimate_mesh(id, p, prev, state),
+        FeatureKind::SegmentMesh(p) => return ops::mesh::segment_mesh(id, p, prev, state),
+        FeatureKind::MeshPrep(p) => return ops::mesh::mesh_prep(id, p, prev, state),
+        FeatureKind::SurfaceFromMesh(p) => return ops::mesh::surface_from_mesh(id, p, prev, state),
+        FeatureKind::MeshToSolid(p) => return ops::mesh::mesh_to_solid(id, p, prev, state),
+        FeatureKind::MeshSections(p) => return ops::mesh::mesh_sections(id, p, prev, state),
+        FeatureKind::FlatPattern(p) => return ops::sheet::flat_pattern(id, p, prev, state),
+        FeatureKind::SketchedBend(p) => return ops::sheet::sketched_bend(id, p, prev, state),
+        FeatureKind::Jog(p) => return ops::sheet::jog(id, p, prev, state),
+        FeatureKind::CrossBreak(p) => return ops::sheet::cross_break(id, p, prev, state),
+        FeatureKind::Rip(p) => return ops::sheet::rip(id, p, prev, state),
+        FeatureKind::InsertBends(p) => return ops::sheet::insert_bends(id, p, prev, state),
+        FeatureKind::ConvertToSheetMetal(p) => return ops::sheet::convert(id, p, prev, state),
+        FeatureKind::Unfold(p) => return ops::sheet::unfold(id, p, prev, state),
+        FeatureKind::Fold(p) => return ops::sheet::fold(id, p, prev, state),
+        FeatureKind::NormalCut(p) => return ops::sheet::normal_cut(id, p, prev, state),
+        FeatureKind::CornerRelief(p) => return ops::sheet::corner_relief(id, p, prev, state),
+        FeatureKind::ClosedCorner(p) => return ops::sheet::closed_corner(id, p, prev, state),
+        FeatureKind::WeldedCorner(p) => return ops::sheet::welded_corner(id, p, prev, state),
+        FeatureKind::BreakCorner(p) => return ops::sheet::break_corner(id, p, prev, state),
+        FeatureKind::BendNotch(p) => return ops::sheet::bend_notch(id, p, prev, state),
+        FeatureKind::TabAndSlot(p) => return ops::sheet::tab_and_slot(id, p, prev, state),
+        FeatureKind::SheetMetalGusset(p) => return ops::sheet::gusset(id, p, prev, state),
+        FeatureKind::FormTool(p) => return ops::sheet::form_tool(id, p, prev, state),
+        FeatureKind::FormingTool(_) => return Ok(()),
+        FeatureKind::StructuralMember(p) => {
+            return crate::weldment::members::structural_member(id, p, prev, state);
+        }
+        FeatureKind::TrimExtend(p) => {
+            return crate::weldment::trim::trim_extend(id, p, prev, state);
+        }
+        FeatureKind::EndCap(p) => return crate::weldment::details::end_cap(id, p, prev, state),
+        FeatureKind::WeldGusset(p) => return crate::weldment::details::gusset(id, p, prev, state),
+        FeatureKind::WeldBead(p) => return crate::weldment::beads::weld_bead(id, p, prev, state),
+        FeatureKind::Weldment(_) => {
+            if prev.weldment.is_some() {
+                return Err("a part has one Weldment feature".into());
+            }
+            state.weldment = Some(id);
+            return Ok(());
+        }
         _ => {
             ops::build(id, kind, prev, state)?;
             return state.refresh_bodies(id, prev);
@@ -665,6 +816,18 @@ fn build_plane(prev: &State, p: &PlaneDef) -> RResult<Datum> {
             let p = resolve(prev, point)?.point()?;
             Plane { origin: p, ..base }
         }
+        PlaneDef::Facets { body, facets } => {
+            let (points, _) = facet_samples(prev, body, facets)?;
+            match of_mesh::fit::plane(&points)
+                .map_err(|e| e.to_string())?
+                .primitive
+            {
+                of_mesh::fit::Primitive::Plane { origin, normal } => {
+                    Plane::new(origin, normal.any_orthonormal_vector(), normal)
+                }
+                _ => unreachable!(),
+            }
+        }
         PlaneDef::NormalToCurve { edge, at_end } => match resolve(prev, edge)? {
             Resolved::Edge { info, index } => {
                 let body = prev.body.as_ref().unwrap();
@@ -709,6 +872,16 @@ fn build_axis(prev: &State, a: &AxisDef) -> RResult<Datum> {
         }
         AxisDef::Cylinder { face } => resolve(prev, face)?.axis()?,
         AxisDef::Edge { edge } => resolve(prev, edge)?.axis()?,
+        AxisDef::Facets { body, facets } => {
+            let (points, normals) = facet_samples(prev, body, facets)?;
+            match of_mesh::fit::cylinder(&points, &normals)
+                .map_err(|e| e.to_string())?
+                .primitive
+            {
+                of_mesh::fit::Primitive::Cylinder { origin, axis, .. } => (origin, axis),
+                _ => unreachable!(),
+            }
+        }
         AxisDef::PointAndFace { point, face } => {
             let p = resolve(prev, point)?.point()?;
             (p, resolve(prev, face)?.plane()?.normal)
@@ -722,6 +895,29 @@ fn build_point(prev: &State, p: &PointDef) -> RResult<Datum> {
         PointDef::Coordinates { x, y, z } => DVec3::new(*x, *y, *z),
         PointDef::At { target } => resolve(prev, target)?.point()?,
     }))
+}
+
+/// Centroids and normals of a mesh body's chosen triangles.
+fn facet_samples(
+    prev: &State,
+    body: &crate::BodyId,
+    facets: &[u32],
+) -> RResult<(Vec<DVec3>, Vec<DVec3>)> {
+    let mesh = &prev.mesh(body)?.mesh;
+    let mut points = Vec::new();
+    let mut normals = Vec::new();
+    for f in facets {
+        let t = *f as usize;
+        if t >= mesh.triangles.len() {
+            return Err(format!("the mesh has no triangle {f}"));
+        }
+        let [a, b, c] = mesh.corners(t);
+        points.push((a + b + c) / 3.0);
+        normals.push(mesh.normal(t));
+        points.extend([a, b, c]);
+        normals.extend([mesh.normal(t); 3]);
+    }
+    Ok((points, normals))
 }
 
 fn build_coord_sys(prev: &State, c: &CoordSysDef) -> RResult<Datum> {
@@ -748,14 +944,26 @@ fn build_coord_sys(prev: &State, c: &CoordSysDef) -> RResult<Datum> {
 }
 
 impl State {
-    /// Kernel index of a face, edge or vertex reference.
+    /// Kernel index of a face, edge or vertex of a solid body, in
+    /// [`State::body`].
     pub fn index_of(&self, r: &Ref) -> RResult<(Kind, u32)> {
+        let (kind, index) = crate::resolve::index_of(self, r)?;
+        let solids = self.body.as_ref().map_or(0, |b| b.shape.count(kind));
+        if index >= solids {
+            return Err("that belongs to a surface body; select solid geometry".into());
+        }
+        Ok((kind, index))
+    }
+
+    /// Kernel index of a face, edge or vertex of any body, in
+    /// [`State::everything`].
+    pub fn any_index_of(&self, r: &Ref) -> RResult<(Kind, u32)> {
         crate::resolve::index_of(self, r)
     }
 
     /// The stable reference for a face, edge or vertex picked by index.
     pub fn ref_for(&self, kind: Kind, index: u32) -> Option<Ref> {
-        let names = &self.body.as_ref()?.names;
+        let names = &self.everything()?.names;
         Some(match kind {
             Kind::Face => Ref::Face {
                 name: names.face_name(index)?.to_string(),

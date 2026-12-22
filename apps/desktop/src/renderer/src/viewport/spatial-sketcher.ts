@@ -14,6 +14,7 @@ const colors = [0xd44747, 0x269747, 0x327dd1]
 export class SpatialSketcher {
   private group = new THREE.Group()
   private unsubscribe: () => void
+  private drawnPixel = 0
   private clicks: number[] = []
   private lastTool = 'select'
   private drag: { id: number; anchor: Vec3; to: Vec3; axis: number | null; moved: boolean } | null =
@@ -23,7 +24,14 @@ export class SpatialSketcher {
     private changed: () => void,
   ) {
     engine.overlayGroup.add(this.group)
-    this.unsubscribe = useSpatial.subscribe(() => this.draw())
+    const stops = [
+      useSpatial.subscribe(() => this.draw()),
+      // The axis handles are sized in pixels.
+      engine.panes.subscribe(() => {
+        if (this.active && engine.pixel !== this.drawnPixel) this.draw()
+      }),
+    ]
+    this.unsubscribe = () => stops.forEach((stop) => stop())
   }
   get active() {
     return !!useSpatial.getState().sketch
@@ -54,6 +62,7 @@ export class SpatialSketcher {
     this.group.add(line)
   }
   draw() {
+    this.drawnPixel = this.engine.pixel
     this.clear()
     const s = useSpatial.getState(),
       sk = s.sketch
@@ -286,6 +295,11 @@ export class SpatialSketcher {
       d = this.drag
     this.drag = null
     if (d?.moved && s.sketch) void s.change(s.sketch, { point: d.id, to: d.to })
+    this.draw()
+  }
+  /** Drop a drag that will never be released. */
+  onCancel() {
+    this.drag = null
     this.draw()
   }
   onKey(e: KeyboardEvent): boolean {

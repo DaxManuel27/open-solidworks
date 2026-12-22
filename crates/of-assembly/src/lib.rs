@@ -4,6 +4,7 @@
 //! configuration; mates are solved by `of-mate`.
 
 pub mod analysis;
+pub mod appearance;
 mod assembly;
 pub mod bom;
 pub mod cache;
@@ -15,6 +16,8 @@ pub mod geometry;
 pub mod hardware;
 pub mod mates;
 pub mod patterns;
+pub mod pmi;
+pub mod stackup;
 
 pub use assembly::{
     Assembly, Diagnostics, DragTarget, Instance, Loaded, mate_base_name, mate_components,

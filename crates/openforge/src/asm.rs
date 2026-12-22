@@ -60,6 +60,36 @@ pub fn hardware_dir() -> PathBuf {
     home.join("OpenForge").join("Hardware")
 }
 
+#[derive(serde::Deserialize, schemars::JsonSchema, Default)]
+pub struct PairParams {
+    #[serde(default)]
+    pub fit: of_assembly::pmi::FitKind,
+    /// Concentric mates to apply to; every pin and hole pair when empty.
+    #[serde(default)]
+    pub mates: Vec<u32>,
+}
+
+#[derive(serde::Deserialize, schemars::JsonSchema)]
+pub struct StackupParams {
+    /// A saved study.
+    #[serde(default)]
+    pub id: Option<u32>,
+    /// Or a study to run without saving it.
+    #[serde(default)]
+    pub study: Option<of_assembly::stackup::StackupStudy>,
+}
+
+#[derive(serde::Deserialize, schemars::JsonSchema)]
+pub struct SaveStackup {
+    /// `id` 0 adds a new study.
+    pub study: of_assembly::stackup::StackupStudy,
+}
+
+#[derive(serde::Deserialize, schemars::JsonSchema)]
+pub struct StackupId {
+    pub id: u32,
+}
+
 pub struct AsmSession {
     pub asm: Assembly,
     dirty: bool,
@@ -113,7 +143,7 @@ impl AsmSession {
         &self.asm.doc
     }
 
-    fn checkpoint(&mut self) {
+    pub(crate) fn checkpoint(&mut self) {
         self.undo.push(self.asm.doc.clone());
         if self.undo.len() > UNDO_LIMIT {
             self.undo.remove(0);
@@ -156,6 +186,12 @@ impl AsmSession {
     }
 
     fn handle_inner(&mut self, method: &str, params: Value) -> R {
+        if method.starts_with("appearance.") {
+            return self.appearance_request(method, params);
+        }
+        if method.starts_with("display.") {
+            return self.display_request(method, params);
+        }
         match method {
             "doc.info" | "asm.info" => self.full(),
             "doc.save" => {
@@ -179,9 +215,14 @@ impl AsmSession {
                     (&mut self.redo, &mut self.undo)
                 };
                 if let Some(doc) = from.pop() {
+                    let display =
+                        crate::appearance::only_assembly_display_differs(&self.asm.doc, &doc);
                     to.push(self.asm.doc.clone());
                     self.asm.doc = doc;
                     self.dirty = true;
+                    if display {
+                        return Ok(self.snapshot());
+                    }
                     self.asm.solve(&[], true);
                 }
                 self.full()
@@ -559,13 +600,13 @@ impl AsmSession {
                         // Mates to the instances it made go with it.
                         let tag_p = format!("@p{}.", p.id);
                         let tag_m = format!("@m{}", p.id);
+                        let made = |k: &str| k.contains(&tag_p) || k.ends_with(&tag_m);
                         s.asm.doc.mates.retain(|m| {
-                            !of_assembly::mate_refs(&m.kind).iter().any(|r| {
-                                r.component
-                                    .first()
-                                    .is_some_and(|k| k.contains(&tag_p) || k.ends_with(&tag_m))
-                            })
+                            !of_assembly::mate_refs(&m.kind)
+                                .iter()
+                                .any(|r| r.component.first().is_some_and(|k| made(k)))
                         });
+                        of_assembly::appearance::drop_overrides(&mut s.asm.doc, made);
                     } else {
                         for x in &mut s.asm.doc.patterns {
                             if x.id == p.id {
@@ -813,6 +854,144 @@ impl AsmSession {
                 let p: MeasureRefs = args(params)?;
                 self.measure(&p.refs)
             }
+            "asm.pmi.add_annotation" => {
+                let p: crate::pmi::AddAnnotation = args(params)?;
+                let mut pmi = self.asm.doc.pmi.clone();
+                let id = pmi.take_id();
+                pmi.annotations.push(of_model::pmi::Annotation3d {
+                    id,
+                    view: p.view.filter(|v| *v != 0),
+                    at: p.at,
+                    hidden: false,
+                    flipped: false,
+                    kind: p.annotation,
+                });
+                pmi.validate().map_err(RpcError::params)?;
+                self.checkpoint();
+                let old = std::mem::replace(&mut self.asm.doc.pmi, pmi);
+                let laid = of_assembly::pmi::evaluate(&mut self.asm);
+                if let Some(a) = laid.iter().find(|a| a.id == id && a.dangling) {
+                    self.asm.doc.pmi = old;
+                    self.undo.pop();
+                    return Err(RpcError::coded(
+                        ErrorCode::UnknownRef,
+                        a.error.clone().unwrap_or_default(),
+                    ));
+                }
+                let mut v = self.snapshot();
+                v["created"] = json!(id);
+                Ok(v)
+            }
+            "asm.pmi.update_annotation" => {
+                let p: crate::pmi::UpdateAnnotation = args(params)?;
+                let mut pmi = self.asm.doc.pmi.clone();
+                let a = pmi
+                    .annotation_mut(p.id)
+                    .ok_or_else(|| RpcError::params(format!("no annotation {}", p.id)))?;
+                if let Some(k) = p.annotation {
+                    a.kind = k;
+                }
+                if let Some(v) = p.view {
+                    a.view = (v != 0).then_some(v);
+                }
+                if p.at.is_some() {
+                    a.at = p.at;
+                }
+                if let Some(h) = p.hidden {
+                    a.hidden = h;
+                }
+                if let Some(f) = p.flipped {
+                    a.flipped = f;
+                }
+                pmi.validate().map_err(RpcError::params)?;
+                self.checkpoint();
+                self.asm.doc.pmi = pmi;
+                Ok(self.snapshot())
+            }
+            "asm.pmi.delete" => {
+                let p: crate::pmi::DeletePmi = args(params)?;
+                self.checkpoint();
+                self.asm
+                    .doc
+                    .pmi
+                    .annotations
+                    .retain(|a| !p.ids.contains(&a.id));
+                Ok(self.snapshot())
+            }
+            "asm.pair_tolerances" => {
+                let p: PairParams = args(params)?;
+                let list = of_assembly::pmi::pair_tolerances(&mut self.asm, p.fit);
+                Ok(json!({ "proposals": list }))
+            }
+            "asm.apply_pair_tolerances" => {
+                let p: PairParams = args(params)?;
+                let list = of_assembly::pmi::pair_tolerances(&mut self.asm, p.fit);
+                let mut written = Vec::new();
+                for pr in list
+                    .iter()
+                    .filter(|x| p.mates.is_empty() || p.mates.contains(&x.mate))
+                {
+                    written.extend(of_assembly::pmi::apply_pair(pr).map_err(fail)?);
+                }
+                written.sort();
+                written.dedup();
+                // The parts changed on disk.
+                self.asm.refresh();
+                self.asm.solve(&[], true);
+                let mut v = self.full()?;
+                v["written"] = json!(written);
+                Ok(v)
+            }
+            "asm.stackup.run" => {
+                let p: StackupParams = args(params)?;
+                let study = match (p.id, p.study) {
+                    (Some(id), _) => self
+                        .asm
+                        .doc
+                        .stackups
+                        .iter()
+                        .find(|s| s.id == id)
+                        .cloned()
+                        .ok_or_else(|| RpcError::params(format!("no study {id}")))?,
+                    (None, Some(s)) => s,
+                    (None, None) => return Err(RpcError::params("give a study or its id")),
+                };
+                let r = of_assembly::stackup::analyse(&mut self.asm, &study).map_err(fail)?;
+                Ok(json!(r))
+            }
+            "asm.stackup.save" => {
+                let p: SaveStackup = args(params)?;
+                let mut study = p.study;
+                self.checkpoint();
+                if study.id == 0 {
+                    study.id = self
+                        .asm
+                        .doc
+                        .stackups
+                        .iter()
+                        .map(|s| s.id)
+                        .max()
+                        .unwrap_or(0)
+                        + 1;
+                }
+                if study.name.is_empty() {
+                    study.name = format!("Study{}", study.id);
+                }
+                let id = study.id;
+                match self.asm.doc.stackups.iter_mut().find(|s| s.id == id) {
+                    Some(s) => *s = study,
+                    None => self.asm.doc.stackups.push(study),
+                }
+                let mut v = self.snapshot();
+                v["created"] = json!(id);
+                Ok(v)
+            }
+            "asm.stackup.delete" => {
+                let p: StackupId = args(params)?;
+                self.checkpoint();
+                self.asm.doc.stackups.retain(|s| s.id != p.id);
+                Ok(self.snapshot())
+            }
             "asm.interference" => {
                 let p: Interference = args(params)?;
                 let found = analysis::interference(
@@ -868,12 +1047,24 @@ impl AsmSession {
             "asm.mass_properties" | "mass_properties" => Ok(json!(
                 analysis::mass_properties(&mut self.asm).map_err(fail)?
             )),
+            "publish.pdf" => self.publish(params),
+            "publish.preview" => self.publish_preview(params),
             "export" => {
                 #[derive(serde::Deserialize)]
                 struct P {
                     path: PathBuf,
+                    #[serde(default)]
+                    format: Option<of_io::ExportFormat>,
                 }
                 let p: P = args(params)?;
+                let format = p.format.or_else(|| of_io::ExportFormat::from_path(&p.path));
+                if let Some(format) = format
+                    && let Some(tolerance) = format.scene_tolerance()
+                {
+                    let asm = &mut self.asm;
+                    let export = crate::visual_export::assembly(asm, &p.path, format, tolerance)?;
+                    return export.write(&p.path, format);
+                }
                 let ext = p
                     .path
                     .extension()
@@ -885,14 +1076,25 @@ impl AsmSession {
                         of_assembly::exchange::export_step(&mut self.asm, &p.path).map_err(fail)?
                     }
                     "iges" | "igs" | "stl" => {
-                        let shape =
+                        let (shape, colors) =
                             of_assembly::exchange::assembled_shape(&mut self.asm).map_err(fail)?;
                         let format = of_io::ExportFormat::from_path(&p.path)
                             .ok_or_else(|| RpcError::params("export as .step, .iges or .stl"))?;
-                        of_io::export(&shape, &p.path, format).map_err(fail)?;
+                        of_io::export(&shape, &p.path, format, &colors).map_err(fail)?;
                     }
-                    _ => return Err(RpcError::params("export as .step, .iges or .stl")),
+                    _ => {
+                        return Err(RpcError::params(
+                            "export as .step, .iges, .stl, .gltf, .glb, .obj or .3mf",
+                        ));
+                    }
                 }
+                Ok(json!({ "path": p.path }))
+            }
+            "asm.defeature" => {
+                let p: crate::tools::asm_params::Defeature = args(params)?;
+                let doc =
+                    of_assembly::exchange::defeatured_part(&mut self.asm, p.mode).map_err(fail)?;
+                of_model::file::save(&doc, &p.path).map_err(fail)?;
                 Ok(json!({ "path": p.path }))
             }
             "asm.reload" => {
@@ -1141,19 +1343,22 @@ impl AsmSession {
         ))
     }
 
+    /// Where the shown explode steps put each instance; empty when none are.
+    pub(crate) fn shown_poses(&mut self) -> HashMap<Vec<String>, Pose> {
+        let Some(n) = self.explode else {
+            return HashMap::new();
+        };
+        let instances = self.asm.instances();
+        of_assembly::explode::explode(&instances, &self.asm.doc.active().explode, Some(n)).poses
+    }
+
     fn instances_json(&mut self) -> Vec<Value> {
         let instances = self.asm.instances();
-        let exploded = self.explode.map(|n| {
-            of_assembly::explode::explode(&instances, &self.asm.doc.active().explode, Some(n))
-        });
+        let shown_poses = self.shown_poses();
         instances
             .iter()
             .map(|i| {
-                let shown = exploded
-                    .as_ref()
-                    .and_then(|e| e.poses.get(&i.key))
-                    .copied()
-                    .unwrap_or(i.pose);
+                let shown = shown_poses.get(&i.key).copied().unwrap_or(i.pose);
                 json!({
                     "key": i.key,
                     "name": i.name,
@@ -1196,7 +1401,11 @@ impl AsmSession {
                 Some(m) => m.clone(),
                 None => {
                     let m = match part.shape() {
-                        Some(s) => json!(views::mesh(s).map_err(fail)?),
+                        Some(s) => {
+                            let mut m = json!(views::mesh(s).map_err(fail)?);
+                            m["look"] = crate::appearance::look(part.doc(), part.state());
+                            m
+                        }
                         None => Value::Null,
                     };
                     self.meshes.insert(key.clone(), m.clone());
@@ -1309,7 +1518,7 @@ impl AsmSession {
         Value::Array(out)
     }
 
-    fn snapshot(&mut self) -> Value {
+    pub(crate) fn snapshot(&mut self) -> Value {
         let d = self.asm.diagnostics.clone();
         let doc = self.asm.doc.clone();
         let mates: Vec<Value> = doc
@@ -1356,6 +1565,19 @@ impl AsmSession {
                 "shown": self.explode,
             },
             "ignored_interferences": doc.ignored_interferences,
+            "stackups": doc.stackups,
+            "pmi": if doc.pmi.is_empty() { Value::Null } else {
+                json!({
+                    "annotations": of_assembly::pmi::evaluate(&mut self.asm),
+                    "views": doc.pmi.all_views(),
+                    "settings": doc.pmi.settings,
+                    "features": [],
+                    "status": [],
+                    "text_height": doc.pmi.settings.text_height.unwrap_or(3.0),
+                })
+            },
+            "display": crate::display::assembly_view(&doc),
+            "look": self.look(),
             "diagnostics": {
                 "solved": d.solved,
                 "free": d.free,

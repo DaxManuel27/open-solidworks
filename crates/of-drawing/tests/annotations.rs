@@ -147,6 +147,8 @@ fn model_view(id: u32, path: &std::path::Path, o: Orientation, at: [f64; 2]) -> 
                 path: path.to_string_lossy().into_owned(),
                 hash: None,
                 configuration: None,
+                flat: None,
+                bodies: None,
             },
             orientation: o,
             exploded: false,
@@ -289,6 +291,8 @@ fn model_items_import_once_into_the_truest_view_and_drive_the_part() {
         path: path.to_string_lossy().into_owned(),
         hash: None,
         configuration: None,
+        flat: None,
+        bodies: None,
     };
     let views = d.add_standard_views(SHEET, source, false, None).unwrap();
     let ids: Vec<u32> = d.doc.sheets[0].views.iter().map(|v| v.id).collect();
@@ -1202,6 +1206,7 @@ fn every_dimension_scheme_and_symbol_draws() {
             all_around: true,
             field: true,
             tail: "111".into(),
+            bead: None,
         },
     );
     let target = add(
@@ -1258,6 +1263,7 @@ fn every_dimension_scheme_and_symbol_draws() {
                 hole_callouts: false,
                 threads: false,
                 axes: true,
+                pmi: false,
             },
         )
         .unwrap();
@@ -1267,4 +1273,189 @@ fn every_dimension_scheme_and_symbol_draws() {
             .any(|a| matches!(a.kind, AnnotationKind::CenterMark { .. })),
         "{items:?}"
     );
+}
+
+#[test]
+fn model_items_bring_in_pmi_with_its_tolerances() {
+    let dir = Scratch::new("pmi-items");
+    pmi_items_on(&bracket(&dir));
+    pmi_items_on(&mbd_plate(&dir));
+}
+
+/// The MBD plate of the PMI tests: 120 × 80 × 15 with three Ø6 holes in a
+/// row, four Ø5 holes on a grid, a counterbored hole, a blind Ø8 hole, a
+/// slot, a pocket and a boss underneath.
+fn mbd_plate(dir: &Scratch) -> std::path::PathBuf {
+    let mut doc = Document::new();
+    let sketch = |doc: &mut Document, build: &dyn Fn(&mut Sketch)| {
+        let mut sk = Sketch::new();
+        build(&mut sk);
+        doc.add(FeatureKind::Sketch(SketchFeature {
+            plane: Ref::FrontPlane,
+            sketch: sk,
+        }))
+    };
+    let extrude = |doc: &mut Document, sketch, end1, cut, reverse| {
+        doc.add(FeatureKind::Extrude(Extrude {
+            sketch,
+            cut,
+            start_offset: 0.0,
+            end1,
+            reverse,
+            end2: None,
+            thin: None,
+            flip_side_to_cut: false,
+            merge: true,
+        }));
+    };
+    let base = sketch(&mut doc, &|s| {
+        tools::corner_rectangle(s, DVec2::ZERO, DVec2::new(120.0, 80.0));
+    });
+    extrude(
+        &mut doc,
+        base,
+        EndCondition::Blind { depth: 15.0 },
+        false,
+        false,
+    );
+    let through = sketch(&mut doc, &|s| {
+        for x in [20.0, 40.0, 60.0] {
+            s.add_circle_at(DVec2::new(x, 60.0), 3.0);
+        }
+        for (x, y) in [(90.0, 50.0), (110.0, 50.0), (90.0, 70.0), (110.0, 70.0)] {
+            s.add_circle_at(DVec2::new(x, y), 2.5);
+        }
+        s.add_circle_at(DVec2::new(20.0, 20.0), 3.3);
+    });
+    extrude(&mut doc, through, EndCondition::ThroughAll, true, false);
+    let cbore = sketch(&mut doc, &|s| {
+        s.add_circle_at(DVec2::new(20.0, 20.0), 5.5);
+    });
+    extrude(
+        &mut doc,
+        cbore,
+        EndCondition::Blind { depth: 6.0 },
+        true,
+        false,
+    );
+    let blind = sketch(&mut doc, &|s| {
+        s.add_circle_at(DVec2::new(40.0, 20.0), 4.0);
+    });
+    extrude(
+        &mut doc,
+        blind,
+        EndCondition::Blind { depth: 10.0 },
+        true,
+        false,
+    );
+    let slot = sketch(&mut doc, &|s| {
+        tools::straight_slot(s, DVec2::new(60.0, 15.0), DVec2::new(80.0, 15.0), 8.0).unwrap();
+    });
+    extrude(&mut doc, slot, EndCondition::ThroughAll, true, false);
+    let pocket = sketch(&mut doc, &|s| {
+        tools::corner_rectangle(s, DVec2::new(60.0, 30.0), DVec2::new(80.0, 45.0));
+    });
+    extrude(
+        &mut doc,
+        pocket,
+        EndCondition::Blind { depth: 5.0 },
+        true,
+        false,
+    );
+    let boss = sketch(&mut doc, &|s| {
+        s.add_circle_at(DVec2::new(100.0, 20.0), 10.0);
+    });
+    extrude(
+        &mut doc,
+        boss,
+        EndCondition::Blind { depth: 10.0 },
+        false,
+        true,
+    );
+    let mut m = Model::new(doc);
+    m.rebuild();
+    assert!(m.statuses().iter().all(|s| s.error.is_none()));
+    save(&m.doc, &dir.path("plate.ofp"))
+}
+
+/// Tolerance the part at `path` in 3D, then import its PMI into a drawing.
+fn pmi_items_on(path: &std::path::Path) {
+    use of_model::pmi::{AnnotationKind3d, evaluate::evaluate, recognize, scheme};
+    let path = path.to_path_buf();
+    // Tolerance the part in 3D and save it.
+    let mut m = Model::new(of_model::file::load(&path).unwrap());
+    m.rebuild();
+    let found = recognize::recognize(m.state(), &Default::default()).unwrap();
+    let mut p = std::mem::take(&mut m.doc.pmi);
+    recognize::merge(&mut p, m.state(), &found);
+    let added = scheme::auto_scheme(&p, m.state(), &Default::default()).unwrap();
+    p.annotations.extend(added);
+    m.doc.pmi = p;
+    of_model::file::save(&m.doc, &path).unwrap();
+    let laid = evaluate(&m.doc.pmi, m.state(), m.doc.units);
+    let count = |f: fn(&AnnotationKind3d) -> bool| {
+        m.doc.pmi.annotations.iter().filter(|a| f(&a.kind)).count()
+    };
+    let frames = count(|k| matches!(k, AnnotationKind3d::Gtol { .. }));
+    let datums = count(|k| matches!(k, AnnotationKind3d::Datum { .. }));
+    assert!(frames > 0 && datums > 0);
+
+    let mut d = drawing(of_drawing::standard::Standard::iso(), Vec::new());
+    let source = ModelSource {
+        path: path.to_string_lossy().into_owned(),
+        hash: None,
+        configuration: None,
+        flat: None,
+        bodies: None,
+    };
+    d.add_standard_views(SHEET, source, false, None).unwrap();
+    let ids: Vec<u32> = d.doc.sheets[0].views.iter().map(|v| v.id).collect();
+    let only_pmi = ModelItems {
+        dimensions: false,
+        hole_callouts: false,
+        threads: false,
+        axes: false,
+        pmi: true,
+    };
+    let new = d.model_items(SHEET, &ids, &only_pmi).unwrap();
+    d.doc.next_id = new.iter().map(|a| a.id + 1).max().unwrap();
+    d.doc.sheets[0].annotations.extend(new);
+    let sheet = &d.doc.sheets[0];
+    let pmi_dims: Vec<(u32, u32)> = sheet
+        .annotations
+        .iter()
+        .filter_map(|a| match &a.kind {
+            AnnotationKind::Dimension(dim) => match dim.kind {
+                DimKind::Pmi { annotation, .. } => Some((a.id, annotation)),
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect();
+    assert!(!pmi_dims.is_empty());
+    let on_sheet =
+        |f: fn(&AnnotationKind) -> bool| sheet.annotations.iter().filter(|a| f(&a.kind)).count();
+    assert_eq!(
+        on_sheet(|k| matches!(k, AnnotationKind::Gtol { .. })),
+        frames
+    );
+    assert_eq!(
+        on_sheet(|k| matches!(k, AnnotationKind::DatumFeature { .. })),
+        datums
+    );
+    // Each dimension reads as its 3D annotation does, tolerance and all.
+    let r = render(&mut d);
+    for (id, annotation) in &pmi_dims {
+        let want = laid
+            .annotations
+            .iter()
+            .find(|a| a.id == *annotation)
+            .unwrap()
+            .text
+            .join(" ");
+        assert_eq!(text_of(&r, *id), plain(&want), "annotation {annotation}");
+    }
+    // Importing again adds nothing.
+    let again = d.model_items(SHEET, &ids, &only_pmi).unwrap();
+    assert!(again.is_empty(), "{again:?}");
 }

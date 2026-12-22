@@ -182,6 +182,30 @@ pub enum TableKind {
     },
     /// ISO 2768-1 general tolerances for a class.
     GeneralTolerance { class: ToleranceClass },
+    /// Bends of the flat pattern shown in `view`, tagged on the view.
+    Bend {
+        view: u32,
+        /// Draw each bend's tag at its bend line.
+        #[serde(default = "yes")]
+        show_tags: bool,
+    },
+    /// Forms (punches) of the flat pattern in `view`, measured from an
+    /// origin vertex or, without one, the flat's lower left corner.
+    Punch {
+        view: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        origin: Option<Pick>,
+    },
+    /// The weldment cut list of the part shown in `view`.
+    CutList {
+        view: u32,
+        /// Property columns after ITEM NO. and QTY.; DESCRIPTION, LENGTH,
+        /// ANGLE1 and ANGLE2 when empty.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        columns: Vec<String>,
+    },
+    /// The weld beads of the part shown in `view`.
+    Weld { view: u32 },
 }
 
 fn yes() -> bool {

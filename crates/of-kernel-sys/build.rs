@@ -42,6 +42,7 @@ const LEGACY_DE_LIBS: &[&str] = &[
     "TKIGES",
     "TKSTL",
     "TKXDESTEP",
+    "TKXDEIGES",
 ];
 
 fn main() {
@@ -70,7 +71,16 @@ fn main() {
         .file("cpp/thread.cpp")
         .file("cpp/skin.cpp")
         .file("cpp/assembly.cpp")
+        .file("cpp/pmi.cpp")
+        .file("cpp/colors.cpp")
         .file("cpp/hlr.cpp")
+        .file("cpp/sheet.cpp")
+        .file("cpp/surface.cpp")
+        .file("cpp/faceedit.cpp")
+        .file("cpp/shaping.cpp")
+        .file("cpp/bodytools.cpp")
+        .file("cpp/meshbrep.cpp")
+        .file("cpp/quality.cpp")
         .include(&include)
         .std("c++17")
         .flag_if_supported("-Wno-unused-parameter")
@@ -102,7 +112,19 @@ fn main() {
     println!("cargo:rerun-if-changed=cpp/thread.cpp");
     println!("cargo:rerun-if-changed=cpp/skin.cpp");
     println!("cargo:rerun-if-changed=cpp/assembly.cpp");
+    println!("cargo:rerun-if-changed=cpp/pmi.cpp");
+    println!("cargo:rerun-if-changed=cpp/colors.h");
+    println!("cargo:rerun-if-changed=cpp/colors.cpp");
+    println!("cargo:rerun-if-changed=cpp/facefind.h");
+    println!("cargo:rerun-if-changed=cpp/exchange.h");
     println!("cargo:rerun-if-changed=cpp/hlr.cpp");
+    println!("cargo:rerun-if-changed=cpp/sheet.cpp");
+    println!("cargo:rerun-if-changed=cpp/surface.cpp");
+    println!("cargo:rerun-if-changed=cpp/faceedit.cpp");
+    println!("cargo:rerun-if-changed=cpp/shaping.cpp");
+    println!("cargo:rerun-if-changed=cpp/bodytools.cpp");
+    println!("cargo:rerun-if-changed=cpp/meshbrep.cpp");
+    println!("cargo:rerun-if-changed=cpp/quality.cpp");
     println!("cargo:rerun-if-changed=src/lib.rs");
     println!("cargo:rerun-if-changed=src/probes.rs");
     println!("cargo:rerun-if-changed=cpp/probes.h");

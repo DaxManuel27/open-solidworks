@@ -475,6 +475,7 @@ pub fn generate(spec: &HardwareSpec) -> Result<(Document, String), String> {
     doc.material = Some(materials::Material {
         name: "Plain Carbon Steel".into(),
         density: 7800.0,
+        ..Default::default()
     });
     let part_no = format!("{standard} {name}");
     for (k, v) in [

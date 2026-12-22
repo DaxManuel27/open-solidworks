@@ -32,6 +32,7 @@ class Core {
     this.next = 1
     createInterface({ input: this.child.stdout }).on('line', (line) => {
       const msg = JSON.parse(line)
+      if (msg.method) return // progress notifications
       const p = this.pending.get(msg.id)
       this.pending.delete(msg.id)
       if (msg.error) p.reject(new Error(msg.error.message))

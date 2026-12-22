@@ -1,3 +1,4 @@
+#include "of-kernel-sys/cpp/exchange.h"
 #include "of-kernel-sys/cpp/ofk.h"
 #include "of-kernel-sys/src/lib.rs.h"
 
@@ -291,17 +292,33 @@ std::unique_ptr<Shape> clone_shape(const Shape &s) { return wrap(s.shape); }
 bool is_null(const Shape &s) { return s.shape.IsNull(); }
 bool is_valid(const Shape &s) { return !s.shape.IsNull() && BRepCheck_Analyzer(s.shape).IsValid(); }
 
-uint32_t count(const Shape &s, uint8_t kind) {
-  TopTools_IndexedMapOfShape m;
-  TopExp::MapShapes(s.shape, kind_of(kind), m);
-  return static_cast<uint32_t>(m.Extent());
+std::shared_ptr<const TopTools_IndexedMapOfShape> Shape::map(TopAbs_ShapeEnum kind) const {
+  std::lock_guard<std::mutex> guard(lock);
+  if (!keyed.IsEqual(shape)) {
+    for (auto &m : maps) m.reset();
+    keyed = shape;
+  }
+  auto &m = maps[kind];
+  if (!m) {
+    auto built = std::make_shared<TopTools_IndexedMapOfShape>();
+    TopExp::MapShapes(shape, kind, *built);
+    m = built;
+  }
+  return m;
 }
 
+void Shape::forget() const {
+  std::lock_guard<std::mutex> guard(lock);
+  for (auto &m : maps) m.reset();
+  keyed.Nullify();
+}
+
+uint32_t count(const Shape &s, uint8_t kind) { return static_cast<uint32_t>(s.map(kind_of(kind))->Extent()); }
+
 std::unique_ptr<Shape> sub_shape(const Shape &s, uint8_t kind, uint32_t index) {
-  TopTools_IndexedMapOfShape m;
-  TopExp::MapShapes(s.shape, kind_of(kind), m);
-  if (index >= static_cast<uint32_t>(m.Extent())) throw std::out_of_range("sub-shape index out of range");
-  return wrap(m(static_cast<int>(index) + 1));
+  auto m = s.map(kind_of(kind));
+  if (index >= static_cast<uint32_t>(m->Extent())) throw std::out_of_range("sub-shape index out of range");
+  return wrap((*m)(static_cast<int>(index) + 1));
 }
 
 std::unique_ptr<Shape> compound_new() {
@@ -310,7 +327,10 @@ std::unique_ptr<Shape> compound_new() {
   return wrap(c);
 }
 
-void compound_add(Shape &compound, const Shape &s) { BRep_Builder().Add(compound.shape, s.shape); }
+void compound_add(Shape &compound, const Shape &s) {
+  BRep_Builder().Add(compound.shape, s.shape);
+  compound.forget();
+}
 
 std::unique_ptr<Shape> make_box(double dx, double dy, double dz) {
   return wrap(BRepPrimAPI_MakeBox(dx, dy, dz).Shape());
@@ -1198,7 +1218,53 @@ Mesh tessellate(const Shape &s, double linear, double angular) {
       if (!tri->HasNormals()) BRepLib_ToolTriangulatedShape::ComputeNormals(face, tri);
       const gp_Trsf &tr = loc.Transformation();
       const bool rev = face.Orientation() == TopAbs_REVERSED;
+      // Surface texture coordinates in mm: the face's parameters scaled by
+      // the surface's average speed over them, so a texture keeps its size.
+      // One scale per face: where the speed varies (cones, spheres, uneven
+      // B-splines) the texture is stretched in places and right on average.
+      double su = 1, sv = 1;
+      if (tri->HasUVNodes()) {
+        BRepAdaptor_Surface surf(face, false);
+        // The face's own range: the surface may run far past it (a cone) or
+        // forever (a plane).
+        double u0 = RealLast(), u1 = RealFirst(), v0 = RealLast(), v1 = RealFirst();
+        for (int n = 1; n <= tri->NbNodes(); ++n) {
+          const gp_Pnt2d uv = tri->UVNode(n);
+          u0 = std::min(u0, uv.X());
+          u1 = std::max(u1, uv.X());
+          v0 = std::min(v0, uv.Y());
+          v1 = std::max(v1, uv.Y());
+        }
+        // Planes and cylinders have the same speed everywhere.
+        const auto type = surf.GetType();
+        const int grid = type == GeomAbs_Plane || type == GeomAbs_Cylinder ? 1 : 5;
+        double sum_u = 0, sum_v = 0;
+        int count = 0;
+        for (int k = 0; k < grid * grid; ++k) {
+          const double a = (k / grid + 0.5) / grid, b = (k % grid + 0.5) / grid;
+          gp_Pnt c;
+          gp_Vec du, dv;
+          try {
+            surf.D1(u0 + a * (u1 - u0), v0 + b * (v1 - v0), c, du, dv);
+          } catch (const Standard_Failure &) {
+            continue;
+          }
+          sum_u += du.Magnitude();
+          sum_v += dv.Magnitude();
+          ++count;
+        }
+        if (count > 0 && sum_u / count > 1e-12) su = sum_u / count;
+        if (count > 0 && sum_v / count > 1e-12) sv = sum_v / count;
+      }
       for (int n = 1; n <= tri->NbNodes(); ++n) {
+        if (tri->HasUVNodes()) {
+          const gp_Pnt2d uv = tri->UVNode(n);
+          mesh.uvs.push_back(static_cast<float>(uv.X() * su));
+          mesh.uvs.push_back(static_cast<float>(rev ? -uv.Y() * sv : uv.Y() * sv));
+        } else {
+          mesh.uvs.push_back(0.0f);
+          mesh.uvs.push_back(0.0f);
+        }
         gp_Pnt p = tri->Node(n).Transformed(tr);
         gp_Dir nr = tri->Normal(n);
         nr.Transform(tr);
@@ -1434,6 +1500,7 @@ Distance distance(const Shape &a, const Shape &b) {
 }
 
 void write_step(const Shape &s, rust::Str path) {
+  const ExchangeLock lock;
   quiet();
   STEPControl_Writer w;
   Interface_Static::SetCVal("write.step.unit", "MM");
@@ -1443,6 +1510,7 @@ void write_step(const Shape &s, rust::Str path) {
 }
 
 std::unique_ptr<Shape> read_step(rust::Str path) {
+  const ExchangeLock lock;
   quiet();
   STEPControl_Reader r;
   if (r.ReadFile(std::string(path).c_str()) != IFSelect_RetDone) throw std::runtime_error("could not read STEP file");
@@ -1453,6 +1521,7 @@ std::unique_ptr<Shape> read_step(rust::Str path) {
 }
 
 void write_iges(const Shape &s, rust::Str path) {
+  const ExchangeLock lock;
   quiet();
   IGESControl_Controller::Init();
   IGESControl_Writer w("MM", 1);
@@ -1462,6 +1531,7 @@ void write_iges(const Shape &s, rust::Str path) {
 }
 
 std::unique_ptr<Shape> read_iges(rust::Str path) {
+  const ExchangeLock lock;
   quiet();
   IGESControl_Controller::Init();
   IGESControl_Reader r;

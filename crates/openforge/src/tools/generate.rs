@@ -221,7 +221,7 @@ pub fn typescript() -> String {
     }
     out.push_str("} as const satisfies Record<ToolName, string>\n");
     // tsc checks every validated example against the generated types.
-    out.push_str("\n/** Schema examples, validated and replayed on the core in CI. */\n");
+    out.push_str("\n/** Schema examples, validated and replayed on the core by the tests. */\n");
     out.push_str("export const TOOL_EXAMPLES: { [K in ToolName]: ToolArgs[K][] } = {\n");
     for e in catalog() {
         let examples: Vec<String> = (e.tool.examples)().iter().map(Value::to_string).collect();

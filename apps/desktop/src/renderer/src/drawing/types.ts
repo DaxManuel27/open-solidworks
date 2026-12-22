@@ -149,7 +149,7 @@ export interface SheetRender {
 }
 
 /** Paper size of a sheet in mm, orientation applied. */
-export function paperSize(s: Sheet): P2 {
+export function paperSize(s: Pick<Sheet, 'size' | 'portrait'>): P2 {
   const IN = 25.4
   const sizes: Record<string, P2> = {
     a0: [1189, 841],

@@ -16,7 +16,7 @@ model judges the result.
 are compiled as-is and driven against `openforge serve`, with the same draft, inspect
 and commit path the desktop uses. Only the Electron settings store is replaced.
 
-- `node scripts/bench.mjs replay [label] [task…]` (also `pnpm bench`, run in CI)
+- `node scripts/bench.mjs replay [label] [task…]` (also `pnpm bench`, one of the local checks)
   serves recorded tool calls from an Ollama-compatible local endpoint. Deterministic,
   no model calls.
 - `node scripts/bench.mjs live --provider anthropic|ollama --model <id>` runs a real

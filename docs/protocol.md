@@ -66,6 +66,9 @@ clear edit state and rebuild from the base document with that variant's override
 | `measure`, `mass_properties` | `{refs}` or `{}`; active configuration geometry/material |
 | `import`, `export` | `{path}`; export also accepts `format` and optional `configuration` ID |
 | `hole.sizes`, `hole.dims`, `materials.list`, `units.parse` | Existing size/material/unit utilities |
+| `display.*` | Scene, lights, cameras, saved views, section and display options of a part or assembly. See [Display settings](#display-settings) |
+| `publish.preview` | `{template?, template_data?, views?, notes?, title?}` as `publish.pdf`; the 3D PDF page laid out without tessellating, for the template editor: `{width, height, items, model, images, views}` with `items` as `drawing.render` gives them, the model and fitted image rectangles in sheet mm, and the view button names. Parts and assemblies; reads only |
+| `publish.image.read` | `{path}`; a PNG or JPEG (8 MB at most) as `{data, width, height}`, `data` base64, for a template's image region. Needs no document |
 
 Invalid parameters use JSON-RPC error `-32602`, unknown methods `-32601` and
 operation failures code `1`; errors may carry `data: {code, path?, allowed?}` with a
@@ -143,6 +146,88 @@ chooses the end, middle or center of an edge nearest the click.
 `openforge info drawing.ofd` lists sheets and views with their errors;
 `openforge export drawing.ofd out.pdf|out.dxf` writes it.
 
+## Appearances and decals
+
+`appearance.*` methods change display data only. They never rebuild or tessellate, are
+undoable, and return the snapshot with a `look` and no `scene`. Undoing one does the same.
+
+| Methods | Parameters / behavior |
+| --- | --- |
+| `appearance.assign` | `{targets, library}` or `{targets, appearance}`; targets are `{type: face, face: Ref}`, `{type: feature, id}`, `{type: body, body}` and `{type: part}`. In an assembly, `{components: [key, ...], ...}` instead, with each key an array of instance keys from the top |
+| `appearance.clear` | `{targets?, components?, all?}`; what is beneath shows again |
+| `appearance.list` | Assignments (`missing: true` when the target is gone; it applies again if the target returns), decals and textures; in an assembly `{overrides, textures}` |
+| `appearance.library` | `{categories: [{name, appearances}], textures, default}`; needs no document |
+| `appearance.texture.add` | `{path}` or `{data}` (base64), `name?`; a PNG or JPEG, 8 MB, 16384 pixels on a side and 67 million pixels at most, not interlaced. Returns `texture: {id, width, height}`. The same bytes are stored once, and dropped when an edit removes their last use (assignment, override, decal or scene background). An image not used yet stays until then, but files are saved without it |
+| `appearance.texture.get` | `{texture: {type: stored, id} or {type: builtin, name}, map?}`; returns `{name, mime, data}`. `map` is `color` (sRGB), `normal` (linear, +Y up) or `bump` (linear) for built-in textures, which the core draws at 512 × 512 and which tile |
+| `appearance.decal.add` | `{image, faces, name?, mask?, mapping?, opacity?}`; returns `created`. `mapping.kind` must be given: `projection`, `cylindrical` or `spherical`. Without a mapping it is centred on the first face, no larger than fits. Parts only |
+| `appearance.decal.update`, `.delete`, `.reorder` | `{id, ...}`, `{ids}`, `{ids}` with every ID once; later decals are on top |
+
+A face shows its own assignment, else its feature's (the one that names the face), its
+body's, the part's, its body material's linked appearance, the part material's, and last
+the default. A mesh body with colours of its own keeps them over a material's appearance; only an
+assignment replaces them. An assembly's component override replaces all of that for the component and
+everything in it; the innermost override in an assembly wins, and an assembly's overrides
+win over those saved in its subassemblies.
+
+A part's look is in `scene.look`, or in `look` on results without a scene, where it applies
+to the scene the client has:
+
+```json
+{ "appearance_table": [{ "name": "Oak", "color": [1, 1, 1], "...": "..." }],
+  "face_appearance": "<base64 uint32 per mesh face; 4294967295 is the default>",
+  "mesh_appearance": { "<mesh body ID>": 0 },
+  "decals": [{ "id": 1, "image": {}, "mapping": {}, "face_indices": [4], "...": "..." }] }
+```
+
+An assembly's snapshots always carry `look: {appearance_table, component_appearance}`,
+mapping part instance keys joined with `/` to table indices. Each `scene.parts` mesh has its
+part's own `look`; its face array may run on past the mesh's faces.
+
+Texture coordinates come from the appearance's `mapping`: `crates/of-model/src/texture_map.rs`
+gives the formulas and `crates/of-model/tests/fixtures/texture-mapping.json` test vectors for
+other implementations. The texture turns by `rotation` about the origin, moves by `offset` along
+its own turned directions, and is then mirrored in place. Meshes carry `uvs` in mm for the
+`surface` mapping, scaled per face by its average, so faces that aren't planes or cylinders
+stretch it in places. A decal shows its image once, centred on the mapping's origin with `size`
+its width and height. A projected decal shows only on the sides facing it (normal · axis above
+1e-4).
+
+`export` writes `.gltf`, `.glb`, `.obj` and `.3mf` files showing the model's appearances, for
+parts and assemblies, hidden bodies and components included, and answers
+`{path, files, written: {materials, images, decals, cameras}, skipped: [{kind, name, reason}]}`.
+`files` is every file written; `skipped` names each `decal`, `texture`, `camera` or missing
+`component` left out and why. `format` may set the facets: `{format: "glb", deviation, angle}`
+(mm and radians; 0.05 and 0.2, 3MF 0.01).
+
+- glTF is in metres with the model's axes (Y up). Its materials use `KHR_materials_transmission`,
+  `_ior`, `_clearcoat` and `_emissive_strength`. Texture coordinates are baked with the formulas
+  above, and triangles split where the mapping has a seam. Bump maps become normal
+  maps, white 3 % of the tile above black at `bump_scale` 1. Decals are
+  primitives of their own, just off their faces, cut at the image's edges and blended; on surface
+  bodies they are on both sides. An image's own alpha counts only for an `image_alpha` mask. The
+  document's cameras are included; lights and the scene are not. Each component is a node, and
+  instances that look the same share a mesh. A `.gltf` holds its data and images inside.
+- OBJ is in mm and writes `name.mtl` and `name-<image>.png|jpg` beside it, spaces in names as `_`.
+  The clear parts of a decal are an image of greys (`map_d`); an opaque one has none.
+- 3MF is in mm: one object per body with a base colour per face, or the colours of a scanned mesh.
+  Textured faces get the texture's average colour.
+- On mesh bodies a `surface` mapping is written as `box`, as they have no surface of their own. A
+  colour mask on a JPEG decal and a JPEG bump map can't be converted and are reported.
+
+STEP and IGES files carry colours both ways. `export` writes the base colour each face shows
+(`appearance.color` as sRGB; opacity in STEP only), and nothing for the default appearance; an
+assembly's STEP file colours the instances that have a component override. `import` turns a
+body whose faces all have a colour into one body assignment, plus one face assignment for
+each face that differs, and answers `color_import: {bodies, faces, unmatched}` or
+`{error}` when the colours couldn't be read; there is none when the file has no colours.
+`asm.import_step` does the same in each part file, and gives a component override to an
+instance in one colour of its own. An instance's colour replaces its part's and its bodies', but
+not that of faces that differ from the rest of the part. Its
+`color_import: {bodies, faces, unmatched, components, error?}` counts over all part files and the
+component overrides; with `error`, some or all colours were left out.
+
+`openforge call FILE TOOL [JSON] [--save]` runs any catalog tool from the command line.
+
 ## Bodies, references and scenes
 
 Body IDs are opaque strings such as `b2:...`. They derive from creating feature and
@@ -174,6 +259,107 @@ Solid feature payloads can include `scope: [body IDs]`. Omitted/null scope keeps
 whole-part behavior. An explicit scope must be nonempty and every body must exist.
 Combine, split and move/copy instead have their own ordered `bodies` selection.
 
+## Display settings
+
+`display.*` methods change how a part or assembly is shown, never the model: nothing rebuilds or
+re-tessellates. Each edit is one undo step and returns a snapshot without `scene`; an edit that
+changes nothing adds no step. `doc.undo` and `doc.redo` also leave `scene` out when only display
+settings change, so keep the geometry already drawn. The core stores every setting; only the
+desktop draws pixels. Lengths are mm, angles radians, colours 0–1.
+
+Snapshots carry the settings as `display`, with defaults filled in:
+
+| Field | Value |
+| --- | --- |
+| `scene` | `{name, background, environment, environment_rotation, environment_intensity, floor, floor_offset, floor_shadows, floor_reflectivity}`, or null for the app's own background. `background` is `{type: "none"}`, `{type: "color", color}`, `{type: "gradient", top, bottom}`, `{type: "image", image}` or `{type: "environment"}` |
+| `lights`, `lights_edited` | The lights in use: `{id, name, type, …, color, intensity, shadows, display, render}`. Until one is changed (`lights_edited` false) they are the defaults, IDs 1 to 3. A sun light also has its `elevation` and `direction`, null when it is down |
+| `cameras` | `{id, name, pose, roll, locked}` |
+| `named_views` | `{name, pose, section?}`, unique names |
+| `views3d` | 3D views for model-based definition |
+| `snapshots` | `{id, name, pose, style, hidden?, hidden_components?, section?, thumbnail?}` |
+| `walks` | `{name, keys: [{time, pose}]}`, times in seconds and increasing |
+| `section` | `{planes, zonal?, caps, cap_color?, by_geometry, exclude?, exclude_components?}` or null. See [Section views](#section-views) |
+| `hidden_types` | One boolean per type, true when hidden, and `all` |
+| `tangent_edges` | `visible`, `phantom` or `removed` |
+| `style` | The view's own display style, which bodies and components without one of their own follow; null leaves it to the client |
+| `body_styles` | Display style by body ID (parts) |
+| `component_styles` | `[{component, style}]` (assemblies). The longest `component` that starts an instance's key applies |
+| `front` | Pose of the redefined front view, or null |
+| `render` | `{width, height, samples, time_limit, denoise, bounces, dpi, camera?, format}` |
+| `realistic`, `cartoon`, `perspective` | Booleans; realistic and cartoon exclude each other |
+| `viewports` | `{layout, linked}`; layout is `single`, `two_horizontal`, `two_vertical` or `four` |
+| `model_break` | `{normal, start, end, gap, line}` or null. The hidden band runs from `start` to `end` along `normal` from the origin |
+
+| Methods | Parameters / behavior |
+| --- | --- |
+| `display.get` | `{thumbnails?}`; returns `{display}` as above, without thumbnails unless asked |
+| `display.scene.library` | `{}`; returns `{scenes, environments, default_lights}` |
+| `display.scene.set` | `{library: name}`, `{scene}` or `{scene: null}` |
+| `display.light.add`, `.update`, `.delete` | `{kind, name?, color?, intensity?, shadows?, display?, render?}`; the same with `id` and `kind?`; `{ids}`. The first change keeps the default lights as the document's own |
+| `display.camera.add`, `.update`, `.delete` | `{pose, name?, roll?, locked?}`; the same with `id`; `{ids}`. A locked camera only moves in a call with `locked: false` |
+| `display.named_view.add`, `.update`, `.delete` | `{name, pose, section?}`; `{name, new_name?, pose?, section?}`; `{names}` |
+| `display.view3d.add`, `.update`, `.delete`, `.reorder` | 3D views; see the [tool catalog](#tool-catalog) |
+| `display.snapshot.add`, `.update`, `.delete` | `{pose, name?, style?, hidden?, hidden_components?, section?, thumbnail?}`; the same with `id`; `{ids}` |
+| `display.walk.add`, `.update`, `.delete` | `{keys, name?}`; `{name, new_name?, keys?}`; `{names}` |
+| `display.section.set`, `.clear` | `{section}`; `{}` |
+| `display.section.planes` | `{section?}`; returns `{planes}`, the world planes to clip with |
+| `display.section.geometry` | `{section?, frame?}`; returns `{planes, faces, mesh, uncapped}`, the measured cut faces |
+| `display.options.set` | `{hidden_types?, tangent_edges?, style?, realistic?, cartoon?, perspective?, viewports?}`; `hidden_types` may list only the types that change, and `style: null` clears it |
+| `display.model_break.set` | `{model_break}` or null |
+| `display.front.set` | `{pose}` or null |
+| `display.body_style.set` | `{bodies, style}`; parts only, null style to clear |
+| `display.component_style.set` | `{component, style}`; assemblies only, null style to clear |
+| `display.render.set` | Any `render` field; `camera: null` for the current view |
+| `display.sun` | `{latitude, longitude, time, utc_offset?}` in degrees, `YYYY-MM-DDTHH:MM` and hours; returns `{elevation, azimuth, direction}`. Model up is +Y, north -Z and east +X; `direction` is null below the horizon |
+| `display.sun.path` | `{latitude, longitude, date, utc_offset?, from?, to?, step?}`; returns `{samples: [{time, elevation, azimuth, direction}], sunrise, sunset, daylight_minutes}`. Sunrise and sunset are for the sun's centre without refraction, null if there is none that day |
+
+`.add` returns the new ID as `created`, except for named views and walks, which go by name.
+
+3D views, snapshots and sections list a part's bodies in `hidden` and `exclude`, and an
+assembly's components in `hidden_components` and `exclude_components`: instance keys from the
+top, such as `["4", "1"]`, each standing for everything inside it. The other document's lists are
+refused. A pose's `up` must not run along its line of sight.
+
+### Section views
+
+A section plane is `{reference?, component?, origin?, normal?, offset, rotation, flip}`. It starts at
+its `reference` (a plane or flat face; in an assembly inside `component`, a list of instance keys, or
+the assembly's own plane without one) or at `origin` and `normal`. It turns by `rotation[0]` about the
+starting plane's X axis, then by `rotation[1]` about the starting plane's Y axis, then moves `offset`
+along its turned normal. Rotations turn about the starting plane's origin; for a face that is its
+centroid. An explicit plane's X axis is world Y × normal, or world X for a normal along Y.
+
+The side the normal points at is hidden, and `flip` hides the other one without moving the plane. What
+is behind every plane, and inside `zonal` when it is given, stays.
+
+A `section` in any `display.*` edit is refused when a reference, `exclude` body or
+`exclude_components` component doesn't exist or a reference isn't flat. `exclude` is for parts,
+`exclude_components` (lists of instance keys; a subassembly covers its components) for assemblies.
+References can still break when the model changes: the two methods below then return the same error.
+
+`display.section.planes` and `display.section.geometry` use the document's section when `section` is
+omitted, whatever its `by_geometry` says, and change nothing. An assembly is cut where it is drawn,
+exploded or not. Ask again after an edit that moves geometry.
+
+- `planes`: `{source, index, origin, x_dir, normal, clip}`. `source` is `plane` with the index in
+  `section.planes`, or `zone` with 0 to 5 for min x, max x, min y, max y, min z and max z. `normal`
+  points at the hidden side. `clip` is `[a, b, c, d]` with `ax + by + cz + d ≥ 0` for what stays.
+  `display.section.geometry` adds `properties`, the area properties of all faces on the plane, or
+  null when there are none.
+- `faces`: `{body, component?, plane, area, perimeter, centroid, normal, u, v, ixx, iyy, ixy, polar,
+  principal, angle}`, as `section_properties` returns them; `plane` indexes `planes`.
+- `mesh`: a mesh like `scene.body` with one face per entry of `faces`, in order, whose edges are the
+  outlines, or null. MCP results leave it out.
+- `uncapped`: `{body, component?, reason}` for surface and mesh bodies the cut crosses, and solids the
+  kernel failed on.
+
+Hidden bodies and components aren't cut. Where a plane only touches a body's own flat face there is no
+cut face, so a plane on an outside face cuts nothing (`section_properties` counts that face).
+
+Meshes (`scene.body` and an assembly's `scene.parts`) carry `edge_flags`, one uint32 per edge as
+base64: 0 a sharp or free edge, 1 a tangent edge (its faces are G1 along it, within 0.1°), 2 the
+smooth seam of a closed face.
+
 ## Feature payloads
 
 All use `feature.add/update/preview`, so desktop, CLI RPC and MCP share semantics.
@@ -204,7 +390,7 @@ run `cargo run -p openforge -- generate` instead. -->
 | `loft` | `profiles`, `centerline?`, `closed?`, `cut?`, `end?`, `guides?`, `merge?`, `reversed?`, `ruled?`, `scope?`, `start?` | Loft through two or more closed profiles in order. |
 | `boundary` | `sections`, `curves`, `cut?`, `merge?`, `scope?` | A solid bounded by sections in one direction and crossing curves in the other. |
 | `combine` | `bodies`, `operation`, `scope?` | Boolean of bodies: fuse, cut (from the first) or common. |
-| `move_body` | `bodies`, `copy?`, `origin?`, `rotation?`, `scope?`, `translation?` | Move, rotate or copy bodies. |
+| `move_body` | `bodies`, `about?`, `along?`, `copies?`, `copy?`, `mates?`, `origin?`, `rotation?`, `scope?`, `to_point?`, `translation?` | Move, rotate or copy bodies. |
 | `split_body` | `bodies`, `keep?`, `plane?`, `retained_pieces?`, `scope?`, `tools?` | Split bodies with a plane. |
 | `plane` | `mode`, `reference`, `distance`, `flip?`, `scope?` | Parallel to a plane or planar face, `distance` along its normal. |
 | `plane` | `mode`, `reference`, `axis`, `angle`, `scope?` | Through a line, at `angle` to a plane. |
@@ -212,11 +398,13 @@ run `cargo run -p openforge -- generate` instead. -->
 | `plane` | `mode`, `a`, `b`, `scope?` | Halfway between two planes or faces. |
 | `plane` | `mode`, `reference`, `point`, `scope?` | Parallel to `reference`, through `point`. |
 | `plane` | `mode`, `edge`, `at_end?`, `scope?` | Normal to an edge at its start (or end). |
+| `plane` | `mode`, `body`, `facets`, `scope?` | Fitted to triangles of a mesh body. |
 | `axis` | `mode`, `a`, `b`, `scope?` | Through two points. |
 | `axis` | `mode`, `a`, `b`, `scope?` | Where two planes meet. |
 | `axis` | `mode`, `face`, `scope?` | The axis of a cylindrical or conical face, or a circular edge. |
 | `axis` | `mode`, `edge`, `scope?` | Along a straight edge or sketch line. |
 | `axis` | `mode`, `point`, `face`, `scope?` | Through a point, normal to a plane. |
+| `axis` | `mode`, `body`, `facets`, `scope?` | Through a cylindrical run of a mesh body's triangles. |
 | `point` | `mode`, `x`, `y`, `z`, `scope?` | Model coordinates, mm. |
 | `point` | `mode`, `target`, `scope?` | On a vertex or sketch point; at the center of a face or circular edge. |
 | `coord_sys` | `origin`, `scope?`, `x_axis?`, `z_axis?` | A coordinate system at a point. |
@@ -229,6 +417,83 @@ run `cargo run -p openforge -- generate` instead. -->
 | `linear_pattern` | `features`, `direction1`, `direction2?`, `scope?` | Repeat features along one or two directions. |
 | `circular_pattern` | `features`, `axis`, `count`, `angle`, `equal_spacing?`, `reverse?`, `scope?` | Repeat features around an axis. |
 | `mirror` | `plane`, `features?`, `keep_original?`, `scope?` | Mirror features, or the whole body, about a plane. |
+| `base_flange` | `sketch`, `sheet`, `end1?`, `end2?`, `reverse?`, `scope?`, `side?` | The first sheet metal feature, or a tab on a sheet metal face. |
+| `edge_flange` | `edges`, `length`, `angle?`, `angle_from?`, `bend?`, `end_offset?`, `gap?`, `measure?`, `position?`, `position_offset?`, `profiles?`, `reverse?`, `scope?`, `start_offset?` | Walls bent up from edges of a sheet metal body. |
+| `flat_pattern` | `break_corners?`, `corner_treatment?`, `exclude?`, `fixed_face?`, `scope?`, `simplify_bends?`, `split_bend_regions?` | Every sheet metal body flattened; suppress it to show the part formed. |
+| `hem` | `edges`, `kind`, `allowance?`, `gap?`, `length?`, `position?`, `reverse?`, `scope?` | Fold sheet edges back on themselves. |
+| `miter_flange` | `sketch`, `edges`, `bend?`, `end_offset?`, `gap?`, `position?`, `scope?`, `start_offset?` | Flanges from one profile along a chain of edges, mitered at corners. |
+| `sketched_bend` | `sketch`, `angle?`, `bend?`, `fixed?`, `position?`, `reverse?`, `scope?` | Bend the sheet along a sketched line. |
+| `jog` | `sketch`, `offset`, `angle?`, `bend?`, `dimension?`, `fix_projected_length?`, `fixed?`, `position?`, `reverse?`, `scope?` | A Z-shaped offset of the sheet along a sketched line. |
+| `cross_break` | `face`, `angle?`, `radius?`, `reverse?`, `scope?` | Cosmetic stiffening crosses on a flat sheet face. |
+| `swept_flange` | `profile`, `path`, `bend?`, `scope?`, `sheet?`, `side?` | An open sheet metal profile swept along a path. |
+| `lofted_bend` | `profile1`, `profile2`, `sheet`, `deviation?`, `facets?`, `method?`, `reverse?`, `scope?` | A faceted sheet metal transition between two open profiles. |
+| `rip` | `edges`, `gap?`, `scope?` | Cut gaps along corner edges so walls can unfold. |
+| `insert_bends` | `fixed_face`, `sheet`, `rip_gap?`, `rips?`, `scope?` | Turn a thin-walled solid's sharp corners into bends. |
+| `convert_to_sheet_metal` | `fixed_face`, `sheet`, `bend_edges`, `keep_body?`, `rip_gap?`, `scope?` | Make sheet metal walls from a solid's faces. |
+| `unfold` | `fixed_face?`, `scope?` | Flatten a sheet metal body until the next Fold. |
+| `fold` | `scope?` | Form an unfolded body again, keeping cuts made while flat. |
+| `normal_cut` | `sketch`, `scope?` | A cut through sheet metal square to the sheet. |
+| `corner_relief` | `bends?`, `centered?`, `kind?`, `ratio?`, `scope?`, `slit?` | Relief cuts where two bends meet at a corner. |
+| `closed_corner` | `faces`, `coplanar?`, `gap?`, `kind?`, `overlap_ratio?`, `scope?` | Extend flanges so they close a corner. |
+| `welded_corner` | `edge`, `fillet?`, `scope?`, `size?`, `stop?`, `symbol?` | A weld bead along a closed corner's seam. |
+| `break_corner` | `corner`, `edges?`, `internal_only?`, `scope?` | Chamfer or round corners of the sheet's outline. |
+| `bend_notch` | `bends?`, `both_ends?`, `depth?`, `scope?`, `shape?`, `width?` | Notches at the ends of bend lines. |
+| `tab_and_slot` | `edge`, `face`, `length`, `clearance?`, `corners?`, `count?`, `end?`, `height?`, `length_clearance?`, `scope?`, `spacing?`, `start?`, `through_all?`, `width_clearance?` | Tabs on one sheet metal body through slots in another. |
+| `sheet_metal_gusset` | `bend`, `depth`, `width`, `angle?`, `depth2?`, `position?`, `punch_id?`, `rounded_back?`, `scope?` | A stiffening rib pressed across a bend. |
+| `form_tool` | `shape`, `face`, `flip?`, `punch_id?`, `rotation?`, `scope?`, `sketch?` | Forming tools pressed into a sheet metal face. |
+| `forming_tool` | `stopping_face`, `insertion_point?`, `remove_faces?`, `scope?` | Marks this part as a forming tool for other parts to use. |
+| `weldment` | `scope?` | Marks the part as a weldment (one per part, before its members). |
+| `structural_member` | `profile`, `groups`, `align?`, `allow_protrusion?`, `connected?`, `merge_miter_trimmed?`, `mirror?`, `offset?`, `pierce?`, `rotation?`, `scope?` | A profile swept along sketch segments, one body per segment. |
+| `trim_extend` | `bodies`, `boundary`, `allow_extension?`, `gap?`, `kind?`, `scope?` | Members cut back or lengthened to faces, planes or other bodies. |
+| `end_cap` | `faces`, `thickness`, `corners?`, `direction?`, `offset?`, `scope?` | Plates closing members' ends. |
+| `weld_gusset` | `faces`, `shape`, `thickness`, `chamfer?`, `location?`, `offset?`, `scope?`, `side?` | A plate in the corner between two members. |
+| `weld_bead` | `path`, `size`, `from_to?`, `intermittent?`, `kind?`, `mass_per_length?`, `material?`, `process?`, `scope?`, `sides?`, `symbol?`, `tangent?` | A cosmetic or modeled fillet weld bead. |
+| `extruded_surface` | `sketch`, `end1`, `cap_ends?`, `end2?`, `reverse?`, `scope?` | A surface extruded from a sketch's open or closed contours. |
+| `revolved_surface` | `sketch`, `axis`, `angle`, `reverse?`, `scope?` | A surface revolved from a sketch's contours about an axis. |
+| `swept_surface` | `profile`, `path`, `orientation?`, `scope?` | A surface swept from an open or closed profile along a path. |
+| `lofted_surface` | `profiles`, `ruled?`, `scope?` | A surface lofted through profiles in order. |
+| `boundary_surface` | `curves1`, `curves2?`, `scope?` | A surface bounded by curves in one or two directions. |
+| `planar_surface` | `edges?`, `scope?`, `sketch?` | A flat surface inside a closed sketch or loop of edges. |
+| `offset_surface` | `faces`, `distance`, `flip?`, `scope?` | Copies of faces moved along their normals, as a surface. |
+| `knit` | `bodies`, `create_solid?`, `scope?`, `tolerance?` | Join surface bodies along shared edges, optionally into a solid. |
+| `thicken` | `body`, `thickness`, `cut?`, `fill_volume?`, `merge?`, `scope?`, `side?` | Give a surface body thickness, making a solid (or a cut). |
+| `cut_with_surface` | `surface`, `flip?`, `scope?` | Cut away the solids on one side of a surface. |
+| `delete_face` | `faces`, `mode?`, `scope?` | Remove faces, leaving a gap, patching it or filling it. |
+| `move_face` | `faces`, `motion`, `scope?` | Offset, translate or rotate faces of a solid. |
+| `replace_face` | `faces`, `replacement`, `scope?` | Replace faces of a solid with a surface. |
+| `delete_hole` | `faces`, `scope?` | Remove the holes of surface faces. |
+| `filled_surface` | `boundary`, `constraints?`, `create_solid?`, `merge?`, `scope?` | A patch filling a loop of edges and curves. |
+| `ruled_surface` | `edges`, `direction`, `distance`, `alternate_side?`, `knit?`, `scope?` | Strips of straight lines from edges. |
+| `radiate_surface` | `edges`, `plane`, `distance`, `flip?`, `scope?` | Strips from edges parallel to a plane. |
+| `trim_surface` | `bodies`, `pieces?`, `remove?`, `scope?`, `split_all?`, `tool?` | Cut surfaces with a tool or each other, keeping chosen pieces. |
+| `untrim_surface` | `faces`, `mode?`, `scope?` | Restore surface faces to their natural boundary, or fill their holes. |
+| `extend_surface` | `edges`, `end`, `linear?`, `scope?` | Extend surfaces past their open edges. |
+| `mid_surface` | `body?`, `knit?`, `pairs?`, `position?`, `scope?`, `threshold?` | A surface midway between pairs of faces. |
+| `freeform` | `face`, `moves`, `continuity?`, `grid?`, `scope?` | Reshape a face by moving its control points. |
+| `surface_flatten` | `faces`, `accuracy?`, `fixed?`, `scope?`, `tears?` | Lay doubly curved faces out flat. |
+| `delete_body` | `bodies`, `keep?`, `scope?` | Remove bodies, or keep only the chosen ones. |
+| `intersect` | `tools`, `cap_planar?`, `consume_surfaces?`, `exclude?`, `merge?`, `mode?`, `scope?` | Solids from the regions bodies, surfaces and planes enclose. |
+| `scale` | `about?`, `bodies?`, `factor?`, `factors?`, `scope?`, `shrinkage?` | Scale bodies uniformly or per axis. |
+| `heal` | `bodies?`, `faces?`, `gaps?`, `scope?`, `tolerance?` | Repair imported geometry: faulty faces and gaps between faces. |
+| `flex` | `mode`, `origin`, `axis`, `accuracy?`, `bodies?`, `scope?`, `toward?`, `trim?` | Bend, twist, taper or stretch bodies between trim planes. |
+| `deform` | `mode`, `accuracy?`, `bodies?`, `scope?` | Freeform deformation: point, curve to curve or surface push. |
+| `indent` | `target`, `tool`, `thickness`, `clearance?`, `cut?`, `scope?` | Press a tool body into a target body. |
+| `insert_part` | `path`, `bodies?`, `configuration?`, `mirror?`, `rotation?`, `scope?`, `transfer?`, `translation?` | Another part's bodies, linked to its file. |
+| `defeature` | `bodies?`, `faces?`, `fillets_below?`, `holes_below?`, `scope?` | Remove faces and small holes and fillets, healing the gaps. |
+| `slicing` | `plane`, `count`, `spacing`, `bodies?`, `offset?`, `scope?` | Section curves through bodies on evenly spaced planes. |
+| `parting_line` | `pull`, `body?`, `draft_angle?`, `reverse?`, `scope?`, `split_faces?` | Where the mould splits: edges between faces pulled each way. |
+| `shut_off_surfaces` | `parting_line`, `patch?`, `patches?`, `scope?` | Patches closing a moulded part's through openings. |
+| `parting_surface` | `parting_line`, `distance`, `mode?`, `reverse?`, `scope?` | The surface dividing the core block from the cavity block. |
+| `tooling_split` | `parting_line`, `sketch`, `depth1`, `depth2`, `interlock?`, `scope?` | A block split into core and cavity around the part. |
+| `mold_core` | `body`, `sketch`, `depth1`, `depth2?`, `draft?`, `reverse?`, `scope?` | A side core or lifter pulled out of a mould block. |
+| `convert_to_mesh` | `body`, `angle?`, `chord?`, `keep?`, `scope?` | Turn a solid or surface into a graphics mesh body. |
+| `decimate_mesh` | `body`, `target`, `facets?`, `preserve_boundary?`, `scope?` | Reduce a mesh body's triangle count. |
+| `segment_mesh` | `body`, `angle?`, `min_area?`, `scope?` | Group a mesh body's triangles into regions. |
+| `mesh_prep` | `body`, `steps`, `scope?` | Clean up scan data step by step. |
+| `mesh_to_brep` | `body`, `group_facets?`, `max_facets?`, `scope?`, `solid?` | Turn a graphics mesh into a surface or solid of triangle faces. |
+| `surface_from_mesh` | `body`, `extend?`, `facets?`, `fit?`, `group?`, `scope?` | A surface fitted to a region of a mesh body. |
+| `mesh_to_solid` | `body`, `angle?`, `min_area?`, `scope?` | A solid fitted to a closed mesh, region by region. |
+| `mesh_sections` | `body`, `plane`, `count`, `spacing`, `offset?`, `scope?` | Section curves through a mesh body. |
 
 <!-- /generated:features -->
 
@@ -298,8 +563,8 @@ with units and bounds in field descriptions. Every object is closed
 validated before a tool runs: a misspelled, missing or out-of-range field fails with
 JSON-RPC `-32602` and the JSON path, for example
 `invalid add_feature arguments: /feature: Additional properties are not allowed
-('radios' was unexpected)`. Each schema carries `examples`, which CI validates and
-replays on the core. Desktop JSON-RPC calls are not schema-checked.
+('radios' was unexpected)`. Each schema carries `examples`, which the tests validate and
+replay on the core. Desktop JSON-RPC calls are not schema-checked.
 `apps/desktop/src/shared/tools.gen.ts` holds the matching TypeScript types.
 
 <!-- generated:tools -->
@@ -314,8 +579,77 @@ run `cargo run -p openforge -- generate` instead. -->
 | `topology` | `doc.topology` | read | `detail?` |
 | `get_sketch` | `sketch.get` | read | `id`, `detail?` |
 | `solve_spatial_sketch` | `sketch3d.solve` | read | `sketch`, `detail?`, `drag?` |
-| `measure` | `measure` | read | `refs`, `detail?` |
-| `mass_properties` | `mass_properties` | read | `detail?` |
+| `measure` | `measure` | read | `refs`, `detail?`, `options?` |
+| `mass_properties` | `mass_properties` | read | `bodies?`, `detail?`, `frame?`, `include_hidden?` |
+| `section_properties` | `section_properties` | read | `target`, `detail?`, `frame?` |
+| `add_sensor` | `sensor.add` | edit (draft) | `sensor`, `detail?`, `limit?`, `name?` |
+| `update_sensor` | `sensor.update` | edit (draft) | `id`, `detail?`, `enabled?`, `limit?`, `name?` |
+| `delete_sensor` | `sensor.delete` | edit (draft) | `id`, `detail?` |
+| `mass_override` | `doc.mass_override` | edit (draft) | `detail?`, `value?` |
+| `set_body_material` | `doc.set_body_material` | edit (draft) | `body`, `detail?`, `material?` |
+| `check_geometry` | `doc.check` | read | `bodies?`, `detail?`, `gap?`, `min_radius?`, `short_edge?` |
+| `geometry_analysis` | `doc.geometry_analysis` | read | `detail?`, `knife_angle?`, `sliver_width?`, `small_edge?`, `small_face?` |
+| `statistics` | `doc.statistics` | read | `detail?`, `rebuild?` |
+| `pmi_recognize` | `pmi.recognize` | edit (draft) | `detail?`, `recognition?` |
+| `pmi_state` | `pmi.state` | read | `detail?` |
+| `add_pmi_annotation` | `pmi.add_annotation` | edit (draft) | `annotation`, `at?`, `detail?`, `view?` |
+| `update_pmi_annotation` | `pmi.update_annotation` | edit (draft) | `id`, `annotation?`, `at?`, `detail?`, `flipped?`, `hidden?`, `view?` |
+| `delete_pmi` | `pmi.delete` | edit (draft) | `ids`, `detail?` |
+| `add_pmi_feature` | `pmi.add_feature` | edit (draft) | `feature`, `faces`, `detail?`, `name?` |
+| `add_3d_view` | `display.view3d.add` | edit (draft) | `pose`, `annotation_view?`, `annotations?`, `configuration?`, `detail?`, `hidden?`, `hidden_components?`, `name?`, `publish?`, `section?`, `style?`, `thumbnail?` |
+| `update_3d_view` | `display.view3d.update` | edit (draft) | `id`, `annotation_view?`, `annotations?`, `configuration?`, `detail?`, `hidden?`, `hidden_components?`, `name?`, `pose?`, `publish?`, `section?`, `style?`, `thumbnail?` |
+| `delete_3d_views` | `display.view3d.delete` | edit (draft) | `ids`, `detail?` |
+| `reorder_3d_views` | `display.view3d.reorder` | edit (draft) | `ids`, `detail?` |
+| `assign_appearance` | `appearance.assign` | edit (draft) | `appearance?`, `components?`, `detail?`, `library?`, `targets?` |
+| `clear_appearance` | `appearance.clear` | edit (draft) | `all?`, `components?`, `detail?`, `targets?` |
+| `list_appearances` | `appearance.list` | read | `detail?` |
+| `appearance_library` | `appearance.library` | read | `detail?` |
+| `add_texture` | `appearance.texture.add` | file/session (not in drafts) | `data?`, `detail?`, `name?`, `path?` |
+| `get_texture` | `appearance.texture.get` | read | `texture`, `detail?`, `map?` |
+| `add_decal` | `appearance.decal.add` | edit (draft) | `image`, `faces`, `detail?`, `mapping?`, `mask?`, `name?`, `opacity?` |
+| `update_decal` | `appearance.decal.update` | edit (draft) | `id`, `detail?`, `faces?`, `hidden?`, `image?`, `mapping?`, `mask?`, `name?`, `opacity?` |
+| `delete_decals` | `appearance.decal.delete` | edit (draft) | `ids`, `detail?` |
+| `reorder_decals` | `appearance.decal.reorder` | edit (draft) | `ids`, `detail?` |
+| `get_display` | `display.get` | read | `detail?`, `thumbnails?` |
+| `scene_library` | `display.scene.library` | read | `detail?` |
+| `set_scene` | `display.scene.set` | edit (draft) | `detail?`, `library?`, `scene?` |
+| `add_light` | `display.light.add` | edit (draft) | `kind`, `color?`, `detail?`, `display?`, `intensity?`, `name?`, `render?`, `shadows?` |
+| `update_light` | `display.light.update` | edit (draft) | `id`, `color?`, `detail?`, `display?`, `intensity?`, `kind?`, `name?`, `render?`, `shadows?` |
+| `delete_lights` | `display.light.delete` | edit (draft) | `ids`, `detail?` |
+| `add_camera` | `display.camera.add` | edit (draft) | `pose`, `detail?`, `locked?`, `name?`, `roll?` |
+| `update_camera` | `display.camera.update` | edit (draft) | `id`, `detail?`, `locked?`, `name?`, `pose?`, `roll?` |
+| `delete_cameras` | `display.camera.delete` | edit (draft) | `ids`, `detail?` |
+| `add_named_view` | `display.named_view.add` | edit (draft) | `name`, `pose`, `detail?`, `section?` |
+| `update_named_view` | `display.named_view.update` | edit (draft) | `name`, `detail?`, `new_name?`, `pose?`, `section?` |
+| `delete_named_views` | `display.named_view.delete` | edit (draft) | `names`, `detail?` |
+| `add_snapshot` | `display.snapshot.add` | edit (draft) | `pose`, `detail?`, `hidden?`, `hidden_components?`, `name?`, `section?`, `style?`, `thumbnail?` |
+| `update_snapshot` | `display.snapshot.update` | edit (draft) | `id`, `detail?`, `hidden?`, `hidden_components?`, `name?`, `pose?`, `section?`, `style?`, `thumbnail?` |
+| `delete_snapshots` | `display.snapshot.delete` | edit (draft) | `ids`, `detail?` |
+| `add_walk` | `display.walk.add` | edit (draft) | `keys`, `detail?`, `name?` |
+| `update_walk` | `display.walk.update` | edit (draft) | `name`, `detail?`, `keys?`, `new_name?` |
+| `delete_walks` | `display.walk.delete` | edit (draft) | `names`, `detail?` |
+| `set_section_view` | `display.section.set` | edit (draft) | `section`, `detail?` |
+| `section_planes` | `display.section.planes` | read | `detail?`, `section?` |
+| `section_geometry` | `display.section.geometry` | read | `detail?`, `frame?`, `section?` |
+| `clear_section_view` | `display.section.clear` | edit (draft) | `detail?` |
+| `set_display_options` | `display.options.set` | edit (draft) | `cartoon?`, `detail?`, `hidden_types?`, `perspective?`, `realistic?`, `style?`, `tangent_edges?`, `viewports?` |
+| `set_model_break` | `display.model_break.set` | edit (draft) | `model_break`, `detail?` |
+| `set_front_view` | `display.front.set` | edit (draft) | `pose`, `detail?` |
+| `set_body_style` | `display.body_style.set` | edit (draft) | `bodies`, `style`, `detail?` |
+| `set_component_style` | `display.component_style.set` | file/session (not in drafts) | `component`, `style`, `detail?` |
+| `set_render` | `display.render.set` | edit (draft) | `bounces?`, `camera?`, `denoise?`, `detail?`, `dpi?`, `format?`, `height?`, `samples?`, `time_limit?`, `width?` |
+| `sun_position` | `display.sun` | read | `latitude`, `longitude`, `time`, `detail?`, `utc_offset?` |
+| `sun_path` | `display.sun.path` | read | `latitude`, `longitude`, `date`, `detail?`, `from?`, `step?`, `to?`, `utc_offset?` |
+| `publish_3d_pdf` | `publish.pdf` | file/session (not in drafts) | `path`, `attach_step?`, `detail?`, `notes?`, `poster?`, `template?`, `template_data?`, `title?`, `views?` |
+| `pdf_templates` | `publish.templates` | read | `detail?` |
+| `read_pdf_template` | `publish.template.read` | read | `path`, `detail?` |
+| `save_pdf_template` | `publish.template.save` | file/session (not in drafts) | `path`, `template`, `detail?` |
+| `auto_tolerance` | `pmi.auto_scheme` | edit (draft) | `detail?`, `features?`, `part_type?`, `primary?`, `replace?`, `secondary?`, `tertiary?`, `tolerance_type?` |
+| `tolerance_status` | `pmi.status` | read | `detail?` |
+| `pmi_settings` | `pmi.settings` | edit (draft) | `settings`, `detail?` |
+| `add_annotation_view` | `pmi.add_view` | edit (draft) | `name`, `normal`, `up`, `detail?`, `plane?` |
+| `update_annotation_view` | `pmi.update_view` | edit (draft) | `id`, `detail?`, `name?`, `normal?`, `plane?`, `up?` |
+| `compare_parts` | `doc.compare` | read | `path`, `detail?` |
 | `new_sketch` | `sketch.new` | edit (draft) | `plane`, `detail?` |
 | `edit_sketch` | `sketch.edit` | edit (draft) | `id`, `op`, `detail?` |
 | `close_sketch` | `sketch.close` | edit (draft) | `detail?` |
@@ -331,14 +665,24 @@ run `cargo run -p openforge -- generate` instead. -->
 | `activate_configuration` | `configuration.activate` | edit (draft) | `id`, `detail?` |
 | `delete_configuration` | `configuration.delete` | edit (draft) | `id`, `detail?` |
 | `body_display` | `body.display` | edit (draft) | `id`, `detail?`, `hidden?`, `name?` |
-| `set_material` | `doc.set_material` | edit (draft) | `density?`, `detail?`, `name?` |
+| `set_material` | `doc.set_material` | edit (draft) | `density?`, `detail?`, `material?`, `name?` |
+| `list_materials` | `materials.list` | read | `detail?`, `libraries?` |
+| `save_material_library` | `materials.save_library` | file/session (not in drafts) | `path`, `name`, `materials`, `detail?` |
 | `new_part` | `doc.new` | file/session (not in drafts) | `detail?` |
 | `open_part` | `doc.open` | file/session (not in drafts) | `path`, `detail?` |
 | `save_part` | `doc.save` | file/session (not in drafts) | `detail?`, `path?` |
-| `export` | `export` | file/session (not in drafts) | `path`, `configuration?`, `detail?` |
-| `set_part_properties` | `doc.properties.set` | edit (draft) | `properties`, `additionalProperties?`, `detail?` |
+| `export` | `export` | file/session (not in drafts) | `path`, `bend_notes?`, `bodies?`, `configuration?`, `detail?`, `dxf_version?`, `per_body?`, `pmi?` |
+| `cut_list` | `doc.cut_list` | read | `detail?` |
+| `set_cut_list` | `doc.cut_list.set` | edit (draft) | `settings`, `detail?` |
+| `weldment_profiles` | `weldment.profiles` | read | `detail?`, `family?`, `size?` |
+| `sheet_metal_gauges` | `sheet_metal.gauges` | read | `detail?`, `table?` |
+| `sheet_metal_info` | `doc.sheet_metal` | read | `detail?`, `outline?` |
+| `set_part_properties` | `doc.properties.set` | edit (draft) | `properties`, `detail?` |
 | `set_dimension_display` | `doc.dimension_display.set` | edit (draft) | `key`, `detail?`, `name?`, `show?` |
-| `import` | `import` | file/session (not in drafts) | `path`, `detail?` |
+| `import` | `import` | file/session (not in drafts) | `path`, `detail?`, `mesh?`, `pmi?` |
+| `analysis` | `doc.analysis` | read | `analysis`, `detail?` |
+| `save_bodies` | `bodies.save` | file/session (not in drafts) | `folder`, `bodies`, `assembly?`, `detail?` |
+| `mirror_part` | `part.mirror` | file/session (not in drafts) | `path`, `detail?`, `plane?` |
 | `undo` | `doc.undo` | file/session (not in drafts) | `detail?` |
 | `new_assembly` | `asm.new` | file/session (not in drafts) | `detail?` |
 | `assembly_info` | `asm.info` | read | `detail?` |
@@ -355,12 +699,22 @@ run `cargo run -p openforge -- generate` instead. -->
 | `add_component_pattern` | `asm.pattern.add` | file/session (not in drafts) | `pattern`, `seeds`, `detail?`, `name?`, `skip?` |
 | `mirror_components` | `asm.mirror.add` | file/session (not in drafts) | `plane`, `components`, `detail?`, `name?`, `position?` |
 | `add_explode_step` | `asm.explode.add` | file/session (not in drafts) | `components`, `motion`, `detail?`, `name?` |
+| `add_assembly_pmi` | `asm.pmi.add_annotation` | file/session (not in drafts) | `annotation`, `at?`, `detail?`, `view?` |
+| `update_assembly_pmi` | `asm.pmi.update_annotation` | file/session (not in drafts) | `id`, `annotation?`, `at?`, `detail?`, `flipped?`, `hidden?`, `view?` |
+| `delete_assembly_pmi` | `asm.pmi.delete` | file/session (not in drafts) | `ids`, `detail?` |
+| `pair_tolerances` | `asm.pair_tolerances` | read | `detail?`, `fit?`, `mates?` |
+| `apply_pair_tolerances` | `asm.apply_pair_tolerances` | file/session (not in drafts) | `detail?`, `fit?`, `mates?` |
+| `run_stackup` | `asm.stackup.run` | read | `detail?`, `id?`, `study?` |
+| `save_stackup` | `asm.stackup.save` | file/session (not in drafts) | `study`, `detail?` |
+| `delete_stackup` | `asm.stackup.delete` | file/session (not in drafts) | `id`, `detail?` |
 | `interference` | `asm.interference` | read | `components?`, `detail?`, `include_hidden?`, `subassemblies_as_components?`, `treat_coincidence?` |
 | `clearance` | `asm.clearance` | read | `minimum`, `components?`, `detail?` |
+| `defeature_assembly` | `asm.defeature` | read | `path`, `mode`, `detail?` |
 | `bill_of_materials` | `asm.bom` | read | `csv?`, `detail?`, `type?` |
 | `import_step_assembly` | `asm.import_step` | file/session (not in drafts) | `path`, `detail?`, `folder?` |
 | `new_drawing` | `drawing.new` | file/session (not in drafts) | `configuration?`, `detail?`, `model?`, `projection?`, `size?`, `standard?` |
 | `standard_views` | `drawing.views.standard` | file/session (not in drafts) | `sheet`, `model`, `configuration?`, `detail?`, `isometric?`, `scale?` |
+| `model_bodies` | `drawing.model.bodies` | read | `model`, `configuration?`, `detail?` |
 | `model_planar_faces` | `drawing.model.faces` | read | `model`, `configuration?`, `detail?` |
 | `update_drawing` | `drawing.update` | file/session (not in drafts) | `detail?` |
 | `drawing_info` | `drawing.info` | read | `detail?` |
@@ -381,7 +735,7 @@ run `cargo run -p openforge -- generate` instead. -->
 | `set_drafting_standard` | `drawing.standard.set` | file/session (not in drafts) | `detail?`, `load?`, `save?`, `standard?` |
 | `export_drawing` | `drawing.export` | file/session (not in drafts) | `path`, `detail?`, `dxf_version?`, `monochrome?`, `per_sheet?`, `sheets?` |
 | `delete_annotations` | `drawing.annotation.delete` | file/session (not in drafts) | `ids`, `detail?` |
-| `set_drawing_properties` | `drawing.properties.set` | file/session (not in drafts) | `properties`, `additionalProperties?`, `detail?` |
+| `set_drawing_properties` | `drawing.properties.set` | file/session (not in drafts) | `properties`, `detail?` |
 
 #### Sketch operations (`edit_sketch` `op`)
 
@@ -511,6 +865,7 @@ run `cargo run -p openforge -- generate` instead. -->
 | `E_EDIT_IN_PROGRESS` | A manual feature or sketch edit is open. | Wait until the user finishes the open feature or sketch edit. |
 | `E_DRAFT_MISSING` | The draft does not exist or expired. | Start a new draft; drafts expire after ten minutes. |
 | `E_NOT_ALLOWED` | The operation is not available here (for example, a file operation in a draft). | Use a tool from the catalog; file operations and undo stay with the user. |
+| `E_CANCELLED` | The client cancelled the request with `$/cancelRequest`. | Nothing changed; run the request again if it is still wanted. |
 | `E_FAILED` | Any other failure. | Read the message, inspect the part with part_info, and try a different approach. |
 
 | Warning | Meaning |
