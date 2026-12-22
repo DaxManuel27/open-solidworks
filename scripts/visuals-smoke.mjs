@@ -1,6 +1,7 @@
 // Phase 7 desktop smoke: how the model is viewed. Orientations, the view
 // cube and navigation, driven by real mouse and keyboard input.
 import assert from 'node:assert/strict'
+import { Buffer } from 'node:buffer'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
