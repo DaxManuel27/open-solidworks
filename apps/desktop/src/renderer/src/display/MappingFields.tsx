@@ -24,6 +24,9 @@ const AXES: { value: string; label: string; axis: Vec3; up: Vec3 }[] = [
   { value: 'z', label: 'Z', axis: [0, 0, 1], up: [0, 1, 0] },
 ]
 
+/** A texture's tile starts at its origin; this puts the middle of one there. */
+const CENTRED: [number, number] = [-0.5, -0.5]
+
 const NO_LIMIT = -Number.MAX_VALUE
 
 export function MappingFields(props: {
@@ -46,21 +49,21 @@ export function MappingFields(props: {
   // Component overrides are laid out in each part's own space, so there is no one frame.
   const assembly = useStore((s) => !!s.assembly)
   const [keep, setKeep] = useState(true)
-  const latest = useRef({ mapping, onChange, onPlacing })
+  const latest = useRef({ mapping, onChange, onPlacing, decal })
   useEffect(() => {
-    latest.current = { mapping, onChange, onPlacing }
+    latest.current = { mapping, onChange, onPlacing, decal }
   })
 
   const frame = useRef<MappingFrame | null>(null)
   useEffect(() => {
     const engine = activeEngine()
     if (assembly || !engine) return
-    frame.current = new MappingFrame(engine, (m) => latest.current.onChange(m))
+    frame.current = new MappingFrame(engine, !!decal, (m) => latest.current.onChange(m))
     return () => {
       frame.current?.dispose()
       frame.current = null
     }
-  }, [assembly])
+  }, [assembly, decal])
   useEffect(() => frame.current?.set(mapping), [mapping, assembly])
 
   useEffect(() => {
@@ -71,11 +74,11 @@ export function MappingFields(props: {
         const engine = activeEngine()
         const topology = engine?.topology()
         if (!engine || !topology || pick.kind !== 'face') return
-        const { mapping, onChange, onPlacing } = latest.current
+        const { mapping, onChange, onPlacing, decal } = latest.current
         const eye = new THREE.Vector3(...engine.viewDirection()).negate()
         const keep = mapping.kind === 'box' ? 'box' : undefined
         const placed = placeOnFace(topology, pick.index, mapping, eye, keep)
-        if (placed) onChange(placed)
+        if (placed) onChange(decal ? placed : { ...placed, offset: CENTRED })
         onPlacing(false)
       },
     })
@@ -89,7 +92,9 @@ export function MappingFields(props: {
     const fresh = kind === 'surface' && origin.every((v) => v === 0) && box && !assembly
     set({
       kind: next,
-      ...(fresh ? { origin: box.min.map((v, i) => (v + box.max[i]!) / 2) as Vec3 } : {}),
+      ...(fresh
+        ? { origin: box.min.map((v, i) => (v + box.max[i]!) / 2) as Vec3, offset: CENTRED }
+        : {}),
     })
   }
   const resize = (i: 0 | 1, v: number) => {

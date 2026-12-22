@@ -1,15 +1,18 @@
 /** The Display tab: what the model looks like, and the appearance library to change it with. */
 import './display.css'
-import { useState } from 'react'
+import { useEffect } from 'react'
 import { useStore } from '../store'
 import { documentDisplay } from '../viewport/display-state'
 import { Library } from './Library'
 import { SECTIONS } from './sections'
+import { unselectRow, useTab } from './tab-state'
 
 export function DisplayTab() {
   const display = useStore(documentDisplay)
   const assembly = useStore((s) => !!s.assembly)
-  const [closed, setClosed] = useState<Record<string, boolean>>({})
+  const closed = useTab((s) => s.closed)
+  // Rows are gone when the tab is; so are their marks.
+  useEffect(() => unselectRow, [])
   return (
     <div className="display-tab">
       <div className="tree display-tree">
@@ -20,7 +23,7 @@ export function DisplayTab() {
                 <button
                   className="display-toggle"
                   aria-expanded={!closed[id]}
-                  onClick={() => setClosed((c) => ({ ...c, [id]: !c[id] }))}
+                  onClick={() => useTab.setState({ closed: { ...closed, [id]: !closed[id] } })}
                 >
                   {closed[id] ? '▸' : '▾'} {title}
                   {count && display ? ` (${count(display)})` : ''}

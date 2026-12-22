@@ -85,7 +85,10 @@ const makerOf = (r: Ref): number | null => {
   return m && Number(m[1])
 }
 
-export function placeLabel(s: State, place: Place): string {
+export function placeLabel(
+  s: Pick<State, 'snapshot' | 'scene' | 'assembly'>,
+  place: Place,
+): string {
   const feature = (id: number) => s.snapshot?.features.find((f) => f.id === id)?.name ?? `#${id}`
   switch (place.type) {
     case 'part':

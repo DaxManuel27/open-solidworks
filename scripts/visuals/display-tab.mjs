@@ -301,11 +301,11 @@ export async function displayTab(context) {
   )
   await store(`s.editDisplay('appearance.clear', { all: true }).then(() => true)`)
   await pick(at.top)
-  await click('Paint')
-  await applied('White Gloss Paint')
+  await click('Plastic')
+  await applied('Matte White Plastic')
   await view('front')
-  await ui.hasRows('appearances', ['White Gloss Paint', `Face of ${names[0]}`])
-  await ui.open('White Gloss Paint')
+  await ui.hasRows('appearances', ['Matte White Plastic', `Face of ${names[0]}`])
+  await ui.open('Matte White Plastic')
   await ui.panel('Appearance')
   openAs(file)
   await click('Import Image')
@@ -320,6 +320,7 @@ export async function displayTab(context) {
   await wait(() => js(`!document.querySelector('.panel-body button.active')`), 'placed')
   await ui.number('Width', 40)
   await ui.loaded()
+  await leave(kit)
   // Centred on the face, one tile from 10 to 50: green to 30, blue after.
   isColor('green', await color([20, 12, 20]), 'the left half')
   isColor('blue', await color([40, 12, 20]), 'the right half')
@@ -429,6 +430,21 @@ export async function displayTab(context) {
   assert.equal(await store('s.snapshot.appearances.decals[0].hidden'), true)
   await button(0, 'Remove')
   await ui.hasRows('decals', ['Decal 1'])
+
+  // Delete takes the last row clicked, not one clicked before it in another section.
+  await store(
+    `s.editDisplay('appearance.assign', { targets: [{ type: 'part' }], library: 'Gold' }).then(() => true)`,
+  )
+  await ui.hasRows('appearances', ['Gold', 'Whole part'])
+  await js(`document.querySelector('[data-decal]').click()`)
+  await js(`document.querySelector('[data-appearance=Gold]').click()`)
+  await wait(() => store('s.highlights.length > 1'), 'the part is marked')
+  await js(
+    `document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true })), void 0`,
+  )
+  await ui.hasRows('appearances', [])
+  await ui.hasRows('decals', ['Decal 1'])
+  await wait(() => store('s.highlights.length === 0'), 'nothing is marked')
 
   // Search looks through every category.
   await ui.fill('Search appearances', 'glass')

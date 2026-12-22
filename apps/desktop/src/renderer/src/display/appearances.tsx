@@ -1,5 +1,6 @@
 /** The appearances in use, each with the places it is on. */
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
+import { useShallow } from 'zustand/react/shallow'
 import type { Appearance } from '../../../shared/tools.gen'
 import { useStore } from '../store'
 import { Thumbnail } from './Sphere'
@@ -7,6 +8,7 @@ import { startDrag } from './drag'
 import { editAppearance } from './editing'
 import { type Place, type Use, clear, placeLabel, showPlaces, useListing } from './places'
 import { partLook } from './preview'
+import { selectRow, unselectRow, useDeleteKey, useTab } from './tab-state'
 
 /** An imported model may have a colour on thousands of faces. */
 const MOST = 100
@@ -21,10 +23,13 @@ const NO_LOOKS: Appearance[] = []
 
 export function AppearanceRows() {
   const listing = useListing()
-  const state = useStore()
+  // Not the whole store, which changes with every move of the mouse.
+  const names = useStore(
+    useShallow(({ snapshot, scene, assembly }) => ({ snapshot, scene, assembly })),
+  )
   const table = useStore((s) => (s.assembly ? NO_LOOKS : partLook(s)?.appearance_table)) ?? NO_LOOKS
   const [open, setOpen] = useState<Record<string, boolean>>({})
-  const [selected, setSelected] = useState<string | null>(null)
+  const selected = useTab((s) => s.row)
   const { groups, linked } = useMemo(() => {
     const byLook = new Map<string, Group>()
     for (const use of listing?.uses ?? []) {
@@ -38,34 +43,24 @@ export function AppearanceRows() {
     return { groups: [...byLook.values()], linked }
   }, [listing, table])
 
-  // Rows are gone when the tab is; so are their marks.
-  useEffect(() => () => void useStore.getState().setHighlights([]), [])
-
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (['INPUT', 'TEXTAREA', 'SELECT'].includes((e.target as HTMLElement).tagName)) return
-      if ((e.key !== 'Delete' && e.key !== 'Backspace') || selected === null) return
-      const group = groups.find((g) => g.key === selected)
-      const places = (group?.uses ?? groups.flatMap((g) => g.uses))
-        .map((u) => u.place)
-        .filter((p) => group || JSON.stringify(p) === selected)
-      if (!places.length) return
-      clear(places)
-      setSelected(null)
-      void useStore.getState().setHighlights([])
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [groups, selected])
+  useDeleteKey((row) => {
+    const group = groups.find((g) => g.key === row)
+    const places = (group?.uses ?? groups.flatMap((g) => g.uses))
+      .map((u) => u.place)
+      .filter((p) => group || JSON.stringify(p) === row)
+    if (!places.length) return
+    clear(places)
+    unselectRow()
+  })
 
   const select = (key: string, places: Place[]) => {
-    setSelected(key)
+    selectRow(key)
     void showPlaces(places)
   }
   const remove = (e: React.MouseEvent, places: Place[]) => {
     e.stopPropagation()
     clear(places)
-    void useStore.getState().setHighlights([])
+    unselectRow()
   }
 
   if (listing && !groups.length && !linked.length)
@@ -112,7 +107,7 @@ export function AppearanceRows() {
                     onClick={() => select(id, [u.place])}
                     onDoubleClick={() => editAppearance([u.place], look)}
                   >
-                    <span className="name">{placeLabel(state, u.place)}</span>
+                    <span className="name">{placeLabel(names, u.place)}</span>
                     <RowButton label="Remove" sign="✕" onClick={(e) => remove(e, [u.place])} />
                   </div>
                 )

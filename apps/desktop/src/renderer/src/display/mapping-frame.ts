@@ -1,6 +1,6 @@
 /**
  * The frame of a texture or decal in the viewport: one tile's outline, with
- * handles that move it (middle), size it (corner) and turn it (stalk).
+ * handles that move it (its origin), size it (corner) and turn it (stalk).
  */
 import * as THREE from 'three'
 import type { TextureMapping } from '../../../shared/tools.gen'
@@ -14,7 +14,11 @@ const REACH = 12
 const COLOR = 0xf97316
 
 interface Quad {
+  /** The mapping's origin, on the surface: what the image turns and grows about. */
   center: THREE.Vector3
+  /** The tile's sides from there, in tiles. */
+  left: number
+  bottom: number
   /** Along the image's right and up, and out of it. */
   right: THREE.Vector3
   up: THREE.Vector3
@@ -46,6 +50,8 @@ export class MappingFrame {
 
   constructor(
     private readonly engine: Engine,
+    /** A decal is centred on the origin; a texture's tile starts there. */
+    private readonly decal: boolean,
     private readonly onChange: (m: TextureMapping) => void,
   ) {
     this.group.add(this.outline, this.dots)
@@ -88,13 +94,14 @@ export class MappingFrame {
           .clone()
           .addScaledVector(quad.right, x * w)
           .addScaledVector(quad.up, y * h)
+      const { left, bottom } = quad
       const [a, b, c, d] = [
-        corner(-0.5, -0.5),
-        corner(0.5, -0.5),
-        corner(0.5, 0.5),
-        corner(-0.5, 0.5),
+        corner(left, bottom),
+        corner(left + 1, bottom),
+        corner(left + 1, bottom + 1),
+        corner(left, bottom + 1),
       ]
-      const top = corner(0, 0.5)
+      const top = corner(0, bottom + 1)
       this.outline.geometry.setFromPoints([a, b, b, c, c, d, d, a, top, turn])
       this.dots.geometry.setFromPoints([move, size, turn])
     }
@@ -115,13 +122,15 @@ export class MappingFrame {
 
   private handles(m: TextureMapping, q: Quad): Record<Handle, THREE.Vector3> {
     const [w, h] = m.size ?? [100, 100]
+    // The corner farthest from the origin, so that sizing about it is steady.
+    const far = (start: number) => (Math.abs(start) > Math.abs(start + 1) ? start : start + 1)
     return {
       move: q.center,
       size: q.center
         .clone()
-        .addScaledVector(q.right, w / 2)
-        .addScaledVector(q.up, h / 2),
-      turn: q.center.clone().addScaledVector(q.up, 0.5 * h + 0.25 * Math.max(w, h)),
+        .addScaledVector(q.right, far(q.left) * w)
+        .addScaledVector(q.up, far(q.bottom) * h),
+      turn: q.center.clone().addScaledVector(q.up, (q.bottom + 1) * h + 0.25 * Math.max(w, h)),
     }
   }
 
@@ -141,8 +150,12 @@ export class MappingFrame {
     }
     const { rotation = 0 } = m
     const [c, s] = [Math.cos(rotation), Math.sin(rotation)]
+    const [u, v] = m.offset ?? [0, 0]
+    const half = this.decal ? 0.5 : 0
     return {
       center,
+      left: u - half,
+      bottom: v - half,
       out,
       right: right.clone().multiplyScalar(c).addScaledVector(up, s),
       up: up.clone().multiplyScalar(c).addScaledVector(right, -s),

@@ -6,6 +6,7 @@ import { useStore } from '../store'
 import { Thumbnail } from './Sphere'
 import { startDrag } from './drag'
 import { type Level, assign, hasSelection, selectedPlaces } from './places'
+import { useTab } from './tab-state'
 
 const LEVELS: { value: Level; label: string }[] = [
   { value: 'face', label: 'Selected faces' },
@@ -42,7 +43,7 @@ export function Library() {
   const assembly = useStore((s) => !!s.assembly)
   const faces = useStore(hasSelection)
   const feature = useStore((s) => s.treeSelection !== null)
-  const [category, setCategory] = useState('Metal')
+  const category = useTab((s) => s.category)
   const [search, setSearch] = useState('')
   const [level, setLevel] = useState<Level | null>(null)
   // A choice stands only while there is something selected for it.
@@ -89,7 +90,7 @@ export function Library() {
             aria-selected={!wanted && c.name === category}
             onClick={() => {
               setSearch('')
-              setCategory(c.name)
+              useTab.setState({ category: c.name })
             }}
           >
             {c.name}
