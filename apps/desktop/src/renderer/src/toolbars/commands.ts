@@ -12,6 +12,7 @@ import { type NavTool, toggleNavTool, useNavigation } from '../viewport/navigati
 import { activeEngine } from '../viewport/active'
 import { useViewStyle } from '../viewport/display-state'
 import { displayCommands } from './display'
+import { viewToolCommands } from './view-tools'
 import type { IconId } from './icons'
 import { viewportCommands } from './viewports'
 import { FORM_FEATURES, type Needs } from './phase6'
@@ -644,6 +645,7 @@ export const commands = {
     unavailable: (s) =>
       noModel(s) ?? (s.panel || s.sketch ? 'Finish or cancel the current panel' : undefined),
   },
+  ...viewToolCommands,
   scene: placeholder('Scene', 'scene'),
   viewSettings: placeholder('View Settings', 'settings'),
   p6ExtrudedSurface: form('extruded_surface'),

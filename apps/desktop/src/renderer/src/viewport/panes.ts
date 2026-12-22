@@ -10,14 +10,7 @@
  */
 import * as THREE from 'three'
 import type { ViewportLayout } from '../../../shared/tools.gen'
-import {
-  type Orientation,
-  STANDARD_VIEWS,
-  type StandardView,
-  boxCorners,
-  fitPoints,
-  rotationOf,
-} from './orientation'
+import { STANDARD_VIEWS, type StandardView, boxCorners, fitPoints, rotationOf } from './orientation'
 import { ViewCamera } from './view-camera'
 
 /** A part of the canvas, in CSS pixels from its top left corner. */
@@ -74,9 +67,6 @@ const LAYOUTS: Record<ViewportLayout, Slot[]> = {
   ],
 }
 
-/** The directions of the standard views; the only place panes learn them from. */
-const standard = (name: StandardView): Orientation => STANDARD_VIEWS[name]
-
 export class Panes {
   private list: Pane[] = []
   private current: Pane
@@ -85,6 +75,8 @@ export class Panes {
   private width = 1
   private height = 1
   private nextId = 1
+  /** Turns the standard views of every pane: the document's own front view. */
+  private front = new THREE.Quaternion()
   /** While panes are being arranged, their changes move no others and go unheard. */
   private quiet = false
   private readonly listeners = new Set<() => void>()
@@ -108,6 +100,7 @@ export class Panes {
       place: LAYOUTS.single[0]!,
       rect: { x: 0, y: 0, width: 1, height: 1 },
     }
+    view.setStandardFrame(this.front)
     view.subscribe(() => {
       // A pane that was closed may still have listeners elsewhere.
       if (!this.list.includes(pane)) return
@@ -168,6 +161,18 @@ export class Panes {
       active: id === this.current.id,
     }))
     for (const l of this.frameListeners) l()
+  }
+
+  /** Redefine the front view of every pane. The views stay where they are. */
+  setStandardFrame(front: THREE.Quaternion): void {
+    this.front = front.clone()
+    for (const p of this.list) p.view.setStandardFrame(front)
+    this.moveLinked(this.isSquare(this.current) ? this.current : null)
+  }
+
+  /** The rotation of a standard view; the only place panes learn it from. */
+  private standard(name: StandardView): THREE.Quaternion {
+    return this.front.clone().multiply(rotationOf(STANDARD_VIEWS[name]))
   }
 
   // ---- The active pane ----
@@ -280,6 +285,8 @@ export class Panes {
     if (rebuilt)
       this.quietly(() => {
         this.current = main
+        // A camera or walk in a pane that closes has nothing left to show.
+        for (const p of this.list) if (p !== main) p.view.release()
         this.list = slots.map((s) => {
           const pane = s.starts === 'main' ? main : this.newPane(new ViewCamera(this.bounds))
           pane.place = s
@@ -297,9 +304,9 @@ export class Panes {
 
   private startViews(slots: Slot[], main: Pane): void {
     const faces = (name: StandardView) =>
-      Math.abs(rotationOf(standard(name)).dot(main.view.settled.quaternion)) > 1 - 1e-6
+      Math.abs(this.standard(name).dot(main.view.settled.quaternion)) > 1 - 1e-6
     // Three square views call for one that shows the shape.
-    if (this.layout === 'four' && this.isSquare(main)) main.view.orient(standard('iso'))
+    if (this.layout === 'four' && this.isSquare(main)) main.view.orient(STANDARD_VIEWS.iso)
     const others = this.list.flatMap((pane, i) => {
       const { starts } = slots[i]!
       if (starts === 'main') return []
@@ -307,7 +314,7 @@ export class Panes {
       return [
         {
           pane,
-          q: rotationOf(standard(!main.view.perspective && faces(starts) ? 'front' : starts)),
+          q: this.standard(!main.view.perspective && faces(starts) ? 'front' : starts),
         },
       ]
     })
@@ -327,13 +334,15 @@ export class Panes {
     if (view.perspective) return false
     const back = new THREE.Vector3(0, 0, 1)
       .applyQuaternion(view.settled.quaternion)
-      .applyQuaternion(rotationOf(standard('front')).invert())
+      .applyQuaternion(this.standard('front').invert())
     return Math.max(...back.toArray().map(Math.abs)) > 1 - 1e-6
   }
 
   /** The panes that pan and zoom together. */
   private get together(): Pane[] {
-    return this.linked && this.layout === 'four' ? this.list.filter((p) => this.isSquare(p)) : []
+    if (!this.linked || this.layout !== 'four') return []
+    // A view that a camera or a walk has hold of goes its own way.
+    return this.list.filter((p) => !p.view.held && this.isSquare(p))
   }
 
   /** Bring the panes linked to `from` (by default the first linked one) to its centre and scale. */
@@ -342,7 +351,7 @@ export class Panes {
     const lead = from ?? panes[0]
     if (!lead || !panes.includes(lead)) return
     for (const p of panes)
-      if (p !== lead) p.view.follow(lead.view.target, (lead.view.pixel * p.rect.height) / 2)
+      if (p !== lead) p.view.align(lead.view.target, (lead.view.pixel * p.rect.height) / 2)
   }
 
   /** The half height per pixel of pane height that shows the whole model in each of `panes`. */

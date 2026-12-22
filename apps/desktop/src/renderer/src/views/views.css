@@ -1,0 +1,160 @@
+.saved-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.saved-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 26px;
+  border-radius: 4px;
+}
+.saved-row:hover {
+  background: color-mix(in srgb, var(--accent-soft) 50%, transparent);
+}
+.saved-row.active {
+  background: var(--accent-soft);
+}
+.saved-row > input {
+  flex: 1;
+  min-width: 0;
+}
+.saved-name {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 6px;
+  border: none;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+.saved-name > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.saved-name img,
+.saved-no-image {
+  flex: 0 0 auto;
+  width: 64px;
+  height: 40px;
+  object-fit: contain;
+  border: 1px solid var(--line);
+  border-radius: 2px;
+  background: linear-gradient(var(--viewport-top), var(--viewport-bottom));
+}
+.saved-actions {
+  display: flex;
+  gap: 2px;
+}
+.saved-actions button,
+.orientation-dialog header button {
+  width: 24px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  background: none;
+  cursor: pointer;
+}
+.saved-actions button:hover,
+.orientation-dialog header button:hover {
+  border-color: var(--line);
+}
+.saved-actions button[aria-pressed='true'],
+.orientation-dialog header button[aria-pressed='true'] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.saved-add {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.saved-add input,
+.saved-add label {
+  flex: 1;
+  min-width: 0;
+}
+.camera-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  border: none;
+  min-width: 0;
+}
+.camera-fields:disabled {
+  opacity: 0.6;
+}
+
+.orientation-dialog {
+  position: absolute;
+  z-index: 5;
+  top: 40px;
+  left: 8px;
+  width: 300px;
+  max-height: calc(100% - 80px);
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 10px 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel);
+  box-shadow: 0 4px 16px #00000026;
+}
+.orientation-dialog header {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.orientation-dialog header b {
+  flex: 1;
+}
+.orientation-dialog h4 {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+.orientation-standard {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+}
+
+.view-badge {
+  position: absolute;
+  z-index: 4;
+  top: 40px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--panel) 92%, transparent);
+  white-space: nowrap;
+}
+.view-badge progress {
+  width: 120px;
+}
+.view-badge .recording {
+  color: var(--danger);
+}
+/* In the Display tab the lists stand under its headings. */
+.display-tree .saved-list {
+  padding-left: 14px;
+}

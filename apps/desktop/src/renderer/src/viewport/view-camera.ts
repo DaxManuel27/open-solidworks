@@ -24,9 +24,17 @@ export interface CameraState {
   halfHeight: number
 }
 
-interface Projection {
+export interface Projection {
   perspective: boolean
   fov: number
+}
+
+/** What has hold of a view: a document camera it looks through, or a walk. */
+export interface ViewRig {
+  /** The user is moving the view by hand. False refuses. */
+  mayMove(): boolean
+  /** The view is about to go somewhere else, and is let go of. */
+  released(): void
 }
 
 /** A step of the history: where the camera was and how it projected. */
@@ -78,6 +86,9 @@ export class ViewCamera {
   private gesture = false
   private lastZoom = -Infinity
   private listeners = new Set<() => void>()
+  private rig: { rig: ViewRig; restore?: Projection } | null = null
+  /** Turns every standard view: the document's redefined front. Replaced, never changed. */
+  private standard = new THREE.Quaternion()
 
   /** `bounds` is the engine's live model box: it sets fits and clipping distances. */
   constructor(private readonly bounds: THREE.Box3) {
@@ -95,6 +106,47 @@ export class ViewCamera {
     for (const l of this.listeners) l()
   }
 
+  // ---- Rigs and the front view ----
+
+  /** Give a rig hold of the view; letting go brings back the projection in `restore`. */
+  hold(rig: ViewRig, restore?: Projection): void {
+    this.release()
+    this.rig = { rig, restore }
+  }
+
+  /** Make whatever has hold of the view let go. */
+  release(): void {
+    const held = this.rig
+    if (!held) return
+    this.rig = null
+    held.rig.released()
+    if (held.restore && held.restore !== this.projection) {
+      this.takeOver()
+      this.projection = held.restore
+      this.changed()
+    }
+  }
+
+  /** Whether a camera or a walk has hold of the view. */
+  get held(): boolean {
+    return this.rig !== null
+  }
+
+  private mayMove(): boolean {
+    return this.rig?.rig.mayMove() ?? true
+  }
+
+  get standardFrame(): THREE.Quaternion {
+    return this.standard
+  }
+
+  /** Redefine the front view, and with it every standard view. The view stays where it is. */
+  setStandardFrame(frame: THREE.Quaternion): void {
+    if (this.standard.equals(frame)) return
+    this.standard = frame.clone()
+    for (const l of this.listeners) l()
+  }
+
   // ---- Reading ----
 
   /** The camera to draw and pick with. */
@@ -104,6 +156,14 @@ export class ViewCamera {
 
   get perspective(): boolean {
     return this.projection.perspective
+  }
+
+  get currentProjection(): Projection {
+    return this.projection
+  }
+
+  get moving(): boolean {
+    return this.animation !== null
   }
 
   get quaternion(): THREE.Quaternion {
@@ -221,6 +281,7 @@ export class ViewCamera {
 
   /** Forget the views of the last document; the first view of this one isn't a step either. */
   startOver(): void {
+    this.release()
     this.history = []
     this.fresh = true
     for (const l of this.listeners) l()
@@ -240,6 +301,7 @@ export class ViewCamera {
 
   /** Go back to the view before the last change, and its projection. False when there is none. */
   previous(): boolean {
+    if (this.canGoBack) this.release()
     let to = this.history.pop()
     while (to && this.sameAsNow(to)) to = this.history.pop()
     if (!to) return false
@@ -264,6 +326,7 @@ export class ViewCamera {
 
   /** Turn the view about its own axes by a drag of (dx, dy) pixels. */
   rotate(dx: number, dy: number, pivot?: THREE.Vector3): void {
+    if (!this.mayMove()) return
     this.takeOver()
     this.turn(this.dragRotation(dx * RADIANS_PER_PIXEL, dy * RADIANS_PER_PIXEL), pivot)
   }
@@ -289,6 +352,7 @@ export class ViewCamera {
 
   /** Turn the model by `angle` about the line through `point` along `axis`. */
   rotateAboutAxis(point: THREE.Vector3, axis: THREE.Vector3, angle: number): void {
+    if (!this.mayMove()) return
     this.takeOver()
     this.turn(new THREE.Quaternion().setFromAxisAngle(axis.clone().normalize(), -angle), point)
   }
@@ -301,6 +365,7 @@ export class ViewCamera {
 
   /** Turn the picture by `angle` (anticlockwise) about the centre of the view. */
   roll(angle: number): void {
+    if (!this.mayMove()) return
     this.takeOver()
     this.turn(this.rollRotation(angle, this.state.quaternion))
   }
@@ -311,6 +376,7 @@ export class ViewCamera {
   }
 
   pan(dx: number, dy: number): void {
+    if (!this.mayMove()) return
     this.takeOver()
     const { quaternion, target } = this.state
     target
@@ -321,6 +387,7 @@ export class ViewCamera {
 
   /** Scale the view about `anchor`, which stays put on screen. `factor` < 1 zooms in. */
   zoom(factor: number, anchor: THREE.Vector3): void {
+    if (!this.mayMove()) return
     const now = performance.now()
     if (now - this.lastZoom > ZOOM_PAUSE_MS) this.remember()
     this.lastZoom = now
@@ -335,7 +402,7 @@ export class ViewCamera {
   }
 
   /** Take the centre and scale of a view this one is linked to, but not its direction. */
-  follow(target: THREE.Vector3, halfHeight: number): void {
+  align(target: THREE.Vector3, halfHeight: number): void {
     if (this.animation) {
       this.state.quaternion.copy(this.animation.to.quaternion)
       this.animation = null
@@ -359,6 +426,7 @@ export class ViewCamera {
 
   /** Move to a new state, keeping what it leaves out, as one step of the history. */
   goTo(to: Partial<CameraState>): void {
+    if (!this.mayMove()) return
     if (!this.fresh) this.remember()
     this.fresh = false
     this.animate({ ...this.settled, ...to })
@@ -386,12 +454,15 @@ export class ViewCamera {
     this.goTo({ quaternion: q, ...fitted })
   }
 
+  /** Look from a standard direction. */
   orient(o: Orientation): void {
-    this.fit(undefined, rotationOf(o))
+    this.release()
+    this.fit(undefined, this.standard.clone().multiply(rotationOf(o)))
   }
 
   /** Look square at a plane; from the far side if that is the view already and `flip` is set. */
   normalTo(normal: THREE.Vector3, up: THREE.Vector3, flip: boolean): void {
+    this.release()
     const n = normal.clone().normalize()
     const square = Math.abs(lookRotation(n, up).dot(this.settled.quaternion)) > 1 - 1e-9
     if (flip && square) n.negate()
@@ -404,6 +475,7 @@ export class ViewCamera {
    * without another entry in the history.
    */
   step(right: number, down: number, roll: number, pivot?: THREE.Vector3, more = false): void {
+    if (!this.mayMove()) return
     const { quaternion, target } = this.settled
     const rotation = this.dragRotation(right, down, quaternion)
     if (roll) rotation.multiply(this.rollRotation(roll, quaternion))
@@ -425,6 +497,9 @@ export class ViewCamera {
    */
   setPerspective(on: boolean, at?: THREE.Vector3 | null): void {
     if (on === this.perspective) return
+    this.release()
+    // Letting go of a camera may have done it.
+    if (on === this.perspective) return
     this.gesture = false
     this.takeOver()
     if (at) {
@@ -440,8 +515,8 @@ export class ViewCamera {
   // ---- Document poses ----
 
   /** The view as a document pose: `fov` for perspective, `height` for orthographic. */
-  pose(): CameraPose {
-    const { quaternion, target, halfHeight } = this.state
+  pose(state: CameraState = this.state): CameraPose {
+    const { quaternion, target, halfHeight } = state
     const back = new THREE.Vector3(0, 0, 1).applyQuaternion(quaternion)
     const up = new THREE.Vector3(0, 1, 0).applyQuaternion(quaternion)
     const distance = this.perspective ? this.distance(halfHeight) : Math.max(this.modelSize, 1) * 2
@@ -478,6 +553,22 @@ export class ViewCamera {
 
   /** Move to a saved pose. */
   goToPose(p: CameraPose): void {
+    this.release()
+    this.follow(p)
+  }
+
+  /** Be at a pose at once, as each frame of a walk is. */
+  showPose(p: CameraPose): void {
+    const to = this.read(p)
+    if (!to) return
+    this.takeOver()
+    this.projection = to.projection
+    this.state = clone(to)
+    this.changed()
+  }
+
+  /** Move to a pose without letting go of the view, for its rig. */
+  follow(p: CameraPose): void {
     const to = this.read(p)
     if (!to) return
     // The view left behind keeps its own projection in the history.

@@ -6,8 +6,10 @@
 import type { ComponentType } from 'react'
 import type { DisplaySettings } from '../protocol'
 import { AppearanceRows } from './appearances'
+import { CameraRows, addCamera } from '../views/Cameras'
+import { SnapshotRows, takeSnapshot } from '../views/Snapshots'
 import { DecalRows, addDecal } from './decals'
-import { CameraRows, LightRows, SceneRows } from './read-only'
+import { LightRows, SceneRows } from './read-only'
 
 export interface DisplaySection {
   id: string
@@ -32,5 +34,18 @@ export const SECTIONS: DisplaySection[] = [
   },
   { id: 'scene', title: 'Scene', Rows: SceneRows },
   { id: 'lights', title: 'Lights', count: (d) => d.lights.length, Rows: LightRows },
-  { id: 'cameras', title: 'Cameras', count: (d) => d.cameras.length, Rows: CameraRows },
+  {
+    id: 'cameras',
+    title: 'Cameras',
+    count: (d) => d.cameras.length,
+    Rows: CameraRows,
+    add: { label: 'Add Camera from View', run: () => void addCamera() },
+  },
+  {
+    id: 'snapshots',
+    title: 'Snapshots',
+    count: (d) => d.snapshots.length,
+    Rows: SnapshotRows,
+    add: { label: 'Take Snapshot', run: takeSnapshot },
+  },
 ]

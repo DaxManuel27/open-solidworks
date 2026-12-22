@@ -29,6 +29,11 @@ export function documentDisplay(s: State): DisplaySettings | undefined {
   return (s.assembly ?? s.snapshot)?.display
 }
 
+/** Changes when another document opens. */
+export function documentGeneration(s: State): string | undefined {
+  return (s.assembly ?? s.snapshot)?.generation
+}
+
 export const showStyle = (style: ModelDisplayStyle) => useViewStyle.setState({ style })
 
 /** Change the view's display style, stored with the document. */

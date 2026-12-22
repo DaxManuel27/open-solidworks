@@ -331,10 +331,10 @@ export async function navigation(context) {
   at = (await onScreen([45, 25, 20])).map(Math.round)
   const spot = await nav(`e.surfaceAt(${at.join(',')}).toArray()`)
   const size = await spread()
-  for (let i = 0; i < 4; i++)
-    await js(
-      `document.querySelector('.viewport canvas').dispatchEvent(new WheelEvent('wheel', { clientX: ${at[0]}, clientY: ${at[1]}, deltaY: -400, bubbles: true, cancelable: true })), void 0`,
-    )
+  // From one script: on a busy machine, separate ones can be a pause apart.
+  await js(
+    `for (let i = 0; i < 4; i++) document.querySelector('.viewport canvas').dispatchEvent(new WheelEvent('wheel', { clientX: ${at[0]}, clientY: ${at[1]}, deltaY: -400, bubbles: true, cancelable: true }))`,
+  )
   await pose()
   nearVec(await onScreen(spot), at, 0.5, 'perspective zoom holds the cursor')
   assert.ok((await spread()) > size * 3, 'zoomed in')

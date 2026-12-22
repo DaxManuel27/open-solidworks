@@ -31,9 +31,3 @@ export function LightRows() {
     <Row key={l.id} name={l.name} note={l.display ? LIGHTS[l.type] : 'Off'} off={!l.display} />
   ))
 }
-
-export function CameraRows() {
-  const cameras = useStore((s) => documentDisplay(s)?.cameras)
-  if (!cameras?.length) return <p className="hint display-empty">No cameras</p>
-  return cameras.map((c) => <Row key={c.id} name={c.name} note={c.locked ? 'Locked' : undefined} />)
-}

@@ -215,6 +215,9 @@ export type PanelType =
   | 'drafting_standard'
   | 'drawing_export'
   | 'annotation_properties'
+  | 'cameras'
+  | 'snapshots'
+  | 'walk_through'
 
 export interface Panel {
   type: PanelType

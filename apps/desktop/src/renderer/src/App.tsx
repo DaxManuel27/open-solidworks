@@ -6,6 +6,7 @@ import { CoreProgress } from './CoreProgress'
 import { ViewsStrip } from './ViewsStrip'
 import { AppearanceDrop } from './display/AppearanceDrop'
 import { DisplayTab } from './display/DisplayTab'
+import { ViewOverlays } from './views/ViewOverlays'
 import { DrawingTree } from './drawing/DrawingTree'
 import { SheetCanvas } from './drawing/SheetCanvas'
 import { SheetTabs } from './drawing/SheetTabs'
@@ -46,6 +47,10 @@ const COMMANDS: Record<string, CommandId> = {
   'viewport-two-vertical': 'viewportTwoVertical',
   'viewport-four': 'viewportFour',
   'viewport-linked': 'viewportLinked',
+  'orientation-dialog': 'orientationDialog',
+  cameras: 'cameras',
+  snapshots: 'snapshots',
+  'walk-through': 'walkThrough',
 }
 
 async function onMenu(command: string): Promise<void> {
@@ -253,6 +258,7 @@ export function App() {
             <HeadsUpToolbar />
             <ViewsStrip />
             <AppearanceDrop />
+            <ViewOverlays />
           </div>
         )}
         <Assistant />

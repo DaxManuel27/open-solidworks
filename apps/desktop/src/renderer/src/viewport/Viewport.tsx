@@ -23,7 +23,9 @@ import { instantEdit } from './instant3d'
 import { useMove } from './move-state'
 import { NavTools } from './nav-tools'
 import { attachNavigation, useNavigation } from './navigation'
+import { standardFrame } from './pose-math'
 import { type Label, Sketcher } from './sketcher'
+import { useShownAssembly, useShownDisplay, useShownScene } from './snapshot-view'
 import { SpatialSketcher } from './spatial-sketcher'
 import { useSpatial } from './spatial-state'
 import { PaneFrames, usePaneLayout } from './PaneFrames'
@@ -99,7 +101,7 @@ export function Viewport() {
   const [prompt, setPrompt] = useState<Prompt | null>(null)
   const [hover, setHover] = useState<Pick | null>(null)
 
-  const scene = useStore((s) => s.scene)
+  const scene = useShownScene(useStore((s) => s.scene))
   const preview = useStore((s) => s.previewScene)
   const selection = useStore((s) => s.selection)
   const highlights = useStore((s) => s.highlights)
@@ -113,7 +115,7 @@ export function Viewport() {
   const hoverFeature = useStore((s) => s.hoverFeature)
   const generation = useStore((s) => s.snapshot?.generation)
   const perspective = useStore((s) => (s.assembly ?? s.snapshot)?.display?.perspective)
-  const asmScene = useStore((s) => s.asmScene)
+  const asmScene = useShownAssembly(useStore((s) => s.asmScene))
   const asmPreview = useStore((s) => s.asmPreview)
   const asmSelection = useStore((s) => s.asmSelection)
   const asmComponents = useStore((s) => s.asmComponents)
@@ -211,11 +213,16 @@ export function Viewport() {
     view.setScene(asmScene, null)
   }, [asmScene])
 
+  // The document's own front view turns every standard view and the cubes; before
+  // the viewports are arranged, which starts them with standard views.
+  const front = useStore((s) => documentDisplay(s)?.front)
+  useEffect(() => engineRef.current?.panes.setStandardFrame(standardFrame(front)), [front])
+
   // Before the document's projection, which the main viewport of a new document takes.
   usePaneLayout(engineRef, generation)
 
   // The document's display style, when it opens and when an edit or undo changes it.
-  const display = useStore(documentDisplay)
+  const display = useShownDisplay(useStore(documentDisplay))
   const storedStyle = display?.style
   useEffect(() => showStyle(storedStyle ?? DEFAULT_STYLE), [storedStyle, generation])
 

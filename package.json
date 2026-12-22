@@ -10,7 +10,7 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "test:assistant": "node scripts/assistant-test.mjs",
-    "test:viewport": "node scripts/viewport-test.mjs",
+    "test:viewport": "node scripts/viewport-test.mjs && node scripts/view-tools-test.mjs",
     "bench": "node scripts/bench.mjs replay reference",
     "check:gltf": "node scripts/gltf-check.mjs",
     "conformance": "node scripts/catalog-conformance.mjs",

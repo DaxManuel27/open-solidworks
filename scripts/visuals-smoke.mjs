@@ -7,9 +7,11 @@ import { materialLifetime } from './visuals/lifetime.mjs'
 import { navigation } from './visuals/navigation.mjs'
 import { coveredLines, displayStyles } from './visuals/styles.mjs'
 import { viewports } from './visuals/viewports.mjs'
+import { viewTools } from './visuals/view-tools.mjs'
 
 const SCENARIOS = {
   navigation,
+  viewTools,
   displayStyles,
   coveredLines,
   appearanceExport,

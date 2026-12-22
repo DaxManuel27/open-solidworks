@@ -77,6 +77,9 @@ import { BodiesPanel } from './bodies'
 import { AppearancePanel } from '../display/AppearancePanel'
 import { DecalPanel } from '../display/DecalPanel'
 import type { Panel } from '../store'
+import { CamerasPanel } from '../views/Cameras'
+import { SnapshotsPanel } from '../views/Snapshots'
+import { WalkThroughPanel } from '../views/WalkThrough'
 import {
   ChamferPanel,
   CircularPatternPanel,
@@ -308,6 +311,12 @@ export function PanelHost({ panel }: { panel: Panel }) {
       return <FlatPatternPanel key={key} panel={panel} />
     case 'feature_form':
       return <FeatureFormPanel key={key} panel={panel} />
+    case 'cameras':
+      return <CamerasPanel key={key} />
+    case 'snapshots':
+      return <SnapshotsPanel key={key} />
+    case 'walk_through':
+      return <WalkThroughPanel key={key} />
     case 'draft_analysis':
       return <DraftAnalysisPanel key={key} />
     case 'curvature_analysis':
