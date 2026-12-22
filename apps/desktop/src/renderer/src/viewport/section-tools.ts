@@ -137,11 +137,13 @@ export class SectionTools {
   private measure(e: PointerEvent): number {
     const { handle, lever, x, y } = this.active!
     const [at, axis] = [vec(handle.at), vec(handle.axis)]
-    if (handle.kind === 'move') return this.engine.along(at, axis, e.clientX, e.clientY)
+    // Dragging a break moves what is past it, so its own handles can't follow that.
+    const about = useSection.getState().breakDraft ? null : at
+    if (handle.kind === 'move') return this.engine.along(at, axis, e.clientX, e.clientY, about)
     if (lever)
       return lever.dir.dot(new THREE.Vector2(e.clientX - x, e.clientY - y)) * lever.perPixel
     const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(axis, at)
-    const p = this.engine.ray(e.clientX, e.clientY).intersectPlane(plane, new THREE.Vector3())
+    const p = this.engine.ray(e.clientX, e.clientY, at).intersectPlane(plane, new THREE.Vector3())
     if (!p) return this.active!.start
     const u = new THREE.Vector3(Math.abs(axis.x) > 0.9 ? 0 : 1, Math.abs(axis.x) > 0.9 ? 1 : 0, 0)
     u.addScaledVector(axis, -u.dot(axis)).normalize()

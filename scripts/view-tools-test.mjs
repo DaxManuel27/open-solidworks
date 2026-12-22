@@ -56,6 +56,16 @@ const lens = m.withLens(flat, 0.5, [3, 4, 10])
 near(lens.target, [0, 0, 10], 1e-12, 'the target is at the depth asked for')
 near(2 * (lens.position[2] - 10) * Math.tan(0.25), 40, 1e-9, 'and as tall as it was')
 assert.equal(m.withLens(pose, 1), pose, 'a perspective pose stays')
+// Without perspective, how far back the eye is makes no difference.
+same(flat, { ...flat, position: [0, 0, 80] }, 'an orthographic view from nearer')
+for (const [other, what] of [
+  [{ height: 41 }, 'size'],
+  [{ target: [1, 0, 0], position: [1, 0, 500] }, 'place'],
+  [{ position: [5, 0, 500] }, 'direction'],
+  [{ up: [1, 0, 0] }, 'roll'],
+])
+  assert.ok(!m.samePose(flat, { ...flat, ...other }), `an orthographic view of another ${what}`)
+assert.ok(!m.samePose(pose, { ...pose, position: [0, 0, 90] }), 'nearer in perspective is not')
 
 // ---- Placing an image on a face ----
 

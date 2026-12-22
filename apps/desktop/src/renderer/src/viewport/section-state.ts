@@ -12,6 +12,7 @@ import { useStore } from '../store'
 import { type Frame, placePlane, readBreak, zonePlanes } from './cut-math'
 import { type CutInput, UNCUT } from './cutting'
 import { documentDisplay } from './display-state'
+import { useSpatial } from './spatial-state'
 import { registerViewSection } from './view-section'
 
 interface SectionState {
@@ -60,6 +61,8 @@ export function shownBreak(): ModelBreak | null {
     useSection.getState().breakDraft ?? documentDisplay(useStore.getState())?.model_break ?? null
   )
 }
+
+const sketching = () => !!useStore.getState().sketch || !!useSpatial.getState().sketch
 
 /** Whether a plane says where it is; one in the panel may not yet. */
 export const isPlaced = (p: SectionPlane) => !!p.reference || (!!p.origin && !!p.normal)
@@ -163,7 +166,8 @@ function update(): void {
   wantFaces(complete ? section : null)
   if (facesError) errors.push(facesError)
   const { faces, bases: before } = useSection.getState()
-  const modelBreak = shownBreak()
+  // Sketches are drawn at full length: the band could hide what they are drawn on.
+  const modelBreak = sketching() ? null : shownBreak()
   const cuts = [...placed, ...(section?.zonal ? zonePlanes(section.zonal) : [])].map(
     ({ origin, normal }) => ({ origin, normal }),
   )
@@ -210,9 +214,13 @@ export function followSections(): void {
       now !== before ||
       s.scene !== was.scene ||
       s.asmScene !== was.asmScene ||
-      s.asmPreview !== was.asmPreview
+      s.asmPreview !== was.asmPreview ||
+      !s.sketch !== !was.sketch
     )
       update()
+  })
+  useSpatial.subscribe((s, was) => {
+    if (!s.sketch !== !was.sketch) update()
   })
   useSection.subscribe((s, was) => {
     if (

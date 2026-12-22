@@ -14,9 +14,11 @@ export function poseRotation(p: CameraPose): THREE.Quaternion {
 
 /** Whether two poses show the same picture, but for rounding. */
 export function samePose(a: CameraPose, b: CameraPose): boolean {
-  const near = 1e-5 * vec(a.position).distanceTo(vec(a.target))
+  // Without perspective it doesn't matter how far back the eye is.
+  const flat = !a.fov && !b.fov && !!a.height && !!b.height
+  const near = 1e-5 * (flat ? a.height! : vec(a.position).distanceTo(vec(a.target)))
   return (
-    vec(a.position).distanceTo(vec(b.position)) < near &&
+    (flat || vec(a.position).distanceTo(vec(b.position)) < near) &&
     vec(a.target).distanceTo(vec(b.target)) < near &&
     Math.abs(poseRotation(a).dot(poseRotation(b))) > 1 - 1e-9 &&
     Math.abs((a.fov ?? 0) - (b.fov ?? 0)) < 1e-6 &&

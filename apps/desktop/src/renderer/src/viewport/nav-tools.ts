@@ -189,7 +189,7 @@ export class NavTools {
 
   /** Fill the view with the selected entities or components; says so if they have no place. */
   zoomToSelection(): void {
-    const points = this.selectionPoints()
+    const points = this.selectionPoints().map((p) => this.engine.cutting.shown(p))
     if (points.length)
       this.engine.viewCamera.fit(points, undefined, this.engine.size * 0.02, (target, back) =>
         this.engine.clearance(target, back),

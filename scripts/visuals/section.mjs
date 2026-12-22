@@ -179,11 +179,20 @@ export async function sectionView(context) {
   await shot('section-caps')
 
   // Dragging: the plane follows with nothing but uniforms and handles changing.
+  // React gives an element new props whenever what shows it renders again.
+  await js(`(() => {
+    const own = (el) => el[Object.keys(el).find((k) => k.startsWith('__reactProps$'))]
+    const buttons = [...document.querySelectorAll('.of-toolbar button')].map((el) => [el, own(el)])
+    window.__rendered = () => [buttons.length, buttons.filter(([el, props]) => own(el) !== props).length]
+  })()`)
   await nav(`(window.__programs = e.renderer.info.programs.length, true)`)
   const [from, to] = await handle('plane 1 offset', 5)
   await drag(from, to)
   const [moved] = await planes()
   near(moved[3], 15, 1.2, 'the plane follows its arrow')
+  const [buttons, rendered] = await js('window.__rendered()')
+  assert.ok(buttons > 10, `toolbar buttons: ${buttons}`)
+  assert.equal(rendered, 0, 'the toolbars take no part in a drag')
   assert.equal(await nav('e.body.mesh.geometry.uuid'), mesh, 'nothing is uploaded again')
   assert.equal(
     await nav('e.renderer.info.programs.length'),
@@ -273,6 +282,17 @@ export async function sectionView(context) {
   const card = await js(`document.querySelector('.cut-face-card').textContent`)
   assert.ok(card.includes(expected.toFixed(1).slice(0, -2)), `the card shows it: ${card}`)
   await shot('section-geometry')
+
+  // Refused, the panel stays open with what was filled in.
+  await js(`(() => {
+    const { getState, setState } = window.__openforgeStore
+    const { editDisplay } = getState()
+    setState({ editDisplay: async () => (setState({ editDisplay }), null) })
+    document.querySelector('.panel button[title="OK (Enter)"]').click()
+  })()`)
+  await frame()
+  assert.equal(await store('s.panel?.type'), 'model_section', 'a refused section stays open')
+  assert.equal((await planes()).length, 3, 'as it was')
 
   // Stored with the document, undone, and kept in the file.
   await title('OK (Enter)')
@@ -371,10 +391,11 @@ export async function sectionView(context) {
 }
 
 export async function modelBreak(context) {
-  const { click, wait } = context
+  const { call, click, temp, wait } = context
   console.log('Visuals smoke: model break view')
   const kit = await sectionKit(context)
   const { nav, store, shot, view, title, field, extrude, handle, drag, onScreen, at, clear } = kit
+  const { clickAt } = kit
   await store(`s.newDoc().then(() => true)`)
   await extrude([{ op: 'rectangle', a: [0, 0], b: [300, 20] }], 20)
   await store(`s.run('doc.info').then(() => true)`)
@@ -413,6 +434,85 @@ export async function modelBreak(context) {
   await shot('break-iso')
   await title('OK (Enter)')
   await wait(() => store('!!s.snapshot.display.model_break'), 'it is stored')
+
+  // Zoom to Selection goes to where the far half is drawn.
+  await view('front')
+  const side = await kit.faceIndex((f) => f.centroid[0] > 299.9)
+  await store(`s.pick({ kind: 'face', index: ${side} }, false).then(() => true)`)
+  await nav('(n.tools.zoomToSelection(), true)')
+  await kit.pose()
+  near((await nav('v.pose().target'))[0], 300 - 195 + 10, 0.1, 'zoomed to the end of the far half')
+  await store('(s.clearSelection(), true)')
+
+  // Sketches are drawn on the whole model, and a click lands under the cursor.
+  await store(`s.startSketch({ type: 'front_plane' }).then(() => true)`)
+  await wait(() => store('!!s.sketch'), 'a sketch')
+  assert.equal(await nav('e.cutting.modelBreak'), null, 'no break while sketching')
+  await kit.frame()
+  assert.equal(await nav('e.cutting.breakLines.some((g) => g.visible)'), false, 'nor its lines')
+  await view('front')
+  await store(`(s.setSketchTool('point'), true)`)
+  await clickAt(...(await onScreen([280, 40, 0])))
+  await wait(
+    () => store('s.sketch.points.some((p) => Math.hypot(p.x - 280, p.y - 40) < 1)'),
+    'the point is where it was clicked',
+  )
+  await shot('break-sketch')
+  await store(`(s.setSketchTool('select'), true)`)
+  await store(`s.closeSketch().then(() => true)`)
+  await wait(() => store('!s.sketch'), 'the sketch closes')
+  assert.ok(await nav('!!e.cutting.modelBreak'), 'the break is back')
+
+  // Annotations are dragged where they are drawn.
+  await call('pmi.add_annotation', {
+    annotation: { type: 'note', text: 'Far end' },
+    view: 1,
+    at: [280, 40, 20],
+  })
+  await store(`s.run('doc.info').then(() => true)`)
+  await wait(() => store('s.snapshot.pmi?.annotations.length === 1'), 'a note')
+  await view('front')
+  const note = () => store('s.snapshot.pmi.annotations[0]')
+  await store(`(s.selectPmi(${(await note()).id}), true)`)
+  await kit.frame()
+  await drag(await onScreen([286, 43, 20]), await onScreen([286, 30, 20]))
+  await wait(async () => (await note()).at[1] < 35, 'the note moved')
+  nearVec((await note()).at, [286, 30, 20], 1.5, 'the note follows the cursor')
+
+  // So are components.
+  const path = join(temp, 'visuals-break-bar.ofp')
+  await call('doc.save', { path })
+  await store(`s.newAssembly().then(() => true)`)
+  for (const y of [0, 60])
+    await store(
+      `s.run('asm.insert', { path: ${JSON.stringify(path)}, transform: { translation: [0, ${y}, 0], rotation: [0, 0, 0, 1] } }).then(() => true)`,
+    )
+  await wait(() => store('s.asmScene?.instances.length === 2'), 'two bars')
+  await store('(s.selectComponents([]), true)')
+  await store(
+    `s.editDisplay('display.model_break.set', { model_break: { normal: [1, 0, 0], start: 50, end: 250, gap: 10 } }).then(() => true)`,
+  )
+  await view('front')
+  await wait(() => nav('!!e.cutting.modelBreak'), 'the assembly is broken')
+  const [held, to] = [await onScreen([280, 70, 20]), await onScreen([280, 85, 20])]
+  const alt = { button: 'left', modifiers: ['alt', 'leftButtonDown'] }
+  kit.input('mouseMove', ...held)
+  kit.input('mouseDown', ...held, { ...alt, clickCount: 1 })
+  for (let i = 1; i <= 5; i++) {
+    kit.input('mouseMove', ...held.map((v, k) => v + ((to[k] - v) * i) / 5), alt)
+    await kit.frame()
+  }
+  kit.input('mouseUp', ...to, { ...alt, clickCount: 1 })
+  // The component may turn: what follows the cursor is the point it is held by.
+  const grabbed = async () => {
+    const m = await store('s.asmScene.instances[1].transform')
+    return [0, 1].map((i) => m[i] * 280 + m[4 + i] * 10 + m[8 + i] * 20 + m[12 + i])
+  }
+  await wait(async () => (await grabbed())[1] > 80, 'the bar moved')
+  await kit.frame()
+  nearVec(await grabbed(), [280, 85], 1.5, 'the bar follows the cursor')
+  await shot('break-assembly')
+
   await click('Section View menu')
   await click('Remove Break')
   await wait(() => nav('!e.cutting.modelBreak'), 'whole again')
@@ -466,6 +566,22 @@ export async function assemblySection(context) {
   none(await inked([60, 0, 20], [60, 40, 20]), 'an edge of the cut one')
   all(await inked([160, 0, 20], [160, 40, 20]), 'an edge of the whole one')
   await shot('section-assembly')
+
+  // One of its solids can't be cut: caps close all of the component, once.
+  const drawn = () =>
+    nav(`(() => {
+      e.draw()
+      const { caps, kernel } = e.cutting
+      return [kernel.mesh.geometry.groups.length, caps.jobs.filter((j) => j.drawn).length]
+    })()`)
+  assert.deepEqual(await drawn(), [1, 0], 'cut by the kernel')
+  await nav(`(() => {
+    const { input } = e.cutting
+    const uncapped = [{ ...input.faces.faces[0], reason: 'the kernel could not cut it' }]
+    e.cutting.set({ ...input, faces: { ...input.faces, uncapped } })
+  })()`)
+  assert.deepEqual(await drawn(), [0, 1], 'capped instead')
+  strongest(await at([30, 20, 10]), 1, 'the capped component')
   await click('Section View menu')
   await click('Remove Section')
   await wait(async () => (await planes()).length === 0, 'whole again')

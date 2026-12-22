@@ -175,6 +175,11 @@ export class Panes {
     return this.front.clone().multiply(rotationOf(STANDARD_VIEWS[name]))
   }
 
+  /** Make cameras and walks let go of every pane, before the panes go away. */
+  release(): void {
+    for (const p of this.list) p.view.release()
+  }
+
   // ---- The active pane ----
 
   /** Make a pane the active one; false when it already is. */

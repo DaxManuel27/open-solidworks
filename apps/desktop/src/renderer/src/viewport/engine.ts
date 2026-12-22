@@ -1209,10 +1209,11 @@ export class Engine {
     )
   }
 
-  /** Ray from the camera through a screen point. */
-  ray(clientX: number, clientY: number): THREE.Ray {
+  /** Ray from the camera through a screen point; for something at `about`, past a model break. */
+  ray(clientX: number, clientY: number, about?: THREE.Vector3): THREE.Ray {
     this.raycaster.setFromCamera(this.ndc(clientX, clientY), this.camera)
-    return this.raycaster.ray.clone()
+    const ray = this.raycaster.ray.clone()
+    return about ? this.cutting.aim(ray, about) : ray
   }
 
   /** Where the active viewport shows a point, from the canvas's corner; not finite behind the eye. */
@@ -1757,10 +1758,15 @@ export class Engine {
     return this.hitsNear(this.handleGroup.children, clientX, clientY, 6).length > 0
   }
 
-  /** How far along the line (origin, dir) the cursor is, in model units. */
-  along(origin: THREE.Vector3, dir: THREE.Vector3, clientX: number, clientY: number): number {
-    this.raycaster.setFromCamera(this.ndc(clientX, clientY), this.camera)
-    const ray = this.raycaster.ray
+  /** How far along the line (origin, dir) the cursor is, in model units; `about` as for `ray`. */
+  along(
+    origin: THREE.Vector3,
+    dir: THREE.Vector3,
+    clientX: number,
+    clientY: number,
+    about: THREE.Vector3 | null = origin,
+  ): number {
+    const ray = this.ray(clientX, clientY, about ?? undefined)
     const d = dir.clone().normalize()
     // Closest points between the ray and the line.
     const w0 = ray.origin.clone().sub(origin)
@@ -1798,12 +1804,9 @@ export class Engine {
     const normal = plane.normal
       ? new THREE.Vector3(...plane.normal)
       : this.camera.getWorldDirection(new THREE.Vector3())
-    const p = new THREE.Plane().setFromNormalAndCoplanarPoint(
-      normal.normalize(),
-      new THREE.Vector3(...plane.point),
-    )
-    this.raycaster.setFromCamera(this.ndc(clientX, clientY), this.camera)
-    const hit = this.raycaster.ray.intersectPlane(p, new THREE.Vector3())
+    const at = new THREE.Vector3(...plane.point)
+    const p = new THREE.Plane().setFromNormalAndCoplanarPoint(normal.normalize(), at)
+    const hit = this.ray(clientX, clientY, at).intersectPlane(p, new THREE.Vector3())
     return hit ? [hit.x, hit.y, hit.z] : null
   }
 

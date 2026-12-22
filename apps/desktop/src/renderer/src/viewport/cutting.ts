@@ -77,6 +77,9 @@ export interface CastResult {
 }
 
 const everything = () => true
+/** Whose solids the kernel could not cut. */
+const failedOwners = (faces: SectionCut | null) =>
+  new Set(faces?.uncapped.map((u) => u.component?.join('/') ?? u.body))
 const HOVER = 0xf59e0b
 const SELECTED = 0x2563eb
 const MAX_PANES = 4
@@ -237,7 +240,7 @@ export class Cutting {
       this.halves[0].constant = b.start
       this.halves[1].normal.copy(n)
       this.halves[1].constant = -b.end
-    }
+    } else for (const g of this.breakLines) g.visible = false
     if (
       !b !== !was.modelBreak ||
       input.caps !== was.caps ||
@@ -357,7 +360,7 @@ export class Cutting {
     if (caps) {
       const { faces } = this.input
       // Solids the kernel could not cut keep their caps, as do ones only this view shows.
-      const failed = new Set(faces?.uncapped.map((u) => u.component?.join('/') ?? u.body))
+      const failed = failedOwners(faces)
       const made = new Set(faces?.faces.map(ownerOf))
       this.caps.place(this.engine.modelBounds, (s) => failed.has(s.owner) || !made.has(s.owner))
     }
@@ -470,10 +473,14 @@ export class Cutting {
       })
     const looks = new Map<string, number>()
     const materials: THREE.Material[] = [flat(HOVER), flat(SELECTED)]
+    // Caps close a whole component, so its other solids' faces would be there twice.
+    const failed = failedOwners(data)
+    const capped = new Set(this.solids.map((s) => s.owner).filter((o) => failed.has(o)))
     const slots = data.faces.map((f) => {
       const owner = ownerOf(f)
       // The kernel cuts what the document shows; the view may hide more.
       if (this.hiding.some((hides) => hides(owner))) return null
+      if (capped.has(owner)) return null
       const look = this.capLook ?? this.solids.find((s) => s.owner === owner)?.look ?? DEFAULT_LOOK
       const key = JSON.stringify(look)
       let slot = looks.get(key)
@@ -593,6 +600,12 @@ export class Cutting {
       const one = trim([...section, h])
       return one ? [[this.shown(one[0]), this.shown(one[1])] as [THREE.Vector3, THREE.Vector3]] : []
     })
+  }
+
+  /** Move a ray from the screen to pass the model around `p` as it passes where `p` is drawn. */
+  aim(ray: THREE.Ray, p: THREE.Vector3): THREE.Ray {
+    ray.origin.add(p).sub(this.shown(p))
+    return ray
   }
 
   /** The rays that follow a line of sight through the model: one for each half of a break. */

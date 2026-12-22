@@ -21,6 +21,8 @@ export const useOrientationDialog = create<{ open: boolean; pinned: boolean }>((
 export const toggleOrientationDialog = () =>
   useOrientationDialog.setState((s) => ({ open: !s.open }))
 const close = () => useOrientationDialog.setState({ open: false })
+/** The second click of a double-click, which renames a view, comes within this. */
+const DOUBLE_CLICK_MS = 500
 /** A view was picked. */
 const picked = () => {
   if (!useOrientationDialog.getState().pinned) close()
@@ -128,6 +130,10 @@ function Dialog({ pinned }: { pinned: boolean }) {
   const redefined = useStore((s) => !!documentDisplay(s)?.front)
   const [as, setAs] = useState<StandardView>('front')
   const root = useRef<HTMLDivElement>(null)
+  // Closing at the first click would leave a double-click nothing to rename.
+  const closing = useRef(0)
+  const stay = () => window.clearTimeout(closing.current)
+  useEffect(() => () => window.clearTimeout(closing.current), [])
   // Unpinned, it goes away like a menu.
   useEffect(() => {
     if (pinned) return
@@ -177,7 +183,14 @@ function Dialog({ pinned }: { pinned: boolean }) {
         ))}
       </div>
       <h4>Named views</h4>
-      <NamedViewList onUse={picked} />
+      <div onDoubleClick={stay}>
+        <NamedViewList
+          onUse={() => {
+            stay()
+            closing.current = window.setTimeout(picked, DOUBLE_CLICK_MS)
+          }}
+        />
+      </div>
       <h4>Standard views</h4>
       <div className="saved-add">
         <label>

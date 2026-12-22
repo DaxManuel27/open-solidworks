@@ -53,6 +53,8 @@ export class MappingFrame {
     start: TextureMapping
     quad: Quad
     at: THREE.Vector3
+    /** Where the handle was when it was taken. */
+    held: THREE.Vector3
   } | null = null
 
   constructor(
@@ -169,9 +171,10 @@ export class MappingFrame {
     }
   }
 
-  private onQuad(q: Quad, e: PointerEvent): THREE.Vector3 | null {
+  /** The point of the quad under the cursor, which holds the handle at `held`. */
+  private onQuad(q: Quad, e: PointerEvent, held: THREE.Vector3): THREE.Vector3 | null {
     const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(q.out, q.center)
-    return this.engine.ray(e.clientX, e.clientY).intersectPlane(plane, new THREE.Vector3())
+    return this.engine.ray(e.clientX, e.clientY, held).intersectPlane(plane, new THREE.Vector3())
   }
 
   private handleAt(e: PointerEvent): Handle | null {
@@ -189,11 +192,13 @@ export class MappingFrame {
   private readonly onDown = (e: PointerEvent) => {
     if (e.button !== 0 || !this.quad || !this.mapping) return
     const handle = this.handleAt(e)
-    const at = handle && this.onQuad(this.quad, e)
-    if (!handle || !at) return
+    if (!handle) return
+    const held = this.handles(this.mapping, this.quad)[handle]
+    const at = this.onQuad(this.quad, e, held)
+    if (!at) return
     e.stopImmediatePropagation()
     this.engine.canvas.setPointerCapture(e.pointerId)
-    this.drag = { handle, pointer: e.pointerId, start: this.mapping, quad: this.quad, at }
+    this.drag = { handle, pointer: e.pointerId, start: this.mapping, quad: this.quad, at, held }
   }
 
   private readonly onMove = (e: PointerEvent) => {
@@ -214,10 +219,10 @@ export class MappingFrame {
   }
 
   private moved(e: PointerEvent): TextureMapping | null {
-    const { handle, start, quad, at } = this.drag!
+    const { handle, start, quad, at, held } = this.drag!
     if (handle === 'move' && (start.kind === 'cylindrical' || start.kind === 'spherical'))
       return this.moveAround(start, e)
-    const now = this.onQuad(quad, e)
+    const now = this.onQuad(quad, e, held)
     if (!now) return null
     if (handle === 'move')
       return {

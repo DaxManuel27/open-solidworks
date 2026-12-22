@@ -186,6 +186,8 @@ export function Viewport() {
       })
     }
     return () => {
+      // A walk has keys of its own on the window, and frames that move the view.
+      engine.panes.release()
       sketcher.dispose()
       spatial.dispose()
       detach()
@@ -471,7 +473,7 @@ export function Viewport() {
 
     /** Closest parameter along the drag axis to the cursor ray. */
     const axisParam = (d: ComponentDrag, e: PointerEvent): number => {
-      const ray = engine.ray(e.clientX, e.clientY)
+      const ray = engine.ray(e.clientX, e.clientY, d.point)
       const w = d.point.clone().sub(ray.origin)
       const a = d.axis!
       const b = ray.direction
@@ -483,7 +485,7 @@ export function Viewport() {
 
     /** Cursor angle about the drag axis, in the plane through the origin. */
     const ringAngle = (d: ComponentDrag, e: PointerEvent): number => {
-      const ray = engine.ray(e.clientX, e.clientY)
+      const ray = engine.ray(e.clientX, e.clientY, d.point)
       const n = d.axis!
       const denom = ray.direction.dot(n)
       if (Math.abs(denom) < 1e-9) return d.t0
@@ -509,7 +511,7 @@ export function Viewport() {
       }
       switch (d.kind) {
         case 'free': {
-          const ray = engine.ray(e.clientX, e.clientY)
+          const ray = engine.ray(e.clientX, e.clientY, d.point)
           const n = engine.camera.getWorldDirection(new THREE.Vector3())
           const t = d.point.clone().sub(ray.origin).dot(n) / ray.direction.dot(n)
           const p = ray.origin.clone().addScaledVector(ray.direction, t)
