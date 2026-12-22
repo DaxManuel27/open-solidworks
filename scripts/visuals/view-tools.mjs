@@ -96,7 +96,6 @@ export async function viewTools(context) {
   for (const clickCount of [1, 2]) {
     kit.input('mouseDown', ...corner, { button: 'left', clickCount })
     kit.input('mouseUp', ...corner, { button: 'left', clickCount })
-    await frame()
   }
   await wait(
     () => js(`!!document.querySelector('.orientation-dialog [aria-label="Name"]')`),

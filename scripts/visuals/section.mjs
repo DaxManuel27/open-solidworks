@@ -448,6 +448,8 @@ export async function modelBreak(context) {
   await store(`s.startSketch({ type: 'front_plane' }).then(() => true)`)
   await wait(() => store('!!s.sketch'), 'a sketch')
   assert.equal(await nav('e.cutting.modelBreak'), null, 'no break while sketching')
+  await kit.frame()
+  assert.equal(await nav('e.cutting.breakLines.some((g) => g.visible)'), false, 'nor its lines')
   await view('front')
   await store(`(s.setSketchTool('point'), true)`)
   await clickAt(...(await onScreen([280, 40, 0])))

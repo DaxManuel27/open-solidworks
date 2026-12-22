@@ -190,7 +190,7 @@ export class Cutting {
       this.halves[0].constant = b.start
       this.halves[1].normal.copy(n)
       this.halves[1].constant = -b.end
-    }
+    } else for (const g of this.breakLines) g.visible = false
     if (
       !b !== !was.modelBreak ||
       input.caps !== was.caps ||
