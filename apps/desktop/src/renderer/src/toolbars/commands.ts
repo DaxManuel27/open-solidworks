@@ -634,7 +634,14 @@ export const commands = {
   },
   section: placeholder('Section View', 'section'),
   ...displayCommands,
-  appearance: placeholder('Appearance', 'appearance'),
+  appearance: {
+    label: 'Appearance',
+    icon: 'appearance',
+    run: (s) => s.setSidebar('display'),
+    active: (s) => s.sidebar === 'display' && !s.panel && !s.sketch,
+    unavailable: (s) =>
+      noModel(s) ?? (s.panel || s.sketch ? 'Finish or cancel the current panel' : undefined),
+  },
   scene: placeholder('Scene', 'scene'),
   viewSettings: placeholder('View Settings', 'settings'),
   p6ExtrudedSurface: form('extruded_surface'),

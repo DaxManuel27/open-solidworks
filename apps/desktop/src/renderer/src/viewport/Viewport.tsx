@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import * as THREE from 'three'
 import { call } from '../core'
+import { useShownAssemblyLook, useShownLook } from '../display/preview'
 import type {
   AsmScene,
   PlaneData,
@@ -222,8 +223,8 @@ export function Viewport() {
   }, [style, display])
 
   // Appearances and decals: an edit changes the look of the scene already drawn.
-  const look = useStore((s) => s.snapshot?.look ?? s.scene?.look)
-  const asmLook = useStore((s) => s.assembly?.look)
+  const look = useShownLook()
+  const asmLook = useShownAssemblyLook()
   useEffect(() => engineRef.current?.setLook(look), [look, scene, asmScene])
   useEffect(() => asmRef.current?.setLook(asmLook), [asmLook])
 
