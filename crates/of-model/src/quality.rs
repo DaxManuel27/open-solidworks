@@ -466,12 +466,11 @@ pub fn thickness(
                 };
                 for _ in 0..24 {
                     let c = p + inward * r;
-                    let Some(q) = bvh
-                        .closest_where(c, |t| skip.binary_search(&tri.group(t as usize)).is_err())
-                    else {
+                    // Nothing pokes into the ball: it has its size.
+                    let Some(q) = bvh.closest_within(c, r - eps * 10.0, skip) else {
                         break;
                     };
-                    if q.distance >= r - eps * 10.0 || (q.point - p).length() < eps * 10.0 {
+                    if (q.point - p).length() < eps * 10.0 {
                         break;
                     }
                     let d = q.point - p;

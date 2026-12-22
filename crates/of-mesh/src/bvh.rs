@@ -12,6 +12,8 @@ struct Node {
     left: u32,
     right: u32,
     leaf: bool,
+    /// The group of every triangle below, when they share one.
+    group: Option<u32>,
 }
 
 /// A ray hit: the triangle, distance along the ray and barycentrics.
@@ -62,13 +64,14 @@ impl<'a> Bvh<'a> {
         }
         let inv = DVec3::ONE / dir;
         let mut best: Option<Hit> = None;
-        let mut stack = vec![0u32];
-        while let Some(i) = stack.pop() {
-            let node = &self.nodes[i as usize];
+        let entry = |i: u32| slab(&self.nodes[i as usize].bounds, origin, inv, f64::INFINITY);
+        let mut stack: Vec<(u32, f64)> = entry(0).map(|t| (0, t)).into_iter().collect();
+        while let Some((i, enters)) = stack.pop() {
             let limit = best.map_or(f64::INFINITY, |h| h.distance);
-            if !slab(&node.bounds, origin, inv, limit) {
+            if enters > limit + 1e-12 {
                 continue;
             }
+            let node = &self.nodes[i as usize];
             if node.leaf {
                 for &t in &self.order[node.left as usize..node.right as usize] {
                     let [a, b, c] = self.mesh.corners(t as usize);
@@ -84,8 +87,14 @@ impl<'a> Bvh<'a> {
                     }
                 }
             } else {
-                stack.push(node.left);
-                stack.push(node.right);
+                // The child the ray enters first goes last, so it pops first.
+                let (l, r) = (entry(node.left), entry(node.right));
+                let l = l.map(|t| (node.left, t));
+                let r = r.map(|t| (node.right, t));
+                match (l, r) {
+                    (Some(l), Some(r)) if l.1 < r.1 => stack.extend([r, l]),
+                    _ => stack.extend([l, r].into_iter().flatten()),
+                }
             }
         }
         best
@@ -102,7 +111,7 @@ impl<'a> Bvh<'a> {
         let mut stack = vec![0u32];
         while let Some(i) = stack.pop() {
             let node = &self.nodes[i as usize];
-            if !slab(&node.bounds, origin, inv, f64::INFINITY) {
+            if slab(&node.bounds, origin, inv, f64::INFINITY).is_none() {
                 continue;
             }
             if node.leaf {
@@ -132,11 +141,14 @@ impl<'a> Bvh<'a> {
 
     /// The point on the mesh nearest `p`.
     pub fn closest(&self, p: DVec3) -> Option<Closest> {
-        self.closest_where(p, |_| true)
+        self.closest_within(p, f64::INFINITY, &[])
     }
 
-    /// The point nearest `p` on triangles `keep` accepts.
-    pub fn closest_where(&self, p: DVec3, keep: impl Fn(u32) -> bool) -> Option<Closest> {
+    /// The point nearest `p` that is nearer than `limit` and not on a
+    /// triangle of the `skip` groups (sorted). A small limit makes the search
+    /// much shorter.
+    pub fn closest_within(&self, p: DVec3, limit: f64, skip: &[u32]) -> Option<Closest> {
+        let skipped = |group: u32| skip.binary_search(&group).is_ok();
         if self.nodes.is_empty() {
             return None;
         }
@@ -145,18 +157,18 @@ impl<'a> Bvh<'a> {
         while let Some(i) = stack.pop() {
             let node = &self.nodes[i as usize];
             let d = box_distance(&node.bounds, p);
-            if best.is_some_and(|b| d > b.distance) {
+            if d > best.map_or(limit, |b| b.distance) || node.group.is_some_and(skipped) {
                 continue;
             }
             if node.leaf {
                 for &t in &self.order[node.left as usize..node.right as usize] {
-                    if !keep(t) {
+                    if skipped(self.mesh.group(t as usize)) {
                         continue;
                     }
                     let [a, b, c] = self.mesh.corners(t as usize);
                     let q = closest_on_triangle(p, a, b, c);
                     let d = (q - p).length();
-                    if best.is_none_or(|b| d < b.distance) {
+                    if d < best.map_or(limit, |b| b.distance) {
                         best = Some(Closest {
                             triangle: t,
                             point: q,
@@ -202,8 +214,14 @@ fn build(
         left: start as u32,
         right: end as u32,
         leaf: true,
+        group: None,
     });
     if end - start <= LEAF {
+        nodes[index as usize].group = order[start..end]
+            .iter()
+            .map(|t| Some(mesh.group(*t as usize)))
+            .reduce(|a, b| if a == b { a } else { None })
+            .flatten();
         return index;
     }
     let mut cb = Bounds::empty();
@@ -229,11 +247,16 @@ fn build(
         left,
         right,
         leaf: false,
+        group: match (nodes[left as usize].group, nodes[right as usize].group) {
+            (Some(a), Some(b)) if a == b => Some(a),
+            _ => None,
+        },
     };
     index
 }
 
-fn slab(b: &Bounds, o: DVec3, inv: DVec3, limit: f64) -> bool {
+/// How far along the ray it enters the box, if it does before `limit`.
+fn slab(b: &Bounds, o: DVec3, inv: DVec3, limit: f64) -> Option<f64> {
     let mut t0: f64 = 0.0;
     let mut t1 = limit;
     for k in 0..3 {
@@ -245,10 +268,10 @@ fn slab(b: &Bounds, o: DVec3, inv: DVec3, limit: f64) -> bool {
         t0 = t0.max(lo);
         t1 = t1.min(hi);
         if t0 > t1 + 1e-12 {
-            return false;
+            return None;
         }
     }
-    true
+    Some(t0)
 }
 
 fn box_distance(b: &Bounds, p: DVec3) -> f64 {
@@ -333,5 +356,50 @@ mod tests {
         let q = bvh.closest(DVec3::new(0.5, 0.5, 3.0)).unwrap();
         assert!((q.distance - 2.0).abs() < 1e-12);
         assert!((q.point.z - 1.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn searches_match_a_look_at_every_triangle() {
+        // Facets of a wavy sheet, in vertical strips of one group each.
+        let n = 24;
+        let mut m = TriMesh::default();
+        for j in 0..=n {
+            for i in 0..=n {
+                let (x, y) = (i as f64, j as f64);
+                let z = 2.0 * (x * 0.7).sin() * (y * 0.5).cos();
+                m.positions.push(DVec3::new(x, y, z));
+            }
+        }
+        for j in 0..n {
+            for i in 0..n {
+                let a = j * (n + 1) + i;
+                m.triangles.push([a, a + 1, a + n + 2]);
+                m.triangles.push([a, a + n + 2, a + n + 1]);
+                m.groups.extend([i / 8, i / 8]);
+            }
+        }
+        let bvh = Bvh::new(&m);
+        let all = || (0..m.triangles.len()).map(|t| (t, m.corners(t)));
+        for k in 0..60 {
+            let k = k as f64;
+            let p = DVec3::new((k * 5.3) % 24.0, (k * 3.1) % 24.0, (k * 1.7) % 9.0 - 4.0);
+            for skip in [&[][..], &[1], &[0, 2]] {
+                let nearest = all()
+                    .filter(|(t, _)| !skip.contains(&m.group(*t)))
+                    .map(|(_, [a, b, c])| (closest_on_triangle(p, a, b, c) - p).length())
+                    .fold(f64::INFINITY, f64::min);
+                let found = bvh.closest_within(p, f64::INFINITY, skip).unwrap();
+                assert!((found.distance - nearest).abs() < 1e-12);
+                assert!(!skip.contains(&m.group(found.triangle as usize)));
+                assert!(bvh.closest_within(p, nearest * 0.99, skip).is_none());
+                assert!(bvh.closest_within(p, nearest * 1.01 + 1e-9, skip).is_some());
+            }
+            let dir = DVec3::new((k * 0.9).sin(), (k * 1.3).cos(), 0.4).normalize();
+            let first = all()
+                .filter_map(|(_, [a, b, c])| intersect(p, dir, a, b, c))
+                .filter(|d| *d > 0.0)
+                .min_by(f64::total_cmp);
+            assert_eq!(bvh.ray(p, dir, 0.0).map(|h| h.distance), first);
+        }
     }
 }
