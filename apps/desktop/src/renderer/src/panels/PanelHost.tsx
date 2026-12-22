@@ -40,6 +40,8 @@ import {
   TabAndSlotPanel,
 } from './sheet-metal/details'
 import { WrapPanel } from './wrap'
+import { LightsPanel } from './lights'
+import { ScenePanel } from './scene'
 import { FeatureFormPanel } from './schema'
 import {
   AsmDefeaturePanel,
@@ -77,6 +79,7 @@ import { BodiesPanel } from './bodies'
 import { AppearancePanel } from '../display/AppearancePanel'
 import { DecalPanel } from '../display/DecalPanel'
 import { ModelBreakPanel, ModelSectionPanel } from './section'
+import { RecordPanel, RenderPanel, SolarPanel } from './render'
 import type { Panel } from '../store'
 import { CamerasPanel } from '../views/Cameras'
 import { SnapshotsPanel } from '../views/Snapshots'
@@ -366,6 +369,12 @@ export function PanelHost({ panel }: { panel: Panel }) {
       return <AnnotationViewPanel key={key} />
     case 'publish_3d_pdf':
       return <Publish3dPdfPanel key={key} />
+    case 'render':
+      return <RenderPanel key={key} />
+    case 'record_video':
+      return <RecordPanel key={key} />
+    case 'solar_access':
+      return <SolarPanel key={key} />
     case 'pdf_template':
       return <PdfTemplatePanel key={key} />
     case 'appearance':
@@ -452,6 +461,10 @@ export function PanelHost({ panel }: { panel: Panel }) {
       return <MaterialPanel key={key} />
     case 'units':
       return <UnitsPanel key={key} />
+    case 'scene':
+      return <ScenePanel key={key} />
+    case 'lights':
+      return <LightsPanel key={key} />
     case 'export':
       return <ExportPanel key={key} />
   }

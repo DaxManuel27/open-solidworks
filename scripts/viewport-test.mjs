@@ -1,5 +1,6 @@
 // The viewport's display rules, which need no window: which lines a style
-// draws, silhouettes, and the axes of round faces.
+// draws, silhouettes, the axes of round faces, effects while moving, and the
+// built-in environments.
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
@@ -496,5 +497,99 @@ assert.deepEqual(
 )
 assert.ok(cut.within(['1', '4'], [['1']]), 'inside a subassembly')
 assert.ok(!cut.within(['1'], [['1', '4']]), 'not the whole for a part of it')
+// ---- Effects while the view moves ----
+
+const { AdaptiveQuality, STILL_MS } = await load('adaptive-quality')
+/** Move for `n` frames of `ms` each from `at`; the time after the last. */
+const move = (quality, at, n, ms) => {
+  for (let i = 0; i < n; i++) quality.frame((at += ms), true)
+  return at
+}
+{
+  const quick = new AdaptiveQuality()
+  move(quick, 0, 60, 1000 / 60)
+  assert.ok(quick.full, '60 frames a second keep the effects')
+  const enough = new AdaptiveQuality()
+  move(enough, 0, 60, 1000 / 31)
+  assert.ok(enough.full, 'just over 30 frames a second keep them')
+
+  const hiccup = new AdaptiveQuality()
+  let t = move(hiccup, 0, 10, 16)
+  t = move(hiccup, t, 1, 60)
+  move(hiccup, t, 10, 16)
+  assert.ok(hiccup.full, 'one slow frame changes nothing')
+
+  const slow = new AdaptiveQuality()
+  t = move(slow, 0, 3, 50)
+  assert.ok(slow.full, 'not dropped at once')
+  t = move(slow, t, 3, 50)
+  assert.ok(!slow.full, 'dropped at 20 frames a second')
+  t = move(slow, t, 20, 16)
+  assert.ok(!slow.full, 'and not switched on and off in one movement')
+  slow.frame(t + STILL_MS - 1, false)
+  assert.ok(!slow.full, 'a pause between two frames is not standing still')
+  slow.frame(t + STILL_MS, false)
+  assert.ok(slow.full, 'restored when still')
+  slow.frame(t + 1000, true)
+  assert.ok(!slow.full, 'dropped from the first frame when moved again soon')
+  slow.settle()
+  assert.ok(slow.full, 'a picture is taken with everything')
+  slow.frame(t + 60_000, true)
+  assert.ok(slow.full, 'tried again after a while')
+
+  const changed = new AdaptiveQuality()
+  t = move(changed, 0, 10, 50)
+  changed.settle()
+  changed.forget()
+  changed.frame(t + 1000, true)
+  assert.ok(changed.full, 'and as soon as the scene is another')
+}
+
+// ---- Environments ----
+
+const { ENVIRONMENT_NAMES, environmentPixels, horizonBrightness } = await load('environment-pixels')
+const core = readFileSync(
+  resolve(dirname(fileURLToPath(import.meta.url)), '../crates/of-model/src/display.rs'),
+  'utf8',
+)
+const inCore = /ENVIRONMENTS: &\[&str\] = &\[([^\]]*)\]/.exec(core)[1].match(/\w+/g)
+assert.deepEqual([...ENVIRONMENT_NAMES].sort(), inCore.sort(), "the core's environments")
+/** Average brightness of the upper half, weighted by the solid angle, and the brightest spot. */
+const lightOf = (name, w = 256, h = 128) => {
+  const pixels = environmentPixels(name, w, h)
+  assert.equal(pixels.length, 4 * w * h)
+  assert.ok(
+    pixels.every((v) => Number.isFinite(v) && v >= 0),
+    `${name}: every pixel is light`,
+  )
+  let [sum, weight, top, at] = [0, 0, 0, 0]
+  for (let i = 0; i < w * h; i++) {
+    const row = Math.floor(i / w)
+    const v = 0.2126 * pixels[4 * i] + 0.7152 * pixels[4 * i + 1] + 0.0722 * pixels[4 * i + 2]
+    if (v > top) [top, at] = [v, i]
+    if (row < h / 2) continue
+    const k = Math.cos(((row + 0.5) / h - 0.5) * Math.PI)
+    sum += v * k
+    weight += k
+  }
+  const a = ((at % w) + 0.5) / w - 0.5
+  const e = (Math.floor(at / w) + 0.5) / h - 0.5
+  const [y, flat] = [Math.sin(e * Math.PI), Math.cos(e * Math.PI)]
+  const brightest = [flat * Math.cos(a * 2 * Math.PI), y, flat * Math.sin(a * 2 * Math.PI)]
+  return { mean: sum / weight, top, brightest }
+}
+for (const name of ENVIRONMENT_NAMES) {
+  const { mean, top } = lightOf(name)
+  const [low, high] = name === 'night' ? [0.03, 0.4] : [0.3, 2]
+  assert.ok(mean > low && mean < high, `${name}: a usable amount of light: ${mean}`)
+  assert.ok(top > 1.2, `${name}: something bright to reflect: ${top}`)
+}
+{
+  // The bottom row comes first and u runs from atan2(z, x) = -π.
+  const { brightest } = lightOf('outdoor')
+  const sun = [0.5, 1, 0.7].map((v) => v / Math.hypot(0.5, 1, 0.7))
+  assert.ok(brightest.reduce((s, v, i) => s + v * sun[i], 0) > 0.998, `the sun: ${brightest}`)
+}
+assert.ok(horizonBrightness('night') < 0.1 && horizonBrightness('outdoor') > 0.3, 'horizons')
 
 console.log('Viewport display rules passed')

@@ -62,6 +62,17 @@ const api: OpenForgeApi = {
     ipcRenderer.on('core:progress', listener)
     return () => ipcRenderer.removeListener('core:progress', listener)
   },
+  openRender: (job) => ipcRenderer.invoke('render:open', job) as Promise<void>,
+  renderJob: () => ipcRenderer.invoke('render:job'),
+  onRenderJob: (handler) => {
+    const listener = () => handler()
+    ipcRenderer.on('render:job', listener)
+    return () => ipcRenderer.removeListener('render:job', listener)
+  },
+  saveImage: (image) => ipcRenderer.invoke('render:save', image) as Promise<string | null>,
+  copyImage: (image) => ipcRenderer.invoke('render:copy', image) as Promise<void>,
+  saveRecording: (video, name) =>
+    ipcRenderer.invoke('recording:save', video, name) as Promise<string | null>,
   cancelCore: () => ipcRenderer.send('core:cancel'),
   onCoreCrashed: (handler) => {
     const listener = () => handler()

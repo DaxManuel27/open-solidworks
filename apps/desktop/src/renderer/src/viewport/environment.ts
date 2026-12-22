@@ -1,18 +1,6 @@
 /** The light around the model, for reflections and soft light from all sides. */
 import * as THREE from 'three'
-
-/** Bright panels: where they stand, facing the model, their width and height, and brightness. */
-const PANELS: { at: [number, number, number]; size: [number, number]; light: number }[] = [
-  // Overhead softbox.
-  { at: [0, 8, 1], size: [7, 5], light: 1.9 },
-  // Tall strips left and right, so round parts get a clean highlight.
-  { at: [-8, 2.5, 4], size: [2.5, 8], light: 2.6 },
-  { at: [8, 2, 3], size: [3.5, 7], light: 1.8 },
-  // Two at the back for rims, one low in front.
-  { at: [-5, 3, -8], size: [3, 6], light: 1.8 },
-  { at: [6, 4, -7], size: [3, 5], light: 1.8 },
-  { at: [1, -1, 9], size: [7, 2], light: 0.9 },
-]
+import { STUDIO_PANELS } from './environment-pixels'
 
 /** A photo studio drawn in code, +Y up, blurred for every roughness. Dispose of the target. */
 export function studioEnvironment(renderer: THREE.WebGLRenderer): THREE.WebGLRenderTarget {
@@ -40,7 +28,7 @@ export function studioEnvironment(renderer: THREE.WebGLRenderer): THREE.WebGLRen
     }),
   )
   studio.add(walls)
-  for (const { at, size, light } of PANELS) {
+  for (const { at, size, light } of STUDIO_PANELS) {
     const panel = new THREE.Mesh(
       new THREE.PlaneGeometry(...size),
       new THREE.MeshBasicMaterial({

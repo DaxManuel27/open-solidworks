@@ -71,10 +71,13 @@ dialog.showMessageBoxSync = () => 1
 dialog.showErrorBox = (title, message) => {
   throw new Error(`${title}: ${message}`)
 }
+// Generous: software rendering on a loaded machine is slow, and only a hang should end here.
+const SMOKE_LIMIT = 45 * 60_000
+const SETTLE_LIMIT = 120_000
 const timeout = setTimeout(() => {
   console.error('Desktop smoke timed out')
   app.exit(1)
-}, 2400000)
+}, SMOKE_LIMIT)
 
 async function run(win) {
   // Limits are for a hang, not for speed: software drawing on a busy machine is slow.
@@ -88,14 +91,17 @@ async function run(win) {
       }),
       new Promise((_, reject) => {
         timer = setTimeout(
-          () => reject(new Error(`Renderer script did not settle in 90 s: ${code}`)),
-          90000,
+          () =>
+            reject(
+              new Error(`Renderer script did not settle in ${SETTLE_LIMIT / 1000} s: ${code}`),
+            ),
+          SETTLE_LIMIT,
         )
       }),
     ]).finally(() => clearTimeout(timer))
   }
   const wait = async (fn, label) => {
-    const deadline = Date.now() + 60000
+    const deadline = Date.now() + SETTLE_LIMIT
     while (Date.now() < deadline) {
       if (await fn()) return
       await new Promise((r) => setTimeout(r, 50))
@@ -382,7 +388,7 @@ async function run(win) {
   assert.equal(await js(`document.activeElement.getAttribute('data-command')`), 'open')
   await key('End')
   assert.equal(await js(`document.activeElement.getAttribute('data-command')`), 'options')
-  for (const id of ['direct', 'scene', 'viewSettings']) {
+  for (const id of ['direct', 'viewSettings']) {
     assert.equal(await js(`document.querySelector('[data-command="${id}"]').disabled`), true, id)
     assert.match(
       await js(`document.querySelector('[data-command="${id}"]').title`),

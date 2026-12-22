@@ -13,6 +13,7 @@ import {
 import { CoreError, CoreProcess, findCore } from './core'
 import { chatGPT, chatGPTState, openChatGPTUsage, cancelChatGPTSignIn } from './assistant/chatgpt'
 import { AssistantCoordinator } from './assistant/coordinator'
+import { registerRenderWindows } from './render-window'
 import { loadSettings, publicSettings, saveSettings } from './assistant/settings'
 import type { AssistantRequest, AssistantSettings } from '../shared/assistant'
 
@@ -170,6 +171,18 @@ function buildMenu(): void {
   Menu.setApplicationMenu(Menu.buildFromTemplate(template))
 }
 
+/** Show one of the app's pages: from the dev server, or as built. */
+function loadPage(win: BrowserWindow, page: string, query: Record<string, string> = {}): void {
+  const devUrl = process.env['ELECTRON_RENDERER_URL']
+  if (!app.isPackaged && devUrl) {
+    const url = new URL(page, devUrl)
+    for (const [k, v] of Object.entries(query)) url.searchParams.set(k, v)
+    void win.loadURL(url.toString())
+  } else {
+    void win.loadFile(join(__dirname, '../renderer', page), { query })
+  }
+}
+
 /** Open a window for a document: a file, a new assembly or drawing (maybe of a model), or a new part. */
 function createWindow(options: {
   open?: string
@@ -238,14 +251,7 @@ function createWindow(options: {
   if (options.open) query['open'] = options.open
   if (options.kind) query['kind'] = options.kind
   if (options.model) query['model'] = options.model
-  const devUrl = process.env['ELECTRON_RENDERER_URL']
-  if (!app.isPackaged && devUrl) {
-    const url = new URL(devUrl)
-    for (const [k, v] of Object.entries(query)) url.searchParams.set(k, v)
-    void win.loadURL(url.toString())
-  } else {
-    void win.loadFile(join(__dirname, '../renderer/index.html'), { query })
-  }
+  loadPage(win, 'index.html', query)
   return win
 }
 
@@ -266,6 +272,12 @@ ipcMain.handle('core:call', async (e, method: string, params: unknown) => {
       errorCode: error.errorCode,
     }
   }
+})
+
+registerRenderWindows({
+  isDocument: (sender) => !!docOf(sender),
+  load: loadPage,
+  preload: join(__dirname, '../preload/index.js'),
 })
 
 ipcMain.on('core:cancel', (e) => docOf(e.sender)?.core?.cancel())

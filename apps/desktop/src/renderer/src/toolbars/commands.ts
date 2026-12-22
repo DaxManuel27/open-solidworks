@@ -15,6 +15,8 @@ import { useSection } from '../viewport/section-state'
 import { displayCommands } from './display'
 import { viewToolCommands } from './view-tools'
 import { sectionCommands } from './section'
+import { renderCommands } from './render'
+import { sceneCommands } from './scene'
 import type { IconId } from './icons'
 import { viewportCommands } from './viewports'
 import { FORM_FEATURES, type Needs } from './phase6'
@@ -639,6 +641,8 @@ export const commands = {
   ...sectionCommands,
   ...displayCommands,
   ...viewportCommands,
+  ...renderCommands,
+  ...sceneCommands,
   appearance: {
     label: 'Appearance',
     icon: 'appearance',
@@ -648,7 +652,6 @@ export const commands = {
       noModel(s) ?? (s.panel || s.sketch ? 'Finish or cancel the current panel' : undefined),
   },
   ...viewToolCommands,
-  scene: placeholder('Scene', 'scene'),
   viewSettings: placeholder('View Settings', 'settings'),
   p6ExtrudedSurface: form('extruded_surface'),
   p6RevolvedSurface: form('revolved_surface'),

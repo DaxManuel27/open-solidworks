@@ -122,6 +122,10 @@ useStore.subscribe((now, was) => {
   const rehidden =
     (now.scene !== was.scene || now.asmScene !== was.asmScene) &&
     JSON.stringify(documentHidden(now)) !== JSON.stringify(documentHidden(was))
-  if (now.activeView3d !== null || other || rehidden) useShownSnapshot.setState({ shown: null })
-  else if (gone) leaveSnapshot()
+  if (now.activeView3d !== null || other) useShownSnapshot.setState({ shown: null })
+  else if (rehidden) {
+    // The style stays, but not a section that nothing marks as the snapshot's.
+    useShownSnapshot.setState({ shown: null })
+    leaveSection()
+  } else if (gone) leaveSnapshot()
 })

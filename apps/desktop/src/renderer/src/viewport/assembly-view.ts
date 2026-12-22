@@ -29,6 +29,7 @@ import {
   passObjects,
   addAll,
 } from './style-passes'
+import { asSurface } from './surface-effects'
 import { temporaryAxes } from './temporary-axes'
 
 /** A part's tessellation, uploaded once and shared by its instances. */
@@ -179,6 +180,9 @@ export class AssemblyView {
     engine.addSurfaces(() => this.placed.map((p) => p.mesh))
     engine.cutting.addModel(() => [this.group, this.overlay])
     engine.cutting.addSolids(() => this.listSolids())
+    engine.cutting.addHidden(
+      (owner) => this.placed.length > 0 && !this.placed.some((p) => p.id === owner),
+    )
     engine.cutting.onWhole(() => {
       for (const p of this.placed) this.drawLines(p)
       this.applyHighlights()
@@ -267,7 +271,7 @@ export class AssemblyView {
       const part = this.parts.get(inst.part)
       if (!part) continue
       const matrix = new THREE.Matrix4().fromArray(positions.get(keyOf(inst.key)) ?? inst.transform)
-      const mesh = new THREE.Mesh(part.mesh)
+      const mesh = asSurface(new THREE.Mesh(part.mesh))
       mesh.matrixAutoUpdate = false
       mesh.matrix.copy(matrix)
       const lines = new THREE.Group()

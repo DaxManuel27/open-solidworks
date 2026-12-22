@@ -9,6 +9,7 @@ import * as THREE from 'three'
 import type { Appearance } from '../../../shared/tools.gen'
 import { AppearanceMaterial } from './appearance-material'
 import { SKIP_BREAK, skipPlanes } from './clip-shader'
+import { CAP_LAYER, showShadows } from './surface-effects'
 import type { TextureStore } from './textures'
 
 /** A solid that can be capped. */
@@ -73,6 +74,8 @@ interface Job {
   members: { source: CapSource; meshes: THREE.Mesh[] }[]
   sheet: THREE.Mesh
   material: AppearanceMaterial
+  /** Draws which way the cap faces, for effects worked out from the surfaces. */
+  facing: THREE.MeshNormalMaterial
   counting: THREE.Material[]
   drawn: boolean
 }
@@ -112,12 +115,19 @@ export class Caps {
       for (const alike of byLook.values()) {
         const material = capMaterial(this.textures, look ?? alike[0]!.look)
         material.clippingPlanes = half !== null && alike[0]!.whole ? [] : others
-        Object.assign(material, {
-          stencilWrite: true,
-          stencilFunc: THREE.NotEqualStencilFunc,
-          stencilRef: 0,
+        const facing = new THREE.MeshNormalMaterial({
+          side: material.side,
+          blending: THREE.NoBlending,
+          clippingPlanes: material.clippingPlanes,
         })
-        const sheet = new THREE.Mesh(undefined, material)
+        for (const m of [material, facing])
+          Object.assign(m, {
+            stencilWrite: true,
+            stencilFunc: THREE.NotEqualStencilFunc,
+            stencilRef: 0,
+          })
+        const sheet: THREE.Mesh = showShadows(new THREE.Mesh(undefined, material))
+        sheet.layers.enable(CAP_LAYER)
         sheet.matrixAutoUpdate = false
         sheet.frustumCulled = false
         sheet.raycast = () => {}
@@ -128,6 +138,7 @@ export class Caps {
           source,
           meshes: counting.map((m) => {
             const mesh = new THREE.Mesh(source.geometry, [m])
+            mesh.layers.enable(CAP_LAYER)
             mesh.matrixAutoUpdate = false
             if (source.matrix) mesh.matrix = source.matrix
             mesh.raycast = () => {}
@@ -135,7 +146,7 @@ export class Caps {
           }),
         }))
         this.group.add(...members.flatMap((m) => m.meshes), sheet)
-        this.jobs.push({ plane, half, members, sheet, material, counting, drawn: false })
+        this.jobs.push({ plane, half, members, sheet, material, facing, counting, drawn: false })
       }
     }
     planes.section.forEach((p, i) =>
@@ -205,7 +216,18 @@ export class Caps {
       const shown = job.drawn && job.half === half
       job.sheet.visible = shown
       // Culled solids stay out: `place` runs before every frame.
-      for (const m of job.members) for (const mesh of m.meshes) mesh.layers.mask = shown ? 1 : 0
+      for (const m of job.members)
+        for (const mesh of m.meshes) mesh.layers.mask = shown ? 1 | (1 << CAP_LAYER) : 0
+    }
+  }
+
+  /** Have the caps show which way they face while `draw` draws them. */
+  readonly asFacing = (draw: () => void): void => {
+    for (const job of this.jobs) job.sheet.material = job.facing
+    try {
+      draw()
+    } finally {
+      for (const job of this.jobs) job.sheet.material = job.material
     }
   }
 
@@ -213,6 +235,7 @@ export class Caps {
     this.group.clear()
     for (const job of this.jobs) {
       job.material.free()
+      job.facing.dispose()
       for (const m of job.counting) m.dispose()
     }
     this.jobs = []

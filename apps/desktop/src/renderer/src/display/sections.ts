@@ -9,7 +9,7 @@ import { AppearanceRows } from './appearances'
 import { CameraRows, addCamera } from '../views/Cameras'
 import { SnapshotRows, takeSnapshot } from '../views/Snapshots'
 import { DecalRows, addDecal } from './decals'
-import { LightRows, SceneRows } from './read-only'
+import { LightRows, SceneRows } from './lighting'
 
 export interface DisplaySection {
   id: string

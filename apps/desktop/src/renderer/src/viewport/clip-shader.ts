@@ -6,7 +6,8 @@
  * Geometry without it is cut by every plane, as before.
  *
  * Bit 0 is the one plane that applies to everything drawn (a model break's,
- * or one that hides nothing); the section's planes follow.
+ * or one that hides nothing); the section's planes follow. three.js leaves
+ * that plane out while it draws shadows, so the bits move down there.
  */
 import * as THREE from 'three'
 
@@ -43,6 +44,36 @@ patch(
   'if ( dot( vClipPosition, plane.xyz ) > plane.w ) discard;',
   'if ( ( ( vClipSkip >> UNROLLED_LOOP_INDEX ) & 1 ) == 0 && dot( vClipPosition, plane.xyz ) > plane.w ) discard;',
 )
+
+type Shader = { vertexShader: string; fragmentShader: string }
+function patchShader(name: string, part: keyof Shader, from: string, to: string): void {
+  const shader = (THREE.ShaderLib as unknown as Record<string, Shader>)[name]!
+  if (shader[part].includes(to)) return
+  if (!shader[part].includes(from)) throw new Error(`three.js changed its ${name} shader`)
+  shader[part] = shader[part].replace(from, to)
+}
+
+// What casts shadows is drawn with these two.
+for (const name of ['depth', 'distance'])
+  patchShader(
+    name,
+    'vertexShader',
+    '#include <clipping_planes_vertex>',
+    '#include <clipping_planes_vertex>\n\t#if NUM_CLIPPING_PLANES > 0\n\t\tvClipSkip >>= 1;\n\t#endif',
+  )
+// The floor, which shows only shadows, is divided by a model break as the model is.
+for (const [part, before] of [
+  ['vertexShader', '#include <logdepthbuf_pars_vertex>'],
+  ['vertexShader', '#include <logdepthbuf_vertex>'],
+  ['fragmentShader', '#include <logdepthbuf_pars_fragment>'],
+  ['fragmentShader', '#include <logdepthbuf_fragment>'],
+] as const)
+  patchShader(
+    'shadow',
+    part,
+    before,
+    `${before}\n${before.replace('logdepthbuf', 'clipping_planes')}`,
+  )
 
 /** Let a whole geometry ignore planes: one value for however many vertices or instances. */
 export function skipPlanes(geometry: THREE.BufferGeometry, planes: number): void {

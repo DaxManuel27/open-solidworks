@@ -11,7 +11,7 @@ import type { IconId } from './icons'
 
 type State = ReturnType<typeof useStore.getState>
 
-const noModel = (s: State) => (s.drawing ? 'Open a part or assembly to use this' : undefined)
+export const noModel = (s: State) => (s.drawing ? 'Open a part or assembly to use this' : undefined)
 
 const style = (name: ModelDisplayStyle, icon: IconId): Definition => ({
   label: STYLE_NAMES[name],

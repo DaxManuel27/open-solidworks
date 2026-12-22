@@ -27,10 +27,11 @@ import { standardFrame } from './pose-math'
 import { CutFaceCard } from './CutFaceCard'
 import { SectionTools } from './section-tools'
 import { type Label, Sketcher } from './sketcher'
-import { useShownAssembly, useShownDisplay, useShownScene } from './snapshot-view'
+import { useShownAssembly, useShownDisplay, useShownScene, useShownSnapshot } from './snapshot-view'
 import { SpatialSketcher } from './spatial-sketcher'
 import { useSpatial } from './spatial-state'
 import { PaneFrames, usePaneLayout } from './PaneFrames'
+import { leaveSection } from './view-section'
 
 interface Prompt {
   x: number
@@ -342,6 +343,13 @@ export function Viewport() {
     if (!e || view.seq === 0) return
     if (view.name !== 'normal' && view.name !== 'normal_to') {
       e.view(view.name)
+      // Turning to a standard view ends a named view, whose section would be left behind.
+      if (
+        view.name !== 'fit' &&
+        !useShownSnapshot.getState().shown &&
+        useStore.getState().activeView3d === null
+      )
+        leaveSection()
       return
     }
     const s = useStore.getState()

@@ -4,7 +4,7 @@
  * clipped on the GPU, solids are capped, and picking sees what is drawn.
  * Moving a plane changes a few uniforms and nothing else.
  *
- * A model break draws the picture twice, each half with one clipping plane;
+ * A model break draws a picture in two parts, each half with one clipping plane;
  * for the far half the camera steps back instead of the model coming nearer.
  */
 import * as THREE from 'three'
@@ -28,6 +28,7 @@ import {
 } from './cut-math'
 import { faceRuns } from './edge-lines'
 import type { Engine } from './engine'
+import { asSurface, type InParts, undivided } from './surface-effects'
 import { boxCorners } from './orientation'
 import { type PassGeometry, disposePasses, passGeometry, passObjects } from './style-passes'
 
@@ -78,6 +79,48 @@ export interface CastResult {
 const everything = () => true
 const HOVER = 0xf59e0b
 const SELECTED = 0x2563eb
+const MAX_PANES = 4
+
+const ownerOf = (f: SectionCut['faces'][number]) => f.component?.join('/') ?? f.body
+
+/**
+ * Which outlines to draw when some cut faces are hidden: those that don't lie
+ * closer to a hidden face than to every other. The kernel doesn't say whose they are.
+ */
+function shownEdges(
+  slots: readonly (number | null)[],
+  m: {
+    positions: Float32Array
+    indices: Uint32Array
+    ranges: Uint32Array
+    edgePoints: Float32Array
+    edgeRanges: Uint32Array
+  },
+): (edge: number) => boolean {
+  if (!slots.includes(null)) return () => true
+  return (edge) => {
+    // The middle one of its points, which are corners of its face's triangles.
+    const middle = 3 * ((m.edgeRanges[edge]! + m.edgeRanges[edge + 1]!) >> 1)
+    const [x, y, z] = m.edgePoints.subarray(middle, middle + 3)
+    const away = (hidden: boolean) => {
+      let least = Infinity
+      slots.forEach((slot, f) => {
+        if ((slot === null) !== hidden) return
+        for (let i = 3 * m.ranges[f]!; i < 3 * m.ranges[f + 1]!; i++) {
+          const at = 3 * m.indices[i]!
+          const d = Math.hypot(
+            m.positions[at]! - x!,
+            m.positions[at + 1]! - y!,
+            m.positions[at + 2]! - z!,
+          )
+          if (d < least) least = d
+        }
+      })
+      return least
+    }
+    return away(false) <= away(true)
+  }
+}
 
 /** The kernel's cut faces on screen. */
 interface KernelFaces {
@@ -86,8 +129,8 @@ interface KernelFaces {
   passes: PassGeometry
   group: THREE.Group
   materials: THREE.Material[]
-  /** Material of each face at rest. */
-  slots: number[]
+  /** Material of each face at rest, or null for one of something hidden. */
+  slots: (number | null)[]
   ranges: Uint32Array
 }
 
@@ -102,14 +145,16 @@ export class Cutting {
   private readonly sources: (() => CapSource[])[] = []
   private solids: CapSource[] = []
   private readonly listeners: (() => void)[] = []
+  private readonly hiding: ((owner: string) => boolean)[] = []
   private readonly caps: Caps
   private capsStale = true
   private kernel: KernelFaces | null = null
   private readonly faceGroup = new THREE.Group()
   private marked: { hover: number | null; picked: number | null } = { hover: null, picked: null }
   private readonly breakLines = [new THREE.Group(), new THREE.Group()] as const
+  /** Break lines as different viewports see them, the last used at the end. */
+  private readonly breakDrawn = new Map<string, LineSegments2[]>()
   private readonly breakInk = new LineMaterial({ color: 0x475569, linewidth: 2, depthTest: false })
-  private breakDrawn = ''
 
   constructor(private readonly engine: Engine) {
     this.caps = new Caps(engine.textures)
@@ -143,6 +188,11 @@ export class Cutting {
   /** Hear when other bodies or components are left whole. */
   onWhole(listener: () => void): void {
     this.listeners.push(listener)
+  }
+
+  /** Say which bodies or components the view hides, whatever the document does. */
+  addHidden(hidden: (owner: string) => boolean): void {
+    this.hiding.push(hidden)
   }
 
   // ---- What cuts ----
@@ -203,6 +253,7 @@ export class Cutting {
       for (const l of this.listeners) l()
     }
     if (input.faces !== was.faces || input.capColor !== was.capColor) this.showFaces()
+    this.engine.fitShownBounds()
     this.engine.requestRender()
   }
 
@@ -219,47 +270,57 @@ export class Cutting {
 
   // ---- Drawing ----
 
-  /** Draw a frame with what is hidden left out; `render` draws the scene as the engine would. */
-  draw(render: () => void): void {
+  /**
+   * Draw a view with what is hidden left out. `render` draws the scene as the
+   * engine would, every picture of it in the parts it is handed.
+   */
+  draw(render: (inParts: InParts) => void): void {
     const b = this.input.modelBreak
     if (!this.sectioned && !b) {
       this.caps.group.visible = false
-      render()
+      this.breakLines.forEach((g) => (g.visible = false))
+      render(undivided)
       return
     }
-    const { renderer, scene, camera } = this.engine
+    const { renderer } = this.engine
     this.prepare()
     renderer.localClippingEnabled = true
     try {
-      if (!b) {
-        renderer.clippingPlanes = [this.nothing]
-        render()
-        return
-      }
-      const { background } = scene
-      const { autoClear } = renderer
-      const position = camera.position.clone()
-      try {
-        this.showHalf(0)
-        renderer.clippingPlanes = [this.halves[0]]
-        render()
-        renderer.autoClear = false
-        scene.background = null
-        this.showHalf(1)
-        renderer.clippingPlanes = [this.halves[1]]
-        camera.position.addScaledVector(new THREE.Vector3(...b.normal), breakShift(b))
-        camera.updateMatrixWorld()
-        render()
-      } finally {
-        renderer.autoClear = autoClear
-        scene.background = background
-        camera.position.copy(position)
-        camera.updateMatrixWorld()
-      }
+      renderer.clippingPlanes = [this.nothing]
+      render(b ? this.halved(b) : (_, draw) => draw({ first: true, lift: 0, caps: this.capsShown }))
     } finally {
       // Other pictures made with this renderer aren't cut.
       renderer.clippingPlanes = []
       renderer.localClippingEnabled = false
+    }
+  }
+
+  private get capsShown() {
+    return this.caps.group.visible ? this.caps.asFacing : null
+  }
+
+  /** Draw a picture with any camera as the two halves of a break. */
+  private halved(b: Break): InParts {
+    const shift = new THREE.Vector3(...b.normal).multiplyScalar(breakShift(b))
+    return (camera, draw) => {
+      const { renderer } = this.engine
+      const { clippingPlanes } = renderer
+      const position = camera.position.clone()
+      try {
+        for (const half of [0, 1] as const) {
+          this.showHalf(half)
+          renderer.clippingPlanes = [this.halves[half]]
+          if (half) {
+            camera.position.add(shift)
+            camera.updateMatrixWorld()
+          }
+          draw({ first: !half, lift: half * shift.y, caps: this.capsShown })
+        }
+      } finally {
+        renderer.clippingPlanes = clippingPlanes
+        camera.position.copy(position)
+        camera.updateMatrixWorld()
+      }
     }
   }
 
@@ -277,6 +338,7 @@ export class Cutting {
           if (Array.isArray(material)) material.forEach(clip)
           else if (material) clip(material)
         })
+    clip(this.engine.stage.surfaces.material)
     const { caps } = this.input
     this.caps.group.visible = caps
     if (this.capsStale) {
@@ -294,9 +356,10 @@ export class Cutting {
     }
     if (caps) {
       const { faces } = this.input
-      // Solids the kernel could not cut keep their caps.
+      // Solids the kernel could not cut keep their caps, as do ones only this view shows.
       const failed = new Set(faces?.uncapped.map((u) => u.component?.join('/') ?? u.body))
-      this.caps.place(this.engine.modelBounds, (s) => !faces || failed.has(s.owner))
+      const made = new Set(faces?.faces.map(ownerOf))
+      this.caps.place(this.engine.modelBounds, (s) => failed.has(s.owner) || !made.has(s.owner))
     }
     if (this.input.modelBreak) this.drawBreakLines(this.input.modelBreak)
     this.breakLines.forEach((g) => (g.visible = false))
@@ -320,18 +383,32 @@ export class Cutting {
     const eye = camera.getWorldDirection(new THREE.Vector3())
     const across = eye.clone().cross(n)
     const key = JSON.stringify([b, across.toArray(), bounds.min.toArray(), bounds.max.toArray()])
-    if (key === this.breakDrawn) return
-    this.dropBreakLines()
-    this.breakDrawn = key
+    const lines = this.breakDrawn.get(key) ?? this.makeBreakLines(b, n, across)
+    this.breakDrawn.delete(key)
+    this.breakDrawn.set(key, lines)
+    for (const [old, made] of this.breakDrawn) {
+      if (this.breakDrawn.size <= MAX_PANES) break
+      this.breakDrawn.delete(old)
+      for (const line of made) line.geometry.dispose()
+    }
+    this.breakLines.forEach((g, i) => {
+      if (g.children[0] === lines[i]) return
+      g.clear()
+      if (lines[i]) g.add(lines[i])
+    })
+  }
+
+  private makeBreakLines(b: Break, n: THREE.Vector3, across: THREE.Vector3): LineSegments2[] {
     // Seen along the break there is nothing to draw.
-    if (across.length() < 0.05) return
+    if (across.length() < 0.05) return []
+    const { modelBounds: bounds } = this.engine
     across.normalize()
     const centre = bounds.getCenter(new THREE.Vector3())
     const middle = across.dot(centre)
     const half = Math.max(...boxCorners(bounds).map((p) => Math.abs(across.dot(p) - middle)))
     const reach = Math.min(half * 0.2, b.gap > 0 ? b.gap * 0.45 : half * 0.08)
     const profile = breakProfile(b.line, half * 2.2, reach)
-    ;[b.start, b.end].forEach((t, i) => {
+    return [b.start, b.end].map((t) => {
       const at = centre.clone().addScaledVector(n, t - n.dot(centre))
       const points = profile.map(([s, off]) =>
         at.clone().addScaledVector(across, s).addScaledVector(n, off),
@@ -344,16 +421,14 @@ export class Cutting {
       line.renderOrder = 6
       line.frustumCulled = false
       line.raycast = () => {}
-      this.breakLines[i]!.add(line)
+      return line
     })
   }
 
   private dropBreakLines(): void {
-    this.breakDrawn = ''
-    for (const g of this.breakLines) {
-      for (const o of g.children) (o as THREE.Mesh).geometry.dispose()
-      g.clear()
-    }
+    for (const lines of this.breakDrawn.values()) for (const l of lines) l.geometry.dispose()
+    this.breakDrawn.clear()
+    for (const g of this.breakLines) g.clear()
   }
 
   // ---- The kernel's cut faces ----
@@ -383,6 +458,7 @@ export class Cutting {
     // Trimmed by the kernel already; only a break still divides them.
     const ranges = decodeU32(payload.face_ranges)
     const edgeRanges = decodeU32(payload.edge_ranges)
+    const edgePoints = decodeF32(payload.edge_points)
     const flat = (color: number) =>
       new THREE.MeshStandardMaterial({
         color,
@@ -395,7 +471,9 @@ export class Cutting {
     const looks = new Map<string, number>()
     const materials: THREE.Material[] = [flat(HOVER), flat(SELECTED)]
     const slots = data.faces.map((f) => {
-      const owner = f.component?.join('/') ?? f.body
+      const owner = ownerOf(f)
+      // The kernel cuts what the document shows; the view may hide more.
+      if (this.hiding.some((hides) => hides(owner))) return null
       const look = this.capLook ?? this.solids.find((s) => s.owner === owner)?.look ?? DEFAULT_LOOK
       const key = JSON.stringify(look)
       let slot = looks.get(key)
@@ -406,10 +484,19 @@ export class Cutting {
       }
       return slot
     })
-    const mesh = new THREE.Mesh(geometry, materials)
+    const mesh = asSurface(new THREE.Mesh(geometry, materials))
+    const edgeShown = shownEdges(slots, {
+      positions,
+      indices,
+      ranges,
+      edgePoints,
+      edgeRanges,
+    })
     const styles = {
-      face: slots.map(() => 'shaded_with_edges' as const),
-      edge: Array.from({ length: edgeRanges.length - 1 }, () => 'shaded_with_edges' as const),
+      face: slots.map((s) => (s === null ? null : ('shaded_with_edges' as const))),
+      edge: Array.from({ length: edgeRanges.length - 1 }, (_, i) =>
+        edgeShown(i) ? ('shaded_with_edges' as const) : null,
+      ),
     }
     const passes = passGeometry(
       {
@@ -418,7 +505,7 @@ export class Cutting {
         normals,
         indices,
         faceRanges: ranges,
-        edgePoints: decodeF32(payload.edge_points),
+        edgePoints,
         edgeRanges,
         edgeFlags: decodeU32(payload.edge_flags),
       },
@@ -439,7 +526,8 @@ export class Cutting {
     const k = this.kernel
     if (!k) return
     k.mesh.geometry.clearGroups()
-    const slot = (f: number) => (f === hover ? 0 : f === picked ? 1 : k.slots[f]!)
+    const slot = (f: number) =>
+      k.slots[f] === null ? null : f === hover ? 0 : f === picked ? 1 : k.slots[f]!
     for (const r of faceRuns(k.ranges, slot)) k.mesh.geometry.addGroup(r.start, r.count, r.slot)
     this.engine.requestRender()
   }

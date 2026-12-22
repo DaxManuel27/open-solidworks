@@ -8,7 +8,7 @@ const paint = (color) => ({ name: 'Paint', color, roughness: 0.8 })
 const cutAt = (offset) => ({ planes: [{ reference: { type: 'front_plane' }, offset }] })
 
 /** Drive panes by the name of the view each starts with. */
-async function paneKit(context) {
+export async function paneKit(context) {
   const { wait } = context
   const kit = await sectionKit(context)
   const { nav, frame, menu } = kit

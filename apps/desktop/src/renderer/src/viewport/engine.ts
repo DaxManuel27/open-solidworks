@@ -16,13 +16,15 @@ import type {
 } from '../protocol'
 import { decodeF32, decodeU32 } from '../protocol'
 import { AppearanceMaterial, DEFAULT_LOOK } from './appearance-material'
-import { studioEnvironment } from './environment'
 import { type CapSource, capGeometry, disposeCapGeometry } from './caps'
+import { withCartoon } from './cartoon'
 import { SKIP, SKIP_SECTION, skipPlanes } from './clip-shader'
 import { type WholeTopology, wholeTopology } from './cut-math'
 import { type CastResult, Cutting } from './cutting'
 import { OverlayMaterials } from './overlay-materials'
 import { DecalSet, LookMaterials, faceTable, mainLook, tableSlot } from './looks'
+import { Stage } from './stage'
+import { asSurface } from './surface-effects'
 import { TextureStore } from './textures'
 import type { AnalysisOverlay, FacetSelection, Pick, PickKind, ViewName } from '../store'
 import { type FieldOverlay, fieldMesh, lineMesh, recolor, updateZebra, zebraMesh } from './fields'
@@ -198,7 +200,10 @@ export class Engine {
   /** The model box as it is drawn, which a model break shortens. */
   private readonly shownBounds = this.bounds.clone()
   /** The viewports the canvas is divided into, one of them active. */
-  readonly panes = new Panes(this.shownBounds, () => this.requestRender())
+  readonly panes = new Panes(this.shownBounds, () => {
+    this.moved = true
+    this.nextFrame()
+  })
   /** Lights that stay with the viewer. */
   private readonly headlight = new THREE.Group()
   /** Surfaces drawn by others (assembly components) that navigation can land on. */
@@ -230,10 +235,11 @@ export class Engine {
   private faceLooks: Uint32Array = new Uint32Array()
   private readonly decals: DecalSet
   private decalGroup = new THREE.Group()
-  private environment: THREE.WebGLRenderTarget | null = null
   /** Section views and model breaks. */
   readonly cutting: Cutting
   private capSources: CapSource[] = []
+  /** Background, lights, floor and effects. */
+  readonly stage: Stage
   private readonly darkTheme = window.matchMedia('(prefers-color-scheme: dark)')
   private originGroup = new THREE.Group()
   private temporaryGroup = new THREE.Group()
@@ -262,6 +268,8 @@ export class Engine {
   private previewShown = false
   /** Called after the camera moves, for HTML overlays. */
   onCamera: () => void = () => {}
+  /** Called while the frame just drawn can still be copied from the canvas. */
+  onDrawn: (() => void) | null = null
 
   constructor(private readonly container: HTMLElement) {
     this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, stencil: true })
@@ -276,6 +284,7 @@ export class Engine {
     this.cutting = new Cutting(this)
     this.cutting.addModel(() => this.cutObjects())
     this.cutting.addSolids(() => this.listSolids())
+    this.cutting.addHidden((id) => this.bodies.some((b) => b.id === id && b.hidden))
     this.cutting.onWhole(() => {
       if (this.body) this.styleBody(this.body)
       for (const m of this.meshBodies) this.styleMeshBody(m)
@@ -283,15 +292,27 @@ export class Engine {
       this.applyHighlights()
     })
     // Most light comes from the surroundings; the headlight shapes what faces the viewer.
-    this.lightStudio()
-    // Drawn on the GPU, so it goes with a lost context, unlike what is uploaded.
-    this.canvas.addEventListener('webglcontextrestored', this.lightStudio)
-    const key = new THREE.DirectionalLight(0xffffff, 1.1)
+    // It comes from over the shoulder, so that flat faces don't mirror it, but a
+    // face square to the view is as bright as with lights of 1.1 and 0.3 from the eye.
+    const key = new THREE.DirectionalLight(0xffffff, 1.41)
     key.position.set(0.4, 0.7, 1)
-    const fill = new THREE.DirectionalLight(0xffffff, 0.3)
+    const fill = new THREE.DirectionalLight(0xffffff, 0.5)
     fill.position.set(-0.6, -0.3, 0.5)
     this.headlight.add(key, fill)
     this.scene.add(this.headlight)
+    this.stage = new Stage(
+      this.renderer,
+      this.scene,
+      this.headlight,
+      this.bounds,
+      this.textures,
+      () => this.nextFrame(),
+    )
+    // Drawn on the GPU, so it goes with a lost context, unlike what is uploaded.
+    this.canvas.addEventListener('webglcontextrestored', () => {
+      this.stage.restore()
+      this.requestRender()
+    })
     for (const g of [
       this.bodyGroup,
       this.decalGroup,
@@ -320,16 +341,9 @@ export class Engine {
     new ResizeObserver(() => this.resize()).observe(container)
   }
 
-  private readonly lightStudio = () => {
-    this.environment?.dispose()
-    this.environment = studioEnvironment(this.renderer)
-    this.scene.environment = this.environment.texture
-    this.requestRender()
-  }
-
   private readonly themeChanged = () => {
     const ink = getComputedStyle(this.container).getPropertyValue('--fg').trim()
-    this.lineMaterials.setLineColor(ink || '#1f262e')
+    this.lineMaterials.setLineColor(this.stage.ink ?? (ink || '#1f262e'))
     this.requestRender()
   }
 
@@ -342,7 +356,7 @@ export class Engine {
     this.looks.free()
     this.decals.free()
     this.textures.dispose()
-    this.environment?.dispose()
+    this.stage.dispose()
     cancelAnimationFrame(this.frame)
     this.renderer.dispose()
     this.renderer.domElement.remove()
@@ -362,8 +376,13 @@ export class Engine {
 
   /** Before the next frame, as views may be fitted to the box at once. */
   private boundsChanged(): void {
-    this.cutting.shownBox(this.bounds, this.shownBounds)
+    this.fitShownBounds()
     this.buildStdPlanes()
+  }
+
+  /** The box as it is drawn follows the model and its break. */
+  fitShownBounds(): void {
+    this.cutting.shownBox(this.bounds, this.shownBounds)
   }
 
   /** The active viewport's camera: every view change goes through it. It is another one's after a switch. */
@@ -436,7 +455,16 @@ export class Engine {
     this.requestRender()
   }
 
+  /** Draw again, as something in the scene has changed. */
   requestRender(): void {
+    this.stage.invalidate()
+    this.nextFrame()
+  }
+
+  /** The view has moved since the last frame. */
+  private moved = false
+
+  private nextFrame(): void {
     if (this.frame) return
     this.frame = requestAnimationFrame(() => {
       this.frame = 0
@@ -445,20 +473,23 @@ export class Engine {
   }
 
   private render(): void {
-    if (this.panes.tick(performance.now())) this.requestRender()
+    const now = performance.now()
+    if (this.panes.tick(now)) this.nextFrame()
+    this.stage.frame(now, this.moved)
+    this.moved = false
     this.draw()
+    this.onDrawn?.()
     this.onCamera()
   }
 
   private draw(): void {
-    this.cutting.shownBox(this.bounds, this.shownBounds)
+    this.fitShownBounds()
     this.panes.draw(this.renderer, (view, { width, height }) => {
       // The model box may have changed since the camera last moved.
       view.place()
       this.headlight.quaternion.copy(view.quaternion)
-      this.headlight.position.set(0, 0, 1000).applyQuaternion(view.quaternion)
       this.lineMaterials.setSize(width, height, this.renderer.getPixelRatio())
-      this.cutting.draw(() => this.renderer.render(this.scene, view.camera))
+      this.cutting.draw((inParts) => this.stage.render(view.camera, view.pixel, inParts))
     })
   }
 
@@ -662,6 +693,8 @@ export class Engine {
     const [was, before] = [this.style, this.display]
     this.style = style
     this.display = display
+    this.stage.set(display)
+    this.themeChanged()
     const changed = (a: unknown, b: unknown) => JSON.stringify(a) !== JSON.stringify(b)
     if (
       was !== style ||
@@ -908,6 +941,7 @@ export class Engine {
     for (const r of faceRuns(faceRanges, (f) => (hidden.face.has(f) ? null : SLOT.base)))
       geom.addGroup(r.start, r.count, r.slot)
     const mesh = new THREE.Mesh(geom, materials)
+    if (!preview) asSurface(mesh)
     group.add(mesh)
 
     const edgePoints = decodeF32(p.edge_points)
@@ -1537,6 +1571,7 @@ export class Engine {
   /** Colour faces (and a mesh body's vertices) by an analysis, or clear it. */
   setAnalysis(a: AnalysisOverlay | null): void {
     this.analysis = a
+    this.stage.setPlain(!!a)
     this.showField(a)
     for (const m of this.meshBodies) {
       const geom = m.mesh.geometry
@@ -1575,18 +1610,20 @@ export class Engine {
       before.delete(view.id)
       const material =
         known?.plain ??
-        new THREE.MeshStandardMaterial({
-          color: COLORS.mesh,
-          metalness: 0.02,
-          roughness: 0.7,
-          side: THREE.DoubleSide,
-          flatShading: true,
-        })
+        withCartoon(
+          new THREE.MeshStandardMaterial({
+            color: COLORS.mesh,
+            metalness: 0.02,
+            roughness: 0.7,
+            side: THREE.DoubleSide,
+            flatShading: true,
+          }),
+        )
       if (material.vertexColors !== !!view.colors) {
         material.vertexColors = !!view.colors
         material.needsUpdate = true
       }
-      const mesh = new THREE.Mesh(geom, material)
+      const mesh = asSurface(new THREE.Mesh(geom, material))
       if (view.colors) {
         geom.setAttribute('color', vertexColors(decodeU32(view.colors)))
         mesh.userData.fileColors = true
@@ -1867,6 +1904,7 @@ export class Engine {
   }
 
   private drawThumbnail(width: number, height: number): string {
+    this.stage.quality.settle()
     this.draw()
     const src = this.renderer.domElement
     const out = document.createElement('canvas')
@@ -1893,7 +1931,7 @@ export class Engine {
   }
 
   view(name: ViewName, plane?: PlaneData): void {
-    this.cutting.shownBox(this.bounds, this.shownBounds)
+    this.fitShownBounds()
     if (name === 'normal' || name === 'normal_to') {
       if (!plane) return
       const n = v3(plane.normal)

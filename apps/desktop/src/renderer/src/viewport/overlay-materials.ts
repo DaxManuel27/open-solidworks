@@ -5,6 +5,7 @@
  */
 import * as THREE from 'three'
 import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js'
+import { withCartoon } from './cartoon'
 
 export class OverlayMaterials {
   private readonly made = new Map<string, THREE.Material>()
@@ -23,9 +24,8 @@ export class OverlayMaterials {
    * of the model's faces, -1 is over them.
    */
   face(color: number, opacity = 1, glass = false, offset = 1): THREE.MeshStandardMaterial {
-    return this.keep(
-      `face ${color} ${opacity} ${glass} ${offset}`,
-      () =>
+    return this.keep(`face ${color} ${opacity} ${glass} ${offset}`, () =>
+      withCartoon(
         new THREE.MeshStandardMaterial({
           color,
           metalness: 0.05,
@@ -38,6 +38,7 @@ export class OverlayMaterials {
           polygonOffsetUnits: offset,
           side: THREE.DoubleSide,
         }),
+      ),
     )
   }
 
