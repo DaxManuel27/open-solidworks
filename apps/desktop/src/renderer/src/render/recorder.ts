@@ -4,6 +4,7 @@
  * is resized, and the view cube and labels over the viewport stay out of it.
  */
 import { create } from 'zustand'
+import { MAX_RECORDING } from '../../../shared/render'
 import { useStore } from '../store'
 import { activeEngine } from '../viewport/active'
 import { withDuration } from './webm'
@@ -62,7 +63,16 @@ export function startRecording(settings: RecordingSettings): void {
     videoBitsPerSecond: Math.max(2e6, Math.min(6e7, width * height * settings.fps * 0.14)),
   })
   const chunks: Blob[] = []
-  recorder.ondataavailable = (e) => chunks.push(e.data)
+  let size = 0
+  recorder.ondataavailable = (e) => {
+    chunks.push(e.data)
+    size += e.data.size
+    // With room for what is still in the encoder.
+    if (stop && size > MAX_RECORDING * 0.9) {
+      useStore.getState().toast('The recording was stopped: it is as long as it can be', 'info')
+      stopRecording()
+    }
+  }
   const started = performance.now()
   const seconds = () => (performance.now() - started) / 1000
 
@@ -98,12 +108,17 @@ export function startRecording(settings: RecordingSettings): void {
 
 async function save(video: Blob, seconds: number): Promise<void> {
   const s = useStore.getState()
-  try {
-    const bytes = withDuration(new Uint8Array(await video.arrayBuffer()), seconds)
-    const file = (s.assembly ?? s.snapshot)?.path?.split(/[\\/]/).pop() ?? 'Untitled'
-    const path = await window.openforge.saveRecording(bytes, file.replace(/\.of[pad]$/i, ''))
-    if (path) s.toast(`Saved ${path.split(/[\\/]/).pop()}`, 'info')
-  } catch (e) {
-    s.toast(`The recording could not be saved: ${(e as Error).message}`)
-  }
+  const file = (s.assembly ?? s.snapshot)?.path?.split(/[\\/]/).pop() ?? 'Untitled'
+  for (;;)
+    try {
+      const bytes = withDuration(new Uint8Array(await video.arrayBuffer()), seconds)
+      const path = await window.openforge.saveRecording(bytes, file.replace(/\.of[pad]$/i, ''))
+      if (path) s.toast(`Saved ${path.split(/[\\/]/).pop()}`, 'info')
+      return
+    } catch (e) {
+      const why = `The recording could not be saved: ${(e as Error).message}`
+      // It is nowhere else.
+      if (!window.confirm(`${why}\n\nSave it somewhere else? Otherwise it is lost.`))
+        return s.toast(why)
+    }
 }

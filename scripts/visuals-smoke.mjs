@@ -7,6 +7,7 @@ import { materialLifetime } from './visuals/lifetime.mjs'
 import { lighting } from './visuals/lighting.mjs'
 import { navigation } from './visuals/navigation.mjs'
 import { recordVideo, renderWindow, solarAccess } from './visuals/render.mjs'
+import { renderDetails } from './visuals/render-details.mjs'
 import { scenes } from './visuals/scenes.mjs'
 import { coveredLines, displayStyles } from './visuals/styles.mjs'
 
@@ -24,6 +25,7 @@ const SCENARIOS = {
   displayTab,
   displayTabAssembly,
   renderWindow,
+  renderDetails,
   recordVideo,
   solarAccess,
 }

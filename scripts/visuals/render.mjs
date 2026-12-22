@@ -3,14 +3,14 @@ import assert from 'node:assert/strict'
 import { Buffer } from 'node:buffer'
 import { copyFileSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { BrowserWindow, clipboard, nativeImage } from 'electron'
+import { BrowserWindow, clipboard, dialog, nativeImage } from 'electron'
 import { decodeBmp, decodePng, decodeTiff, jpegDpi } from './images.mjs'
 import { near, viewportKit } from './kit.mjs'
 
-const paint = (color, more = {}) => ({ name: 'Paint', color, roughness: 0.8, ...more })
+export const paint = (color, more = {}) => ({ name: 'Paint', color, roughness: 0.8, ...more })
 
 /** Software rendering takes its time. */
-const waitLong = async (fn, label, seconds = 120) => {
+export const waitLong = async (fn, label, seconds = 120) => {
   const deadline = Date.now() + seconds * 1000
   while (Date.now() < deadline) {
     if (await fn()) return
@@ -19,7 +19,7 @@ const waitLong = async (fn, label, seconds = 120) => {
   throw new Error(`Timed out: ${label}`)
 }
 
-const editor = (kit) => async (method, params) => {
+export const editor = (kit) => async (method, params) => {
   await kit.store(
     `s.editDisplay(${JSON.stringify(method)}, ${JSON.stringify(params)}).then(() => true)`,
   )
@@ -29,7 +29,7 @@ const editor = (kit) => async (method, params) => {
 }
 
 /** A block 60 × 40 × 20 with a corner at the origin, and its faces by centroid. */
-async function block({ call, wait }, { store }) {
+export async function block({ call, wait }, { store }) {
   await store(`s.run('doc.new').then(() => true)`)
   const { id } = await call('sketch.new', { plane: { type: 'front_plane' } })
   await call('sketch.edit', { id, op: { op: 'rectangle', a: [0, 0], b: [60, 40] } })
@@ -44,7 +44,7 @@ async function block({ call, wait }, { store }) {
 }
 
 /** The document's render window, once a new render in it has ended. */
-async function rendered(state = 'done') {
+export async function rendered(state = 'done') {
   const find = () =>
     BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().includes('render.html'))
   await waitLong(() => find(), 'the render window')
@@ -91,8 +91,25 @@ async function rendered(state = 'done') {
   return { win, js, progress, read, press, says, shot }
 }
 
+/** Answer the next save dialogs with these paths; null cancels. */
+export function answerDialogs(paths) {
+  const [save, message] = [dialog.showSaveDialog, dialog.showMessageBox]
+  const seen = { offered: [], questions: [], replies: [] }
+  dialog.showSaveDialog = async (_win, { defaultPath }) => {
+    seen.offered.push(defaultPath)
+    const filePath = paths.shift() ?? null
+    return { canceled: !filePath, filePath: filePath ?? '' }
+  }
+  dialog.showMessageBox = async (_win, { message, buttons }) => {
+    seen.questions.push(message)
+    return { response: buttons.indexOf(seen.replies.shift() ?? 'Cancel') }
+  }
+  seen.restore = () => Object.assign(dialog, { showSaveDialog: save, showMessageBox: message })
+  return seen
+}
+
 /** The mean colour of a square of 2r + 1 pixels. */
-const mean = ({ width, pixels }, x, y, r = 2) => {
+export const mean = ({ width, pixels }, x, y, r = 2) => {
   const sum = [0, 0, 0, 0]
   for (let j = y - r; j <= y + r; j++)
     for (let i = x - r; i <= x + r; i++)
@@ -156,14 +173,11 @@ export async function renderWindow(context) {
   assert.equal((await r.progress()).samples, 4)
   assert.notEqual(r.win.webContents.getOSProcessId(), win.webContents.getOSProcessId())
   assert.deepEqual(
-    await r.js('[typeof require, typeof process, typeof window.openforge]'),
-    ['undefined', 'undefined', 'object'],
-    'sandboxed',
-  )
-  await assert.rejects(
-    r.js(
-      `window.openforge.call('doc.info', {}).then((x) => { if (!x.ok) throw new Error(x.error) })`,
+    await r.js(
+      '[typeof require, typeof process, typeof window.openforge, Object.keys(window.openforgeRender).sort().join()]',
     ),
+    ['undefined', 'undefined', 'undefined', 'copyImage,onMenu,onRenderJob,renderJob,saveImage'],
+    'sandboxed',
   )
   await r.says('Done: 4 of 4 samples')
   await r.shot('render-window')
@@ -289,7 +303,7 @@ export async function renderWindow(context) {
 }
 
 export async function recordVideo(context) {
-  const { js, click, wait, temp, saveAs } = context
+  const { js, click, wait, temp } = context
   console.log('Visuals smoke: screen recording')
   const kit = await viewportKit(context)
   const { noErrors, nav, shot, view } = kit
@@ -303,6 +317,12 @@ export async function recordVideo(context) {
     select.dispatchEvent(new Event('change', { bubbles: true }))
   })()`)
   const path = join(temp, 'video.webm')
+  // The first place can't be written to: the recording is kept, and may go elsewhere.
+  await js(`(() => {
+    window.__recordingAsked = []
+    window.__recordingConfirm = window.confirm
+    window.confirm = (text) => { window.__recordingAsked.push(text); return true }
+  })()`)
   await js(`document.querySelector('.panel .primary').click()`)
   await wait(() => js(`!!document.querySelector('.recording-badge')`), 'recording')
   await view('front')
@@ -312,9 +332,13 @@ export async function recordVideo(context) {
     () => js(`!/ 0:0[01]/.test(document.querySelector('.recording-badge').innerText)`),
     'two seconds',
   )
-  saveAs(path)
+  const answers = answerDialogs([join(temp, 'no such folder', 'video.webm'), join(temp, 'video')])
   await js(`document.querySelector('.recording-badge button').click()`)
   await wait(() => js(`document.body.innerText.includes('Saved video.webm')`), 'saved')
+  answers.restore()
+  const asked = await js('window.confirm = window.__recordingConfirm; window.__recordingAsked')
+  assert.equal(asked.length, 1, `asked once: ${asked}`)
+  assert.match(asked[0], /could not be saved.*ENOENT/)
   assert.ok(await nav('e.onDrawn === null'), 'no more copying')
 
   // It plays, in a window without the app's content rules: size, length, and the model on its ground.
@@ -347,11 +371,19 @@ export async function recordVideo(context) {
 }
 
 export async function solarAccess(context) {
-  const { js, click, wait } = context
+  const { js, call, click, wait } = context
   console.log('Visuals smoke: solar access')
   const kit = await viewportKit(context)
   const { nav, noErrors, shot, store, view } = kit
   await block(context, kit)
+  // A ledge over the upper half of the front.
+  const { id: ledge } = await call('sketch.new', { plane: { type: 'front_plane' } })
+  await call('sketch.edit', { id: ledge, op: { op: 'rectangle', a: [0, 30], b: [60, 40] } })
+  await call('sketch.close')
+  await call('feature.add', {
+    feature: { type: 'extrude', sketch: ledge, end1: { type: 'blind', depth: 26 } },
+  })
+  await store(`s.run('doc.info').then(() => true)`)
   await view('iso')
   const before = await nav(
     `({ shadows: e.renderer.shadowMap.enabled, intensity: e.scene.environmentIntensity, children: e.scene.children.length })`,
@@ -386,6 +418,15 @@ export async function solarAccess(context) {
       gl.readPixels(Math.floor(s.x * r), Math.floor((e.viewSize.height - s.y) * r), 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, b)
       return b[3]
     })()`)
+  /** How bright the model is at a point, 0 to 255. */
+  const tone = (p) =>
+    nav(`(() => {
+      e.draw()
+      const gl = e.renderer.getContext(), r = e.renderer.getPixelRatio(), b = new Uint8Array(4)
+      const s = e.toScreen(v.target.clone().set(${p.join()}))
+      gl.readPixels(Math.floor(s.x * r), Math.floor((e.viewSize.height - s.y) * r), 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, b)
+      return (b[0] + b[1] + b[2]) / 3
+    })()`)
   await move(36)
   await kit.frame()
   assert.match(await moment(), /12:00/)
@@ -395,6 +436,10 @@ export async function solarAccess(context) {
   await view('top')
   const [north, south] = [await shade([30, 0, -5]), await shade([30, 0, 40])]
   assert.ok(north > 40 && south < 10, `shadows: ${north} north, ${south} south`)
+  // The ledge shades the front beneath it, but not down to the ground.
+  await view('front')
+  const [under, below] = [await tone([30, 25, 20]), await tone([30, 5, 20])]
+  assert.ok(under < below - 20, `the model shades itself: ${under} under the ledge, ${below} below`)
   await view('iso')
   await shot('solar-noon')
   await move(78)

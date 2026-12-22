@@ -96,20 +96,27 @@ export interface OpenForgeApi {
   onProgress(handler: (progress: CoreProgress) => void): () => void
   /** Render a job (render/job.ts) in this document's render window. */
   openRender(job: unknown): Promise<void>
-  /** Render windows: the job to render, and word of a new one. */
-  renderJob(): Promise<unknown>
-  onRenderJob(handler: () => void): () => void
-  /** Render windows: ask where and write the picture; the path, or null if cancelled. */
-  saveImage(image: RenderedImage): Promise<string | null>
-  copyImage(image: RenderedImage): Promise<void>
   /** Ask where and write a WebM recording; the path, or null if cancelled. */
   saveRecording(video: Uint8Array, name: string): Promise<string | null>
   /** Cancel the core requests in flight; they fail with E_CANCELLED and change nothing. */
   cancelCore(): void
 }
 
+/** What render windows have instead. */
+export interface RenderApi {
+  /** The job to render, and word of a new one. */
+  renderJob(): Promise<unknown>
+  onRenderJob(handler: () => void): () => void
+  /** Ask where and write the picture; the path, or null if cancelled. */
+  saveImage(image: RenderedImage): Promise<string | null>
+  copyImage(image: RenderedImage): Promise<void>
+  onMenu(handler: (command: string) => void): () => void
+}
+
 declare global {
   interface Window {
     openforge: OpenForgeApi
+    /** Only in render windows, which have no `openforge`. */
+    openforgeRender: RenderApi
   }
 }

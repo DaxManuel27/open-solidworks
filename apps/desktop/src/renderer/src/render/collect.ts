@@ -1,4 +1,5 @@
 /** Gathers a render job from the open document: the model as stored, without highlights. */
+import { sizeProblem } from '../../../shared/render'
 import type { Appearance, SectionView, TextureRef } from '../../../shared/tools.gen'
 import { call } from '../core'
 import {
@@ -315,6 +316,8 @@ export async function collectJob(settings: RenderSettings): Promise<RenderJob> {
   const display = documentDisplay(s)
   const engine = activeEngine()
   if (!display || !engine) throw new Error('Open a part or assembly to render')
+  const problem = sizeProblem(settings.width, settings.height)
+  if (problem) throw new Error(problem)
   const decals = typeShown(display, 'decals')
   const asm = s.assembly ? s.asmScene : null
   const part = s.scene && { ...s.scene, look: s.snapshot?.look ?? s.scene.look }

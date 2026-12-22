@@ -21,6 +21,7 @@ const images = await load('main/image-encode')
 const { lay, mapPoint } = await load('renderer/src/render/bake')
 const { mappingValues } = await load('renderer/src/viewport/texture-mapping')
 const { withDuration } = await load('renderer/src/render/webm')
+const { sizeProblem } = await load('shared/render')
 const near = (a, b, tolerance, what) =>
   assert.ok(Math.abs(a - b) <= tolerance, `${what}: ${a} is not ${b} ± ${tolerance}`)
 
@@ -66,6 +67,21 @@ for (const header of [jfif, []]) {
 assert.throws(() => images.jpegWithDpi(Buffer.alloc(4), 300))
 await assert.rejects(images.encodePng({ ...opaque, width: 8 }), /incomplete/)
 assert.throws(() => images.encodeBmp({ ...opaque, dpi: 0 }), /resolution/)
+
+// ---- Sizes ----
+
+for (const [w, h] of [
+  [16, 16],
+  [3840, 2160],
+  [7680, 4320],
+  [16384, 2048],
+])
+  assert.equal(sizeProblem(w, h), null, `${w} × ${h}`)
+assert.match(sizeProblem(16384, 16384), /268 megapixels.*at most 33.*7680 × 4320/)
+assert.match(sizeProblem(8192, 8192), /67 megapixels/)
+assert.match(sizeProblem(16385, 16), /at most 16384 pixels/)
+for (const n of [0, -5, 1.5, NaN, Infinity, '64', undefined])
+  assert.match(sizeProblem(n, 64), /whole pixels/, String(n))
 
 // ---- Textures and decals on triangles ----
 
