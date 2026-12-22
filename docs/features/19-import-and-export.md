@@ -51,7 +51,7 @@ Detailed specs for [catalog section 19](../solidworks-feature-catalog.md#19-impo
 | JPEG, PNG, TIFF, PSD, AI | | ✓ | Resolution, DPI, print capture |
 | Save as previous version | | ✓ | Saves to the last two releases (2024 and later) |
 
-**OpenForge today:** STEP in and out without configuration data or PMI; IGES in and out; STL out.
+**OpenForge today:** STEP in and out with PMI (AP242) and face, body and component colours, without configuration data; IGES in and out with colours; STL out.
 **Missing:** every other format; STL resolution options and per-body export; output coordinate system; export of selected bodies; import options above.
 
 ## DXF/DWG import wizard and 2D-to-3D

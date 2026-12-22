@@ -192,6 +192,15 @@ stretch it in places. A decal shows its image once, centred on the mapping's ori
 its width and height. A projected decal shows only on the sides facing it (normal · axis above
 1e-4).
 
+STEP and IGES files carry colours both ways. `export` writes the base colour each face shows
+(`appearance.color` as sRGB; opacity in STEP only), and nothing for the default appearance; an
+assembly's STEP file colours the instances that have a component override. `import` turns a
+body whose faces all have a colour into one body assignment, plus one face assignment for
+each face that differs, and answers `color_import: {bodies, faces, unmatched}` or
+`{error}` when the colours couldn't be read; there is none when the file has no colours.
+`asm.import_step` does the same in each part file, and gives a component override to an
+instance in one colour of its own.
+
 `openforge call FILE TOOL [JSON] [--save]` runs any catalog tool from the command line.
 
 ## Bodies, references and scenes

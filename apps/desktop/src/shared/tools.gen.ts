@@ -6532,7 +6532,7 @@ export interface ToolArgs {
     /** Omitted saves to the path the part was opened from. */
     path?: string | null
   }
-  /** Export a configuration (default: active) to STEP, IGES or STL, chosen by extension. Fails while active features have errors. Hidden bodies are included. STEP files carry the part's PMI as semantic AP242 PMI (dimensions, fits, geometric tolerances and datums on faces, with presentation) and its 3D views as saved views; `pmi.skipped` lists annotations STEP can't carry. A part exported to .dxf writes its sheet metal flat patterns at true size (layers CUT, BEND_UP, BEND_DOWN, FORM, BEND_NOTES). An open drawing exports every sheet to .pdf or .dxf. */
+  /** Export a configuration (default: active) to STEP, IGES or STL, chosen by extension. Fails while active features have errors. Hidden bodies are included. STEP files carry the part's PMI as semantic AP242 PMI (dimensions, fits, geometric tolerances and datums on faces, with presentation) and its 3D views as saved views; `pmi.skipped` lists annotations STEP can't carry. STEP and IGES carry face colours. A part's .dxf is its sheet metal flat patterns at true size (layers CUT, BEND_UP, BEND_DOWN, FORM, BEND_NOTES). An open drawing exports every sheet to .pdf or .dxf. */
   export: {
     /**
      * `.step`, `.stp`, `.iges`, `.igs` or `.stl`; the extension picks the
@@ -6631,7 +6631,7 @@ export interface ToolArgs {
     /** Import it into drawings with model items. */
     show?: boolean | null
   }
-  /** Import a STEP or IGES file, an STL, OBJ, OFF, PLY, 3MF or AMF mesh, or an XYZ/TXT/ASC point cloud as a new body feature. Open shells become surface bodies; meshes become graphics bodies unless `mesh.mode` asks for a surface or solid. A STEP file's semantic PMI becomes annotations on the imported faces (features are recognised first) and its saved views become 3D views; `pmi_import` reports what came in and what didn't. */
+  /** Import a STEP or IGES file, an STL, OBJ, OFF, PLY, 3MF or AMF mesh, or an XYZ/TXT/ASC point cloud as a new body feature. Open shells become surface bodies; meshes become graphics bodies unless `mesh.mode` asks for a surface or solid. A STEP file's semantic PMI becomes annotations on the imported faces (features are recognised first) and its saved views become 3D views; `pmi_import` reports what came in and what didn't. STEP and IGES colours become appearances of the bodies, and of the faces that differ from their body; `color_import` counts them. */
   import: {
     path: string
     /** `full` returns the untrimmed result; the default `summary` omits bulky snapshot fields. */
@@ -6925,7 +6925,7 @@ export interface ToolArgs {
     detail?: 'summary' | 'full'
     type?: BomType
   }
-  /** Read a STEP file with several parts into a new assembly: one .ofp per distinct part in `folder`, each instance placed and fixed where the file had it. */
+  /** Read a STEP file with several parts into a new assembly: one .ofp per distinct part in `folder`, each instance placed and fixed where the file had it. Colours become appearances of the parts, and a colour over a whole instance a component appearance. */
   import_step_assembly: {
     /** `.step` or `.stp` file with one or more parts. */
     path: string

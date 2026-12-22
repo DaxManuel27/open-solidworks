@@ -482,6 +482,61 @@ fn step_export_and_import_carry_pmi_and_views() {
 }
 
 #[test]
+fn colours_travel_through_step_with_pmi_and_through_iges() {
+    let dir = std::env::temp_dir().join(format!("of-colours-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut core = Core::start();
+    rounded_block(&mut core);
+    let face = core.ok("doc.topology", json!({}))["faces"][0]["ref"].clone();
+    core.ok(
+        "appearance.assign",
+        json!({"targets": [{"type": "part"}], "appearance": {"name": "Blue", "color": [0.1, 0.25, 0.8]}}),
+    );
+    core.ok(
+        "appearance.assign",
+        json!({"targets": [{"type": "face", "face": face}], "appearance": {"name": "Red", "color": [0.8, 0.2, 0.1], "opacity": 0.5}}),
+    );
+    core.ok("pmi.auto_scheme", json!({}));
+    let files = ["pmi.step", "plain.step", "part.igs"];
+    for f in files {
+        core.ok(
+            "export",
+            json!({"path": dir.join(f), "pmi": f == "pmi.step"}),
+        );
+    }
+    for f in files {
+        core.ok("doc.new", json!({}));
+        let r = core.ok("import", json!({"path": dir.join(f)}));
+        assert_eq!(
+            r["color_import"],
+            json!({"bodies": 1, "faces": 1, "unmatched": 0}),
+            "{f}"
+        );
+        assert_eq!(r["pmi_import"]["added"].is_u64(), f == "pmi.step", "{f}");
+        let list = core.ok("appearance.list", json!({}));
+        let list = list["assignments"].as_array().unwrap();
+        assert_eq!(list.len(), 2, "{f}");
+        assert!(list.iter().all(|a| a["missing"] == false), "{f}");
+        let of = |kind: &str| {
+            let a = list.iter().find(|a| a["target"]["type"] == kind).unwrap();
+            a["appearance"].clone()
+        };
+        let close = |a: &Value, want: [f64; 3]| {
+            (0..3).all(|k| (a["color"][k].as_f64().unwrap() - want[k]).abs() < 1e-3)
+        };
+        assert!(close(&of("body"), [0.1, 0.25, 0.8]), "{f}: {list:?}");
+        assert!(close(&of("face"), [0.8, 0.2, 0.1]), "{f}: {list:?}");
+        let opacity = if f == "part.igs" { 1.0 } else { 0.5 };
+        assert_eq!(of("face")["opacity"], opacity, "{f}");
+        // One undo takes the import and its colours away.
+        core.ok("doc.undo", json!({}));
+        let list = core.ok("appearance.list", json!({}));
+        assert!(list["assignments"].as_array().unwrap().is_empty(), "{f}");
+    }
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
 fn publishes_a_3d_pdf_with_views_pmi_and_step() {
     let dir = std::env::temp_dir().join(format!("of-publish-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();

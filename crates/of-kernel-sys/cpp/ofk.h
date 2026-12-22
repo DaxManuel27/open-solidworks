@@ -203,18 +203,23 @@ void write_stl(const Shape &s, rust::Str path, double linear, double angular, bo
 std::unique_ptr<Shape> located(const Shape &s, rust::Slice<const double> m);
 double common_volume(const Shape &a, const Shape &b);
 std::unique_ptr<Shape> common_shape(const Shape &a, const Shape &b);
+void write_step_colored(const Shape &s, rust::Str name, rust::Slice<const double> colors, rust::Str path);
+void write_iges_colored(const Shape &s, rust::Str name, rust::Slice<const double> colors, rust::Str path);
+std::unique_ptr<Shape> read_colored(rust::Str path, bool iges, rust::Vec<double> &colors);
+rust::Vec<uint32_t> match_faces(const Shape &source, const Shape &target, rust::Slice<const uint32_t> faces,
+                                rust::Slice<const uint32_t> hints);
 std::unique_ptr<StepAssembly> step_assembly_new(rust::Str name);
-uint32_t step_assembly_part(StepAssembly &a, rust::Str name, const Shape &s);
+uint32_t step_assembly_part(StepAssembly &a, rust::Str name, const Shape &s, rust::Slice<const double> colors);
 uint32_t step_assembly_node(StepAssembly &a, rust::Str name);
 void step_assembly_place(StepAssembly &a, uint32_t parent, uint32_t child, rust::Str name,
-                         rust::Slice<const double> m);
+                         rust::Slice<const double> m, rust::Slice<const double> color);
 void step_assembly_write(StepAssembly &a, rust::Str path);
 std::unique_ptr<StepRead> step_read(rust::Str path);
 uint32_t step_read_count(const StepRead &r);
 StepNode step_read_node(const StepRead &r, uint32_t i);
 std::unique_ptr<Shape> step_read_shape(const StepRead &r, uint32_t i);
 void step_write_pmi(const Shape &s, rust::Str name, rust::Slice<const StepPmi> items,
-                    rust::Slice<const StepView> views, rust::Str path);
+                    rust::Slice<const StepView> views, rust::Slice<const double> colors, rust::Str path);
 StepPmiFile step_read_pmi(rust::Str path, const Shape &target);
 rust::Vec<HlrEdge> hlr(const Shape &s, const Frame &view, bool exact, bool hidden,
                        double deflection);

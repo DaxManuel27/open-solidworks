@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use base64::Engine;
-use of_geom::Shape;
+use of_geom::{FaceColor, Shape};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -49,12 +49,23 @@ impl ExportFormat {
     }
 }
 
-pub fn export(shape: &Shape, path: &Path, format: ExportFormat) -> Result<(), String> {
+/// Write a B-rep shape. STEP and IGES carry `colors`, one per face (none for
+/// no colours).
+pub fn export(
+    shape: &Shape,
+    path: &Path,
+    format: ExportFormat,
+    colors: &[FaceColor],
+) -> Result<(), String> {
     if shape.is_null() {
         return Err("there's nothing to export".into());
     }
     let p = path.to_str().ok_or("the file path isn't valid UTF-8")?;
+    let name = path.file_stem().and_then(|s| s.to_str()).unwrap_or("Part");
+    let colored = colors.iter().any(Option::is_some);
     match format {
+        ExportFormat::Step if colored => shape.write_step_colored(name, colors, p),
+        ExportFormat::Iges if colored => shape.write_iges_colored(name, colors, p),
         ExportFormat::Step => shape.write_step(p),
         ExportFormat::Iges => shape.write_iges(p),
         ExportFormat::Stl {
@@ -67,12 +78,14 @@ pub fn export(shape: &Shape, path: &Path, format: ExportFormat) -> Result<(), St
 }
 
 /// Export the B-rep bodies and graphics mesh bodies together. STEP and IGES
-/// hold only the B-rep; STL gets the mesh bodies' triangles too.
+/// hold only the B-rep, with its colours; STL gets the mesh bodies' triangles
+/// too.
 pub fn export_all(
     shape: Option<&Shape>,
     meshes: &[&of_mesh::TriMesh],
     path: &Path,
     format: ExportFormat,
+    colors: &[FaceColor],
 ) -> Result<(), String> {
     let ExportFormat::Stl {
         ascii,
@@ -80,10 +93,20 @@ pub fn export_all(
         angle,
     } = format
     else {
-        return export(shape.ok_or("there's nothing to export")?, path, format);
+        return export(
+            shape.ok_or("there's nothing to export")?,
+            path,
+            format,
+            colors,
+        );
     };
     if meshes.is_empty() {
-        return export(shape.ok_or("there's nothing to export")?, path, format);
+        return export(
+            shape.ok_or("there's nothing to export")?,
+            path,
+            format,
+            colors,
+        );
     }
     let mut all = of_mesh::TriMesh::default();
     if let Some(shape) = shape.filter(|s| !s.is_null()) {
@@ -222,7 +245,7 @@ mod tests {
         let dir = std::env::temp_dir();
         for name in ["of-io-test.step", "of-io-test.igs", "of-io-test.stl"] {
             let p = dir.join(name);
-            export(&b, &p, ExportFormat::from_path(&p).unwrap()).unwrap();
+            export(&b, &p, ExportFormat::from_path(&p).unwrap(), &[]).unwrap();
             assert!(std::fs::metadata(&p).unwrap().len() > 100, "{name}");
         }
         let imported = read_import(&dir.join("of-io-test.step")).unwrap();

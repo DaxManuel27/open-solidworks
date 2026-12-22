@@ -541,8 +541,15 @@ fn pmi_round_trips_through_step_ap242() {
     .unwrap();
     let views = step::views_to_step(std::slice::from_ref(&view), &m.doc.pmi, &out);
     let shape = &m.state().everything().unwrap().shape;
-    of_model::geom::write_step_pmi(shape, "Plate", &out.items, &views, path.to_str().unwrap())
-        .unwrap();
+    of_model::geom::write_step_pmi(
+        shape,
+        "Plate",
+        &out.items,
+        &views,
+        &[],
+        path.to_str().unwrap(),
+    )
+    .unwrap();
 
     // Import it as a new part.
     let mut doc = Document::new();

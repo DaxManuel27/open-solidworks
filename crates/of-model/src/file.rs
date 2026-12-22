@@ -87,3 +87,12 @@ pub fn load(path: &std::path::Path) -> Result<Document, String> {
         .map_err(|e| format!("could not open {}: {e}", path.display()))?;
     from_str(&text)
 }
+
+/// A path in the temporary folder that nothing else uses, for passing a file
+/// to the kernel. Two parts building at once must not share one.
+pub fn scratch(extension: &str) -> std::path::PathBuf {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let n = NEXT.fetch_add(1, Ordering::Relaxed);
+    std::env::temp_dir().join(format!("openforge-{}-{n}.{extension}", std::process::id()))
+}

@@ -71,6 +71,7 @@ fn main() {
         .file("cpp/skin.cpp")
         .file("cpp/assembly.cpp")
         .file("cpp/pmi.cpp")
+        .file("cpp/colors.cpp")
         .file("cpp/hlr.cpp")
         .file("cpp/sheet.cpp")
         .file("cpp/surface.cpp")
@@ -111,6 +112,10 @@ fn main() {
     println!("cargo:rerun-if-changed=cpp/skin.cpp");
     println!("cargo:rerun-if-changed=cpp/assembly.cpp");
     println!("cargo:rerun-if-changed=cpp/pmi.cpp");
+    println!("cargo:rerun-if-changed=cpp/colors.h");
+    println!("cargo:rerun-if-changed=cpp/colors.cpp");
+    println!("cargo:rerun-if-changed=cpp/facefind.h");
+    println!("cargo:rerun-if-changed=cpp/exchange.h");
     println!("cargo:rerun-if-changed=cpp/hlr.cpp");
     println!("cargo:rerun-if-changed=cpp/sheet.cpp");
     println!("cargo:rerun-if-changed=cpp/surface.cpp");

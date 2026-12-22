@@ -7,6 +7,7 @@ mod bench;
 mod display;
 mod drawing;
 mod evaluate;
+mod exchange_colors;
 mod mcp;
 mod pmi;
 mod publish;

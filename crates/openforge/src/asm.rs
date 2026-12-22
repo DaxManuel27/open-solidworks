@@ -1066,11 +1066,11 @@ impl AsmSession {
                         of_assembly::exchange::export_step(&mut self.asm, &p.path).map_err(fail)?
                     }
                     "iges" | "igs" | "stl" => {
-                        let shape =
+                        let (shape, colors) =
                             of_assembly::exchange::assembled_shape(&mut self.asm).map_err(fail)?;
                         let format = of_io::ExportFormat::from_path(&p.path)
                             .ok_or_else(|| RpcError::params("export as .step, .iges or .stl"))?;
-                        of_io::export(&shape, &p.path, format).map_err(fail)?;
+                        of_io::export(&shape, &p.path, format, &colors).map_err(fail)?;
                     }
                     _ => return Err(RpcError::params("export as .step, .iges or .stl")),
                 }

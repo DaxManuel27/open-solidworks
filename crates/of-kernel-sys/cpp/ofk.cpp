@@ -1,3 +1,4 @@
+#include "of-kernel-sys/cpp/exchange.h"
 #include "of-kernel-sys/cpp/ofk.h"
 #include "of-kernel-sys/src/lib.rs.h"
 
@@ -1499,6 +1500,7 @@ Distance distance(const Shape &a, const Shape &b) {
 }
 
 void write_step(const Shape &s, rust::Str path) {
+  const ExchangeLock lock;
   quiet();
   STEPControl_Writer w;
   Interface_Static::SetCVal("write.step.unit", "MM");
@@ -1508,6 +1510,7 @@ void write_step(const Shape &s, rust::Str path) {
 }
 
 std::unique_ptr<Shape> read_step(rust::Str path) {
+  const ExchangeLock lock;
   quiet();
   STEPControl_Reader r;
   if (r.ReadFile(std::string(path).c_str()) != IFSelect_RetDone) throw std::runtime_error("could not read STEP file");
@@ -1518,6 +1521,7 @@ std::unique_ptr<Shape> read_step(rust::Str path) {
 }
 
 void write_iges(const Shape &s, rust::Str path) {
+  const ExchangeLock lock;
   quiet();
   IGESControl_Controller::Init();
   IGESControl_Writer w("MM", 1);
@@ -1527,6 +1531,7 @@ void write_iges(const Shape &s, rust::Str path) {
 }
 
 std::unique_ptr<Shape> read_iges(rust::Str path) {
+  const ExchangeLock lock;
   quiet();
   IGESControl_Controller::Init();
   IGESControl_Reader r;

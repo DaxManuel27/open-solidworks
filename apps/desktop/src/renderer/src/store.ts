@@ -712,11 +712,12 @@ export const useStore = create<State & Actions>((set, get) => ({
     const r = await get().run('import', { path })
     if (!r) return
     get().setView('fit')
-    const p = (
-      r as unknown as {
-        pmi_import?: { added: number; views: number; skipped: unknown[]; error?: string }
-      }
-    ).pmi_import
+    const { pmi_import: p, color_import: colors } = r as unknown as {
+      pmi_import?: { added: number; views: number; skipped: unknown[]; error?: string }
+      color_import?: { error?: string }
+    }
+    if (colors?.error)
+      get().toast(`Imported the geometry; its colours couldn't be read: ${colors.error}`, 'error')
     if (p && (p.added || p.views || p.skipped.length || p.error))
       get().toast(
         p.error
