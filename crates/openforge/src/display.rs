@@ -1,10 +1,14 @@
 //! `display.*` methods: how a part or assembly is shown, never what it is.
 //! They change the document's display settings only, so nothing rebuilds.
 //! Parts and assemblies share them through [`apply`]; [`edits`] has every
-//! edit but the 3D views' and [`query`] what clients read.
+//! edit but the 3D views', [`query`] what clients read and [`section`] the
+//! section view against the model.
 
 pub mod edits;
 pub mod query;
+pub mod section;
+#[cfg(test)]
+mod section_tests;
 #[cfg(test)]
 #[path = "display/tests.rs"]
 mod session_tests;
@@ -286,6 +290,10 @@ impl Session {
                 format!("{method} needs an assembly; use {BODY_STYLE} in a part"),
             ));
         }
+        if let Some(r) = self.section_request(method, &params) {
+            return r;
+        }
+        let set = section::in_params(&params);
         let old = &self.model().doc.display;
         let (display, created) = apply(old, method, params)?;
         if display == *old {
@@ -320,6 +328,9 @@ impl Session {
                 ));
             }
         }
+        if let Some(s) = set {
+            self.check_section(&s)?;
+        }
         self.checkpoint();
         let doc = &mut self.model_mut().doc;
         let was = doc.appearances.used_textures(&doc.display);
@@ -344,6 +355,10 @@ impl AsmSession {
                 format!("{method} needs a part; use {COMPONENT_STYLE} in an assembly"),
             ));
         }
+        if let Some(r) = self.section_request(method, &params) {
+            return r;
+        }
+        let set = section::in_params(&params);
         let (display, created) = apply(&self.asm.doc.display, method, params)?;
         let old = &self.asm.doc.display;
         if display != *old {
@@ -368,6 +383,9 @@ impl AsmSession {
                 {
                     return Err(unknown_component(k));
                 }
+            }
+            if let Some(s) = set {
+                self.check_section(&s)?;
             }
             self.checkpoint();
             let doc = &mut self.asm.doc;

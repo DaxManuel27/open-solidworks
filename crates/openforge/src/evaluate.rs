@@ -159,11 +159,15 @@ pub fn mass(model: &Model, p: &MassParams) -> Result<Value, String> {
 
 pub fn section(model: &Model, p: &SectionParams) -> Result<Value, String> {
     let s = evaluate::section_properties(model.state(), &p.target, p.frame.as_ref())?;
-    Ok(json!({
+    Ok(section_json(&s))
+}
+
+pub fn section_json(s: &evaluate::SectionProperties) -> Value {
+    json!({
         "area": s.area, "centroid": r3(s.centroid), "normal": r3(s.normal),
         "u": r3(s.u), "v": r3(s.v), "ixx": s.ixx, "iyy": s.iyy, "ixy": s.ixy,
         "polar": s.polar, "principal": s.principal, "angle": s.angle,
-    }))
+    })
 }
 
 fn the_shape(state: &State, bodies: &[BodyId]) -> Result<of_model::geom::Shape, String> {

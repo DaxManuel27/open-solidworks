@@ -45,6 +45,7 @@ pub mod progress;
 pub mod properties;
 pub mod quality;
 mod resolve;
+pub mod section_view;
 pub mod sensors;
 pub mod sheet_metal;
 pub mod sheet_tables;

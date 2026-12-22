@@ -967,6 +967,52 @@ export interface NamedViewData {
   section?: SectionView
 }
 
+/** A resolved plane of a section view, from `display.section.planes`. */
+export interface SectionCutPlane {
+  /** `plane`: `index` in the section's planes. `zone`: min x, max x, min y, max y, min z, max z. */
+  source: 'plane' | 'zone'
+  index: number
+  origin: Vec3
+  x_dir: Vec3
+  /** Toward the hidden side. */
+  normal: Vec3
+  /** `ax + by + cz + d >= 0` for what stays, as three.js clips. */
+  clip: [number, number, number, number]
+}
+
+/** Area properties of a cut, mm to the fourth about the centroid along `u` and `v`. */
+export interface SectionCutProperties {
+  area: number
+  centroid: Vec3
+  normal: Vec3
+  u: Vec3
+  v: Vec3
+  ixx: number
+  iyy: number
+  ixy: number
+  polar: number
+  principal: [number, number]
+  angle: number
+}
+
+export interface SectionCutFace extends SectionCutProperties {
+  body: string
+  /** Instance keys from the top, in assemblies. */
+  component?: string[]
+  /** Index in `planes`. */
+  plane: number
+  perimeter: number
+}
+
+/** From `display.section.geometry`. */
+export interface SectionCut {
+  planes: (SectionCutPlane & { properties: SectionCutProperties | null })[]
+  faces: SectionCutFace[]
+  /** One mesh face per entry of `faces`; its edges are the outlines. */
+  mesh: MeshPayload | null
+  uncapped: { body: string; component?: string[]; reason: string }[]
+}
+
 export interface SnapshotData {
   id: number
   name: string

@@ -4914,6 +4914,11 @@ export type SectionKind = 'full' | 'half' | 'aligned'
 
 /** One section plane, by reference or explicit. */
 export type SectionPlane = {
+  /**
+   * In an assembly, the component `reference` is in: instance keys from
+   * the top. Empty for the assembly's own planes, and in parts.
+   */
+  component?: string[]
   /** Keep the other side. */
   flip?: boolean
   normal?: [number, number, number] | null
@@ -4949,17 +4954,17 @@ export type SectionView = {
   cap_color?: [number, number, number] | null
   /** Draw caps over cut faces. */
   caps?: boolean
-  /** Bodies of a part left uncut. */
+  /** Bodies left uncut (parts). */
   exclude?: string[]
   /**
-   * Components of an assembly left uncut, with everything in them: instance
-   * keys from the top.
+   * Components left uncut (assemblies): instance keys from the top. A
+   * subassembly stands for everything in it.
    */
   exclude_components?: string[][]
   planes?: SectionPlane[]
   /**
-   * A box region to keep instead of planes, which must then be empty: min
-   * and max corners.
+   * A box region to keep: min and max corners. With planes, what is
+   * behind them and inside the box stays.
    */
   zonal?: [[number, number, number], [number, number, number]] | null
 }
@@ -6122,11 +6127,30 @@ export interface ToolArgs {
     /** `full` returns the untrimmed result; the default `summary` omits bulky snapshot fields. */
     detail?: 'summary' | 'full'
   }
-  /** Cut the displayed model open with up to three planes (a plane or planar face reference, or an origin and normal, each with offset, rotations and flip) or a box zone, not both. Display only: the model keeps its geometry. `exclude` leaves bodies uncut, `exclude_components` components of an assembly. */
+  /** Cut the displayed model open with up to three planes (a plane or planar face reference, or an origin and normal, each with offset, rotations and flip) or a box zone. A plane hides what its normal points at (a face's normal points out of the material); `flip` hides the other side. What is behind every plane stays. Display only: the model keeps its geometry. `exclude` leaves a part's bodies uncut; in an assembly use `exclude_components`, and `component` with a reference inside a component. References, bodies and components must exist. */
   set_section_view: {
     section: SectionView
     /** `full` returns the untrimmed result; the default `summary` omits bulky snapshot fields. */
     detail?: 'summary' | 'full'
+  }
+  /** The world planes a section view cuts with, after references, offsets, rotations and flips: origin, x_dir, normal (toward the hidden side) and `clip`, the plane equation [a, b, c, d] that is positive for what stays. A zone gives its six sides. Uses the document's section view unless `section` is given. */
+  section_planes: {
+    /** `full` returns the untrimmed result; the default `summary` omits bulky snapshot fields. */
+    detail?: 'summary' | 'full'
+    /** The section to resolve; the document's section view when omitted. */
+    section?: SectionView | null
+  }
+  /** Cut the solids with a section view and measure the cut: each cut face with its body (and component), plane, area, perimeter, centroid, second moments, principal moments and axes, and the same totals per plane under `planes`. Hidden and excluded bodies are left out; `uncapped` lists surface and mesh bodies it crosses. Uses the document's section view unless `section` is given. The model keeps its geometry. */
+  section_geometry: {
+    /** `full` returns the untrimmed result; the default `summary` omits bulky snapshot fields. */
+    detail?: 'summary' | 'full'
+    /**
+     * Coordinate system for the centroids and in-plane axes; the world when
+     * omitted.
+     */
+    frame?: Ref | null
+    /** The section to cut; the document's section view when omitted. */
+    section?: SectionView | null
   }
   /** Stop showing the section view. */
   clear_section_view: {
@@ -7288,6 +7312,8 @@ export const TOOL_METHODS = {
   update_walk: 'display.walk.update',
   delete_walks: 'display.walk.delete',
   set_section_view: 'display.section.set',
+  section_planes: 'display.section.planes',
+  section_geometry: 'display.section.geometry',
   clear_section_view: 'display.section.clear',
   set_display_options: 'display.options.set',
   set_model_break: 'display.model_break.set',
@@ -7453,6 +7479,8 @@ export const TOOL_EXAMPLES: { [K in ToolName]: ToolArgs[K][] } = {
   update_walk: [{"name":"Walk 1","new_name":"Around"}],
   delete_walks: [{"names":["Walk 1"]}],
   set_section_view: [{"section":{"planes":[{"offset":2,"reference":{"type":"front_plane"}}]}}, {"section":{"cap_color":[0.8,0.2,0.2],"zonal":[[0,0,0],[30,20,5]]}}],
+  section_planes: [{"section":{"planes":[{"offset":2,"reference":{"type":"front_plane"},"rotation":[0.1,0]}]}}],
+  section_geometry: [{"section":{"planes":[{"offset":2,"reference":{"type":"front_plane"}}]}}],
   clear_section_view: [{}],
   set_display_options: [{"hidden_types":{"planes":true,"sketches":true},"style":"hidden_lines_removed","tangent_edges":"phantom"}, {"perspective":true,"realistic":true,"viewports":{"layout":"four","linked":true}}],
   set_model_break: [{"model_break":{"end":45,"gap":4,"line":"zigzag","normal":[1,0,0],"start":15}}, {"model_break":null}],
