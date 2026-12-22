@@ -6,8 +6,10 @@
 import * as THREE from 'three'
 import { FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js'
 import { WebGLPathTracer } from 'three-gpu-pathtracer'
+import { sizeProblem } from '../../../shared/render'
 import type { RenderJob } from './job'
-import { type RenderScene, buildScene } from './scene'
+import { type Backdrop, type RenderScene, buildScene } from './scene'
+import { withShadowSwitches } from './shadow-switches'
 
 export type RenderState = 'preparing' | 'rendering' | 'done' | 'stopped' | 'failed'
 
@@ -34,7 +36,7 @@ interface Inner {
     alpha: boolean
     _primaryTarget: THREE.WebGLRenderTarget
     _blendTargets: [THREE.WebGLRenderTarget, THREE.WebGLRenderTarget]
-    material: { textures: THREE.Texture }
+    material: THREE.ShaderMaterial & { textures: THREE.Texture }
   }
 }
 
@@ -44,6 +46,10 @@ uniform vec3 top;
 uniform vec3 bottom;
 uniform sampler2D picture;
 uniform vec2 pictureScale;
+uniform vec2 spread;
+uniform mat3 turn;
+uniform float brightness;
+/** 0: nothing, 1: gradient, 2: picture, 3: surroundings. */
 uniform int behind;
 /** Difference in brightness that counts as an edge; 0 leaves the noise. */
 uniform float smoothing;
@@ -59,6 +65,17 @@ vec4 developed(ivec2 at) {
     c.rgb = toneMapping(c.rgb);
   #endif
   return vec4(encode(clamp(c.rgb, 0.0, 1.0)), clamp(c.a, 0.0, 1.0));
+}
+
+/** The surroundings as the viewport shows them without perspective, linear. */
+vec3 surroundings() {
+  vec3 d = normalize(turn * vec3((vUv * 2.0 - 1.0) * spread, -1.0));
+  vec2 at = vec2(atan(d.z, d.x) / 6.283185307 + 0.5, asin(clamp(d.y, -1.0, 1.0)) / 3.141592654 + 0.5);
+  vec3 c = textureLod(picture, at, 0.0).rgb * brightness;
+  #ifdef TONE_MAPPING
+    c = toneMapping(c);
+  #endif
+  return clamp(c, 0.0, 1.0);
 }
 
 void main() {
@@ -83,7 +100,8 @@ void main() {
   if (behind > 0) {
     // Mixed as they look, not as light adds up.
     vec3 back = decode(mix(encode(bottom), encode(top), vUv.y));
-    if (behind > 1) back = decode(texture2D(picture, (vUv - 0.5) * pictureScale + 0.5).rgb);
+    if (behind == 2) back = decode(texture2D(picture, (vUv - 0.5) * pictureScale + 0.5).rgb);
+    if (behind == 3) back = surroundings();
     c = vec4(encode(mix(back, decode(c.rgb), c.a)), 1.0);
   }
   gl_FragColor = c;
@@ -105,7 +123,7 @@ export class Tracer {
   private run = 0
   private ending: 'stopped' | null = null
   private smooth = true
-  private lost = false
+  private gone = false
   progress: Progress = { state: 'preparing', samples: 0, seconds: 0, triangles: 0 }
 
   constructor(private readonly onProgress: (p: Progress) => void) {
@@ -121,7 +139,7 @@ export class Tracer {
     // As the viewport's realistic display: colours stay, bright lights roll off.
     this.renderer.toneMapping = THREE.NeutralToneMapping
     this.canvas.addEventListener('webglcontextlost', () => {
-      this.lost = true
+      this.gone = true
       this.run++
       this.report({ state: 'failed', error: 'The graphics card gave up. Try a smaller picture.' })
     })
@@ -137,6 +155,7 @@ export class Tracer {
     this.inner = (t as unknown as Inner)._pathTracer
     this.inner.material.textures.type = THREE.HalfFloatType
     this.inner.material.textures.dispose()
+    this.inner.material.fragmentShader = withShadowSwitches(this.inner.material.fragmentShader)
     this.material = new THREE.ShaderMaterial({
       depthTest: false,
       depthWrite: false,
@@ -147,6 +166,9 @@ export class Tracer {
         bottom: { value: new THREE.Color() },
         picture: { value: this.none },
         pictureScale: { value: new THREE.Vector2(1, 1) },
+        spread: { value: new THREE.Vector2(1, 1) },
+        turn: { value: new THREE.Matrix3() },
+        brightness: { value: 1 },
         behind: { value: 0 },
         smoothing: { value: 0 },
       },
@@ -159,6 +181,11 @@ export class Tracer {
   private report(p: Partial<Progress>): void {
     this.progress = { ...this.progress, ...p }
     this.onProgress(this.progress)
+  }
+
+  /** The graphics card has given up on it for good: the next job needs a new one. */
+  get lost(): boolean {
+    return this.gone
   }
 
   get denoise(): boolean {
@@ -189,8 +216,9 @@ export class Tracer {
   }
 
   private async trace(job: RenderJob, run: number): Promise<void> {
-    if (this.lost) throw new Error('The graphics card gave up. Close this window and render again.')
     const { width, height, samples, time_limit, bounces } = job.settings
+    const problem = sizeProblem(width, height)
+    if (problem) throw new Error(problem)
     const largest = this.renderer.capabilities.maxTextureSize
     if (width > largest || height > largest)
       throw new Error(`This graphics card renders at most ${largest} × ${largest} pixels`)
@@ -278,14 +306,24 @@ export class Tracer {
     await pause()
   }
 
-  private setBackdrop(backdrop: RenderScene['backdrop'], aspect: number): void {
+  private setBackdrop(backdrop: Backdrop | null, aspect: number): void {
     const u = this.material.uniforms
-    u.behind!.value = !backdrop ? 0 : backdrop.image ? 2 : 1
+    u.behind!.value = backdrop ? { gradient: 1, image: 2, environment: 3 }[backdrop.type] : 0
+    u.picture!.value = this.none
     if (!backdrop) return
-    ;(u.top!.value as THREE.Color).copy(backdrop.top)
-    ;(u.bottom!.value as THREE.Color).copy(backdrop.bottom)
-    u.picture!.value = backdrop.image ?? this.none
-    if (!backdrop.image) return
+    if (backdrop.type === 'gradient') {
+      ;(u.top!.value as THREE.Color).copy(backdrop.top)
+      ;(u.bottom!.value as THREE.Color).copy(backdrop.bottom)
+      return
+    }
+    if (backdrop.type === 'environment') {
+      u.picture!.value = backdrop.environment
+      u.brightness!.value = backdrop.brightness
+      ;(u.turn!.value as THREE.Matrix3).copy(backdrop.turn)
+      ;(u.spread!.value as THREE.Vector2).copy(backdrop.spread)
+      return
+    }
+    u.picture!.value = backdrop.image
     // Fill the frame, cutting off what is over.
     const { width, height } = backdrop.image.image as ImageBitmap
     const ratio = width / height / aspect

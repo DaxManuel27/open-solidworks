@@ -1,5 +1,5 @@
 /** The render window: the picture as it comes in, and what to do with it. */
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import type { ImageFormat, RenderedImage } from '../../../shared/render'
 import type { RenderJob } from './job'
@@ -49,28 +49,36 @@ function RenderWindow() {
   const [note, setNote] = useState('')
   const [busy, setBusy] = useState(false)
 
+  const start = useCallback(async (next: RenderJob) => {
+    try {
+      if (tracer.current?.lost) {
+        tracer.current.canvas.remove()
+        tracer.current = null
+      }
+      if (!tracer.current) {
+        tracer.current = new Tracer(setProgress)
+        stage.current!.appendChild(tracer.current.canvas)
+        // For the smoke test and debugging from DevTools.
+        Object.assign(window, { __openforgeTracer: tracer.current })
+      }
+      await tracer.current.start(next)
+    } catch (e) {
+      setProgress((p) => ({ ...p, state: 'failed', error: (e as Error).message }))
+    }
+  }, [])
+
   useEffect(() => {
     const load = async () => {
-      const next = (await window.openforge.renderJob()) as RenderJob
+      const next = (await window.openforgeRender.renderJob()) as RenderJob
       setJob(next)
       setNote('')
       setDenoise(next.settings.denoise)
       document.title = `${next.name} render — OpenForge`
-      try {
-        if (!tracer.current) {
-          tracer.current = new Tracer(setProgress)
-          stage.current!.appendChild(tracer.current.canvas)
-          // For the smoke test and debugging from DevTools.
-          Object.assign(window, { __openforgeTracer: tracer.current })
-        }
-        await tracer.current.start(next)
-      } catch (e) {
-        setProgress((p) => ({ ...p, state: 'failed', error: (e as Error).message }))
-      }
+      await start(next)
     }
     void load()
-    return window.openforge.onRenderJob(() => void load())
-  }, [])
+    return window.openforgeRender.onRenderJob(() => void load())
+  }, [start])
 
   const running = progress.state === 'preparing' || progress.state === 'rendering'
   const ready = !running && progress.samples > 0 && !busy
@@ -91,18 +99,18 @@ function RenderWindow() {
   }
   const save = () =>
     deliver(async (image) => {
-      const path = await window.openforge.saveImage(image)
+      const path = await window.openforgeRender.saveImage(image)
       return path ? `Saved ${path.split(/[\\/]/).pop()}` : ''
     })
   const copy = () =>
     deliver(async (image) => {
-      await window.openforge.copyImage(image)
+      await window.openforgeRender.copyImage(image)
       return 'Copied to the clipboard'
     })
 
   // The menu's Save goes to the window in front.
   useEffect(() =>
-    window.openforge.onMenu((command) => {
+    window.openforgeRender.onMenu((command) => {
       if ((command === 'save' || command === 'save-as') && ready) void save()
     }),
   )
@@ -134,7 +142,7 @@ function RenderWindow() {
         {running ? (
           <button onClick={() => tracer.current?.stop()}>Stop</button>
         ) : (
-          <button onClick={() => job && void tracer.current?.start(job)} disabled={busy}>
+          <button onClick={() => job && void start(job)} disabled={busy}>
             Render Again
           </button>
         )}

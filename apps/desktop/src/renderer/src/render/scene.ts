@@ -10,6 +10,7 @@ import { LIGHT_UNIT } from '../viewport/scene-lights'
 import { type MappingValues, mappingValues } from '../viewport/texture-mapping'
 import { type Laying, type Soup, lay } from './bake'
 import { type DecalLayer, type RenderJob, type RenderShape, imageKey } from './job'
+import { castNoShadow, catchNoShadow } from './shadow-switches'
 
 /** How far each layer of decals stands off, of the model's radius: several ray offsets. */
 const LIFT = 6e-4
@@ -17,14 +18,29 @@ const LIFT = 6e-4
 const BUMP_RELIEF = 0.03
 /** The floor fades out between these radii. */
 const FLOOR = { solid: 2, end: 6 }
+/** What a view without perspective shows of an environment, as a tangent; as in viewport/backdrop.ts. */
+const FLAT_VIEW = Math.tan(Math.PI / 8)
 
 const srgb = (c: number[]) => new THREE.Color().setRGB(c[0]!, c[1]!, c[2]!, THREE.SRGBColorSpace)
+
+export type Backdrop =
+  | { type: 'gradient'; top: THREE.Color; bottom: THREE.Color }
+  | { type: 'image'; image: THREE.Texture }
+  | {
+      type: 'environment'
+      environment: THREE.Texture
+      brightness: number
+      /** From the view's axes to the environment's. */
+      turn: THREE.Matrix3
+      /** Half the view, as tangents. */
+      spread: THREE.Vector2
+    }
 
 export interface RenderScene {
   scene: THREE.Scene
   camera: THREE.OrthographicCamera | THREE.PerspectiveCamera
-  /** Behind everything: a gradient, a picture, or nothing. */
-  backdrop: { top: THREE.Color; bottom: THREE.Color; image: THREE.Texture | null } | null
+  /** Behind everything, unless the tracer sees it itself. */
+  backdrop: Backdrop | null
   triangles: number
   /** The largest image, pixels. */
   textureSize: number
@@ -42,7 +58,8 @@ class Images {
   constructor(private readonly renderer: THREE.WebGLRenderer) {}
 
   async load(images: RenderJob['images']): Promise<void> {
-    await Promise.all(
+    // All of them, so that none comes in after one has failed and the rest are disposed of.
+    const loads = await Promise.allSettled(
       Object.entries(images).map(async ([key, { mime, bytes }]) => {
         const bitmap = await createImageBitmap(new Blob([Uint8Array.from(bytes)], { type: mime }), {
           imageOrientation: 'flipY',
@@ -57,6 +74,8 @@ class Images {
         this.loaded.set(key, texture)
       }),
     )
+    if (loads.some((l) => l.status === 'rejected'))
+      throw new Error('An image of the model could not be read')
   }
 
   /** A picture as it is, for the backdrop. */
@@ -323,12 +342,14 @@ function lamp(light: DisplayLight, toScene: (p: number[]) => THREE.Vector3): THR
         : new THREE.SpotLight(color, intensity, 0, light.angle, light.penumbra ?? 0, 0)
     l.position.copy(toScene(light.position))
     if (light.type === 'spot') (l as THREE.SpotLight).target.position.copy(toScene(light.target))
+    if (!light.shadows) castNoShadow(l)
     return l
   }
   // The sun may be down.
   if (light.type === 'ambient' || !light.direction) return null
   const l = new THREE.DirectionalLight(color, intensity)
   l.position.fromArray(light.direction).normalize()
+  if (!light.shadows) castNoShadow(l)
   return l
 }
 
@@ -364,7 +385,7 @@ function surroundings(source: THREE.DataTexture, strength: number, lights: Displ
 }
 
 /** A disc under the model that fades into what is behind it. */
-function floor(color: THREE.Color, reflectivity: number, y: number): THREE.Mesh {
+function floor(color: THREE.Color, reflectivity: number, y: number, shadows: boolean): THREE.Mesh {
   const size = 256
   const fade = new Uint8Array(size * size * 4)
   for (let i = 0; i < size * size; i++) {
@@ -388,6 +409,7 @@ function floor(color: THREE.Color, reflectivity: number, y: number): THREE.Mesh 
       side: THREE.FrontSide,
     }),
   )
+  if (!shadows) catchNoShadow(mesh.material)
   mesh.position.y = y
   return mesh
 }
@@ -439,73 +461,98 @@ export async function buildScene(
   const toScene = (p: number[]) => new THREE.Vector3().fromArray(p).sub(centre).divideScalar(radius)
 
   const images = new Images(renderer)
-  await images.load(job.images)
   const scene = new THREE.Scene()
-  const model = new THREE.Group()
-  model.scale.setScalar(1 / radius)
-  model.position.copy(centre).divideScalar(-radius)
-  addModel(job, images, model, radius)
-  scene.add(model)
-
-  for (const light of job.lights) {
-    const l = lamp(light, toScene)
-    if (!l) continue
-    scene.add(l)
-    if ('target' in l) scene.add(l.target as THREE.Object3D)
+  const dispose = () => {
+    scene.traverse((o) => {
+      if (!(o instanceof THREE.Mesh)) return
+      ;(o.geometry as THREE.BufferGeometry).dispose()
+      const m = o.material as THREE.MeshPhysicalMaterial
+      m.alphaMap?.dispose()
+      m.dispose()
+    })
+    scene.environment?.dispose()
+    images.dispose()
   }
+  try {
+    await images.load(job.images)
+    const model = new THREE.Group()
+    model.scale.setScalar(1 / radius)
+    model.position.copy(centre).divideScalar(-radius)
+    addModel(job, images, model, radius)
+    scene.add(model)
 
-  const { scene: chosen } = job
-  const environment = environmentTexture(chosen?.environment ?? 'studio')
-  const strength = chosen?.environment_intensity ?? 1
-  scene.environment = surroundings(environment, strength, job.lights)
-  scene.environmentRotation.y = chosen?.environment_rotation ?? 0
+    for (const light of job.lights) {
+      const l = lamp(light, toScene)
+      if (!l) continue
+      scene.add(l)
+      if ('target' in l) scene.add(l.target as THREE.Object3D)
+    }
 
-  const background = chosen?.background ?? { type: 'gradient', ...job.backdrop }
-  let backdrop: RenderScene['backdrop'] = null
-  const plain = (top: number[], bottom = top, image: THREE.Texture | null = null) => {
-    backdrop = { top: srgb(top), bottom: srgb(bottom), image }
-  }
-  // The tracer leaves what is behind clear, but for the surroundings themselves.
-  if (background.type === 'environment') {
-    scene.background = environment
-    scene.backgroundIntensity = strength
-    scene.backgroundRotation.y = scene.environmentRotation.y
-  } else if (background.type === 'color') plain(background.color)
-  else if (background.type === 'gradient') plain(background.top, background.bottom)
-  else if (background.type === 'image')
-    plain([1, 1, 1], undefined, images.picture(imageKey(background.image, 'color')))
+    const { scene: chosen } = job
+    const environment = environmentTexture(chosen?.environment ?? 'studio')
+    const strength = chosen?.environment_intensity ?? 1
+    scene.environment = surroundings(environment, strength, job.lights)
+    scene.environmentRotation.y = chosen?.environment_rotation ?? 0
 
-  if (chosen?.floor && (chosen.floor_shadows || chosen.floor_reflectivity > 0)) {
-    const under = background.type === 'color' ? background.color : null
-    const color =
-      background.type === 'gradient' ? background.bottom : (under ?? ([0.8, 0.8, 0.8] as number[]))
-    const y = (box.min.y - centre.y - chosen.floor_offset) / radius - 2e-3
-    scene.add(floor(srgb(color), chosen.floor_reflectivity, y))
-  }
+    const background = chosen?.background ?? { type: 'gradient', ...job.backdrop }
+    const camera = cameraOf(job, toScene, radius)
+    let backdrop: Backdrop | null = null
+    const plain = (top: number[], bottom = top) => {
+      backdrop = { type: 'gradient', top: srgb(top), bottom: srgb(bottom) }
+    }
+    // The tracer leaves what is behind clear, but for the surroundings themselves.
+    if (background.type === 'environment' && camera instanceof THREE.OrthographicCamera) {
+      // All rays of this camera go one way, and would see one spot of it.
+      const turn = new THREE.Matrix4().makeRotationY(-scene.environmentRotation.y)
+      backdrop = {
+        type: 'environment',
+        environment,
+        brightness: strength,
+        turn: new THREE.Matrix3().setFromMatrix4(turn.multiply(camera.matrixWorld)),
+        spread: new THREE.Vector2(
+          (FLAT_VIEW * job.settings.width) / job.settings.height,
+          FLAT_VIEW,
+        ),
+      }
+    } else if (background.type === 'environment') {
+      scene.background = environment
+      scene.backgroundIntensity = strength
+      scene.backgroundRotation.y = scene.environmentRotation.y
+    } else if (background.type === 'color') plain(background.color)
+    else if (background.type === 'gradient') plain(background.top, background.bottom)
+    else if (background.type === 'image') {
+      const image = images.picture(imageKey(background.image, 'color'))
+      if (image) backdrop = { type: 'image', image }
+      else plain([1, 1, 1])
+    }
 
-  let triangles = 0
-  scene.updateMatrixWorld(true)
-  scene.traverse((o) => {
-    if (!(o instanceof THREE.Mesh)) return
-    const g = o.geometry as THREE.BufferGeometry
-    triangles += (g.getIndex() ?? g.getAttribute('position')).count / 3
-  })
-  return {
-    scene,
-    camera: cameraOf(job, toScene, radius),
-    backdrop,
-    triangles,
-    textureSize: images.largest,
-    dispose() {
-      scene.traverse((o) => {
-        if (!(o instanceof THREE.Mesh)) return
-        ;(o.geometry as THREE.BufferGeometry).dispose()
-        const m = o.material as THREE.MeshPhysicalMaterial
-        m.alphaMap?.dispose()
-        m.dispose()
-      })
-      scene.environment?.dispose()
-      images.dispose()
-    },
+    if (chosen?.floor && (chosen.floor_shadows || chosen.floor_reflectivity > 0)) {
+      const under = background.type === 'color' ? background.color : null
+      const color =
+        background.type === 'gradient'
+          ? background.bottom
+          : (under ?? ([0.8, 0.8, 0.8] as number[]))
+      const y = (box.min.y - centre.y - chosen.floor_offset) / radius - 2e-3
+      scene.add(floor(srgb(color), chosen.floor_reflectivity, y, chosen.floor_shadows))
+    }
+
+    let triangles = 0
+    scene.updateMatrixWorld(true)
+    scene.traverse((o) => {
+      if (!(o instanceof THREE.Mesh)) return
+      const g = o.geometry as THREE.BufferGeometry
+      triangles += (g.getIndex() ?? g.getAttribute('position')).count / 3
+    })
+    return {
+      scene,
+      camera,
+      backdrop,
+      triangles,
+      textureSize: images.largest,
+      dispose,
+    }
+  } catch (e) {
+    dispose()
+    throw e
   }
 }

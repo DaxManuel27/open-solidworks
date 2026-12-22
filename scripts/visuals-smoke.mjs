@@ -10,6 +10,7 @@ import { paneScenes, viewSections } from './visuals/pane-scenes.mjs'
 import { paneSections, paneViews } from './visuals/pane-tools.mjs'
 import { assemblySection, modelBreak, sectionView } from './visuals/section.mjs'
 import { recordVideo, renderWindow, solarAccess } from './visuals/render.mjs'
+import { renderDetails } from './visuals/render-details.mjs'
 import { scenes } from './visuals/scenes.mjs'
 import { coveredLines, displayStyles } from './visuals/styles.mjs'
 import { viewports } from './visuals/viewports.mjs'
@@ -38,6 +39,7 @@ const SCENARIOS = {
   paneScenes,
   viewSections,
   renderWindow,
+  renderDetails,
   recordVideo,
   solarAccess,
 }

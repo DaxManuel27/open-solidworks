@@ -536,26 +536,28 @@ assert.ok(!cut.within(['1'], [['1', '4']]), 'not the whole for a part of it')
 // ---- Effects while the view moves ----
 
 const { AdaptiveQuality, STILL_MS } = await load('adaptive-quality')
+/** For frames wanted right after one another: the browser is never ready before the next. */
+const busy = () => {}
 /** Move for `n` frames of `ms` each from `at`; the time after the last. */
 const move = (quality, at, n, ms) => {
   for (let i = 0; i < n; i++) quality.frame((at += ms), true)
   return at
 }
 {
-  const quick = new AdaptiveQuality()
+  const quick = new AdaptiveQuality(busy)
   move(quick, 0, 60, 1000 / 60)
   assert.ok(quick.full, '60 frames a second keep the effects')
-  const enough = new AdaptiveQuality()
+  const enough = new AdaptiveQuality(busy)
   move(enough, 0, 60, 1000 / 31)
   assert.ok(enough.full, 'just over 30 frames a second keep them')
 
-  const hiccup = new AdaptiveQuality()
+  const hiccup = new AdaptiveQuality(busy)
   let t = move(hiccup, 0, 10, 16)
   t = move(hiccup, t, 1, 60)
   move(hiccup, t, 10, 16)
   assert.ok(hiccup.full, 'one slow frame changes nothing')
 
-  const slow = new AdaptiveQuality()
+  const slow = new AdaptiveQuality(busy)
   t = move(slow, 0, 3, 50)
   assert.ok(slow.full, 'not dropped at once')
   t = move(slow, t, 3, 50)
@@ -573,13 +575,33 @@ const move = (quality, at, n, ms) => {
   slow.frame(t + 60_000, true)
   assert.ok(slow.full, 'tried again after a while')
 
-  const changed = new AdaptiveQuality()
+  const changed = new AdaptiveQuality(busy)
   t = move(changed, 0, 10, 50)
   changed.settle()
   changed.forget()
   changed.frame(t + 1000, true)
   assert.ok(changed.full, 'and as soon as the scene is another')
 }
+/** Whether effects stay on while the view moves `n` times, `gap` ms apart, in frames of `cost` ms. */
+const keeps = (n, gap, cost) => {
+  let ready = null
+  const quality = new AdaptiveQuality((then) => (ready = then))
+  let now = 1000
+  for (let i = 0; i < n; i++) {
+    quality.frame(now, true)
+    // The browser is ready for another frame once this one is drawn.
+    if (cost < gap) ready?.(now + cost)
+    ready = null
+    if (!quality.full) return false
+    now += Math.max(gap, cost)
+  }
+  return true
+}
+assert.ok(keeps(5, 100, 5), 'five wheel notches on a fast graphics card')
+assert.ok(keeps(200, 45, 16.7), 'a slow drag on a fast graphics card')
+assert.ok(!keeps(20, 100, 60), 'a slow drag on a slow one')
+assert.ok(!keeps(20, 16, 60), 'a quick drag on a slow one')
+assert.ok(!keeps(20, 16, 600), 'or on one that takes most of a second')
 
 // ---- Environments ----
 

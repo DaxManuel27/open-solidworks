@@ -277,7 +277,7 @@ ipcMain.handle('core:call', async (e, method: string, params: unknown) => {
 registerRenderWindows({
   isDocument: (sender) => !!docOf(sender),
   load: loadPage,
-  preload: join(__dirname, '../preload/index.js'),
+  preload: join(__dirname, '../preload/render.js'),
 })
 
 ipcMain.on('core:cancel', (e) => docOf(e.sender)?.core?.cancel())
