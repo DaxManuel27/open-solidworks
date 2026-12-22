@@ -39,7 +39,7 @@ export class NavTools {
 
   constructor(
     private readonly engine: Engine,
-    private readonly assembly: AssemblyView,
+    readonly assembly: AssemblyView,
     private readonly sketcher: Sketcher,
   ) {
     this.frame.className = 'zoom-area'

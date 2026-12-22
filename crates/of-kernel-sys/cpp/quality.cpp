@@ -8,9 +8,6 @@
 
 #include <BRepAdaptor_Curve.hxx>
 #include <BRepCheck_Analyzer.hxx>
-#include <BRepOffset_Analyse.hxx>
-#include <BRepOffset_Interval.hxx>
-#include <ChFiDS_TypeOfConcavity.hxx>
 #include <BRepGProp.hxx>
 #include <GProp_GProps.hxx>
 #include <GProp_PrincipalProps.hxx>
@@ -24,6 +21,7 @@
 #include <Geom2d_Curve.hxx>
 #include <Poly_Triangulation.hxx>
 #include <TopExp.hxx>
+#include <TopExp_Explorer.hxx>
 #include <TopTools_IndexedDataMapOfShapeListOfShape.hxx>
 #include <TopTools_IndexedMapOfShape.hxx>
 #include <TopTools_ListOfShape.hxx>
@@ -255,27 +253,65 @@ rust::Vec<double> entity_report(const Shape &s) {
 }
 
 // How the faces meet along each edge, in index order: 1 convex (an outside
-// corner), -1 concave (an inside corner), 0 tangent or a free edge. Edges
-// that change along their length take the type of most of their length.
+// corner), -1 concave (an inside corner), 0 tangent, a seam or a free edge.
+// Edges that change along their length take the type of most of their length.
+// `BRepOffset_Analyse` would do, but it measures both faces again for every
+// edge, which takes seconds on a plate with a thousand holes.
 rust::Vec<int8_t> edge_convexity(const Shape &s) {
   // Faces within 1° count as tangent.
-  BRepOffset_Analyse analyse(s.shape, 1.0 * M_PI / 180.0);
+  constexpr double tolerance = 1.0 * M_PI / 180.0;
+  constexpr int samples = 5;
   auto edges = s.map(TopAbs_EDGE);
+  auto faces = s.map(TopAbs_FACE);
+  // Each edge's faces, with its orientation in each: walking along it with
+  // the outward normal up, the face lies to the left.
+  struct Side {
+    int face;
+    TopAbs_Orientation along;
+  };
+  std::vector<std::vector<Side>> sides(edges->Extent());
+  std::vector<std::unique_ptr<BRepAdaptor_Surface>> surfaces;
+  for (int f = 1; f <= faces->Extent(); ++f) {
+    surfaces.push_back(std::make_unique<BRepAdaptor_Surface>(TopoDS::Face((*faces)(f)), false));
+    for (TopExp_Explorer x((*faces)(f), TopAbs_EDGE); x.More(); x.Next())
+      sides[edges->FindIndex(x.Current()) - 1].push_back({f, x.Current().Orientation()});
+  }
   rust::Vec<int8_t> out;
+  out.reserve(edges->Extent());
   for (int i = 1; i <= edges->Extent(); ++i) {
     const TopoDS_Edge &e = TopoDS::Edge((*edges)(i));
-    int8_t kind = 0;
-    if (!BRep_Tool::Degenerated(e) && analyse.HasAncestor(e)) {
-      double convex = 0, concave = 0;
-      for (const BRepOffset_Interval &iv : analyse.Type(e)) {
-        const double len = iv.Last() - iv.First();
-        if (iv.Type() == ChFiDS_Convex) convex += len;
-        else if (iv.Type() == ChFiDS_Concave) concave += len;
-      }
-      if (convex > concave && convex > 0) kind = 1;
-      else if (concave > 0) kind = -1;
+    const auto &on = sides[i - 1];
+    if (BRep_Tool::Degenerated(e) || on.size() != 2 || on[0].face == on[1].face) {
+      out.push_back(0);
+      continue;
     }
-    out.push_back(kind);
+    const TopoDS_Face &f1 = TopoDS::Face((*faces)(on[0].face));
+    const TopoDS_Face &f2 = TopoDS::Face((*faces)(on[1].face));
+    double a, b;
+    Handle(Geom2d_Curve) c1 = BRep_Tool::CurveOnSurface(e, f1, a, b);
+    Handle(Geom2d_Curve) c2 = BRep_Tool::CurveOnSurface(e, f2, a, b);
+    int convex = 0, concave = 0;
+    if (!c1.IsNull() && !c2.IsNull()) {
+      BRepAdaptor_Curve curve(e);
+      const double first = curve.FirstParameter(), last = curve.LastParameter();
+      for (int j = 0; j < samples; ++j) {
+        // Keep off the very ends, where a neighbouring face may pinch.
+        const double t = first + (j + 0.5) / samples * (last - first);
+        const gp_Pnt2d uv1 = c1->Value(t), uv2 = c2->Value(t);
+        gp_Dir n1, n2;
+        gp_Pnt p;
+        gp_Vec along;
+        curve.D1(t, p, along);
+        if (!outward_normal(*surfaces[on[0].face - 1], f1, uv1.X(), uv1.Y(), n1) ||
+            !outward_normal(*surfaces[on[1].face - 1], f2, uv2.X(), uv2.Y(), n2) ||
+            n1.Angle(n2) <= tolerance)
+          continue;
+        if (on[0].along == TopAbs_REVERSED) along.Reverse();
+        // Into the first face; the second turns away from it when convex.
+        (gp_Vec(n1).Crossed(along).Dot(gp_Vec(n2)) < 0 ? convex : concave)++;
+      }
+    }
+    out.push_back(convex > concave ? 1 : concave > 0 ? -1 : 0);
   }
   return out;
 }

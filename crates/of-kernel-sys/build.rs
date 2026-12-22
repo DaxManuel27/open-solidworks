@@ -42,6 +42,7 @@ const LEGACY_DE_LIBS: &[&str] = &[
     "TKIGES",
     "TKSTL",
     "TKXDESTEP",
+    "TKXDEIGES",
 ];
 
 fn main() {

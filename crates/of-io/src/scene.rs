@@ -43,6 +43,8 @@ pub struct Material {
     pub emissive_strength: f64,
     /// Colour image; multiplies `color`.
     pub texture: Option<usize>,
+    /// The colour image's alpha as greys, for formats that want it apart.
+    pub alpha: Option<usize>,
     /// Tangent-space normals, +Y up the image, and their strength.
     pub normal: Option<(usize, f64)>,
     /// Seen from both sides: sheets without thickness.
@@ -131,6 +133,15 @@ impl Scene {
 impl Node {
     pub(crate) fn place(&self) -> DAffine3 {
         DAffine3::from_rotation_translation(self.rotation, self.translation)
+    }
+}
+
+/// Linear light as an sRGB value.
+pub(crate) fn encoded(c: f64) -> f64 {
+    if c <= 0.0031308 {
+        c * 12.92
+    } else {
+        1.055 * c.powf(1.0 / 2.4) - 0.055
     }
 }
 

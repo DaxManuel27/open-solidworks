@@ -245,7 +245,16 @@ async function run(win) {
     return
   }
   if (process.env.OPENFORGE_SMOKE_ONLY === 'visuals') {
-    await visualsSmoke({ js, call, click, wait, win, temp, saveAs: (path) => (nextSave = path) })
+    await visualsSmoke({
+      js,
+      call,
+      click,
+      wait,
+      win,
+      temp,
+      saveAs: (path) => (nextSave = path),
+      openAs: (path) => (nextOpen = path),
+    })
     return
   }
   if (process.env.OPENFORGE_SMOKE_ONLY === 'publish') {
@@ -804,7 +813,16 @@ async function run(win) {
     },
   })
   await qualitySmoke({ js, call, wait, win })
-  await visualsSmoke({ js, call, click, wait, win, temp, saveAs: (path) => (nextSave = path) })
+  await visualsSmoke({
+    js,
+    call,
+    click,
+    wait,
+    win,
+    temp,
+    saveAs: (path) => (nextSave = path),
+    openAs: (path) => (nextOpen = path),
+  })
   const screenshot = await win.capturePage()
   const artifact = process.env.OPENFORGE_SMOKE_SCREENSHOT
   if (artifact) writeFileSync(artifact, screenshot.toPNG())

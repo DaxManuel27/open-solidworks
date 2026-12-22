@@ -333,11 +333,15 @@ impl Session {
                     .to_string();
                 p.path.with_file_name(format!("{stem} parts"))
             });
-            let asm = of_assembly::exchange::import_step(&p.path, &folder).map_err(fail)?;
+            let (asm, colors) =
+                of_assembly::exchange::import_step(&p.path, &folder).map_err(fail)?;
             *self = Session::new();
             self.assembly = Some(Box::new(crate::asm::AsmSession::from_assembly(asm)));
             let mut v = self.assembly.as_mut().unwrap().full()?;
             v["folder"] = json!(folder);
+            if colors != Default::default() {
+                v["color_import"] = json!(colors);
+            }
             v["revision"] = json!(self.revision);
             v["generation"] = json!(self.generation);
             return Ok(v);

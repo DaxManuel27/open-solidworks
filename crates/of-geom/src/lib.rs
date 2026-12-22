@@ -19,7 +19,7 @@ mod sheet;
 mod surface;
 
 pub use assembly::{
-    STEP_ROOT, StepAssemblyWriter, StepInstance, StepPmi, StepPmiFile, StepView,
+    STEP_ROOT, StepAssemblyWriter, StepInstance, StepPmi, StepPmiFile, StepStructure, StepView,
     read_step_assembly, read_step_pmi, write_step_pmi,
 };
 pub use colors::FaceColor;
@@ -629,7 +629,7 @@ impl Shape {
     }
 
     /// How faces meet along each edge: 1 convex (outside corner), -1
-    /// concave (inside corner), 0 tangent or free.
+    /// concave (inside corner), 0 tangent, a seam or free.
     pub fn edge_convexity(&self) -> Result<Vec<i8>> {
         Ok(ffi::edge_convexity(&self.0)?)
     }
@@ -770,6 +770,29 @@ mod tests {
             // Outward: the normal points away from the box center.
             assert!(f.normal.dot(f.centroid - DVec3::splat(5.0)) > 0.0);
         }
+    }
+
+    #[test]
+    fn edge_convexity_tells_corners_from_tangent_edges() {
+        let count = |s: &Shape| {
+            let c = s.edge_convexity().unwrap();
+            [1, -1, 0].map(|k| c.iter().filter(|x| **x == k).count())
+        };
+        let b = Shape::make_box(20.0, 20.0, 10.0).unwrap();
+        assert_eq!(count(&b), [12, 0, 0]);
+        // A step cut from one side leaves one inside corner.
+        let tool = Shape::make_box(30.0, 10.0, 10.0)
+            .unwrap()
+            .transform(&DAffine3::from_translation(DVec3::new(-5.0, -5.0, 5.0)))
+            .unwrap()
+            .shape;
+        let step = b.boolean(BoolOp::Cut, &tool).unwrap().shape;
+        assert_eq!(count(&step), [17, 1, 0]);
+        // Filleting it leaves two tangent edges, and arcs across the ends.
+        let c = step.edge_convexity().unwrap();
+        let inside = c.iter().position(|x| *x == -1).unwrap() as u32;
+        let round = step.fillet(&[inside], 2.0).unwrap().shape;
+        assert_eq!(count(&round), [19, 0, 2]);
     }
 
     #[test]

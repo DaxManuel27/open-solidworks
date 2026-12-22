@@ -391,16 +391,20 @@ fn an_auto_scheme_leaves_every_feature_fully_toleranced() {
 
 /// A stepped shaft: Ø30 × 40 then Ø20 × 30 along X, turned about the X axis.
 fn shaft() -> Model {
-    let mut doc = Document::new();
-    let mut sk = Sketch::new();
-    let pts = [
+    turned(&[
         (0.0, 0.0),
         (70.0, 0.0),
         (70.0, 10.0),
         (40.0, 10.0),
         (40.0, 15.0),
         (0.0, 15.0),
-    ];
+    ])
+}
+
+/// A solid turned from an outline about its first line.
+fn turned(pts: &[(f64, f64)]) -> Model {
+    let mut doc = Document::new();
+    let mut sk = Sketch::new();
     let ids: Vec<_> = pts
         .iter()
         .map(|(x, y)| sk.add_point(DVec2::new(*x, *y)))
@@ -470,6 +474,70 @@ fn a_turned_scheme_datums_the_axis() {
         .map(|x| (p.feature(x.id).unwrap().name.clone(), x))
         .collect();
     assert!(bad.is_empty(), "{bad:#?}");
+}
+
+/// A relief groove is a cylinder between two shoulders, not a boss; the
+/// bevel at the end is a chamfer and the taper a cone.
+#[test]
+fn turned_grooves_chamfers_and_tapers_are_recognised_and_toleranced() {
+    use of_model::pmi::scheme::{self, PartType, SchemeOptions, Status, ToleranceType};
+    let mut m = turned(&[
+        (0.0, 0.0),
+        (90.0, 0.0),
+        (90.0, 8.0),
+        (88.0, 10.0),
+        (44.0, 10.0),
+        (44.0, 8.0),
+        (40.0, 8.0),
+        (40.0, 15.0),
+        (20.0, 15.0),
+        (0.0, 5.0),
+    ]);
+    let found = recognize::recognize(m.state(), &Recognition::default()).unwrap();
+    let kinds = |k: PmiFeatureKind| count(&found, |f| f.kind == k);
+    assert_eq!(kinds(PmiFeatureKind::Chamfer), 1, "{found:#?}");
+    assert_eq!(kinds(PmiFeatureKind::Cone), 1);
+    assert_eq!(kinds(PmiFeatureKind::Boss), 0);
+    assert_eq!(kinds(PmiFeatureKind::Cylinder), 3);
+    assert_eq!(kinds(PmiFeatureKind::Surface), 0);
+    let mut p = std::mem::take(&mut m.doc.pmi);
+    recognize::merge(&mut p, m.state(), &found);
+    let s = evaluate(&p, m.state(), m.doc.units);
+    let size = |k: PmiFeatureKind, key: &str| {
+        let id = p.features.iter().find(|f| f.kind == k).unwrap().id;
+        s.features.iter().find(|f| f.id == id).unwrap().sizes[key]
+    };
+    // 2 mm at 45°, and a taper rising 10 mm over 20 mm.
+    assert!((size(PmiFeatureKind::Chamfer, "width") - 8f64.sqrt()).abs() < 1e-9);
+    assert!((size(PmiFeatureKind::Cone, "angle") - 2.0 * 0.5f64.atan()).abs() < 1e-9);
+    for tolerance_type in [ToleranceType::Geometric, ToleranceType::PlusMinus] {
+        let options = SchemeOptions {
+            part_type: PartType::Turned,
+            tolerance_type,
+            ..Default::default()
+        };
+        let mut p = p.clone();
+        let added = scheme::auto_scheme(&p, m.state(), &options).unwrap();
+        p.annotations.extend(added);
+        // Plus and minus alone can't hold the diameters to one axis.
+        for f in scheme::status(&p, m.state()) {
+            let name = &p.feature(f.id).unwrap().name;
+            if tolerance_type == ToleranceType::Geometric {
+                assert_eq!(f.status, Status::Fully, "{name}: {f:?}");
+            } else {
+                assert_ne!(f.status, Status::None, "{name}: {f:?}");
+            }
+        }
+        let e = evaluate(&p, m.state(), m.doc.units);
+        assert!(e.annotations.iter().all(|a| !a.dangling), "{e:#?}");
+    }
+    // Bevels wider than the limit are cones.
+    let narrow = Recognition {
+        chamfer_max: 1.0,
+        ..Default::default()
+    };
+    let found = recognize::recognize(m.state(), &narrow).unwrap();
+    assert_eq!(count(&found, |f| f.kind == PmiFeatureKind::Cone), 2);
 }
 
 #[test]

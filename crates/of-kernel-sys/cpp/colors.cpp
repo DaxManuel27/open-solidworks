@@ -79,8 +79,10 @@ void fill(const Handle(TDocStd_Document) & doc, const Shape &s, rust::Str name, 
 }
 
 void descend(const XCAFPrs_IndexedDataMapOfShapeStyle &styles, const TopoDS_Shape &shape, const XCAFPrs_Style *inherited,
-             const TopTools_IndexedMapOfShape &faces, std::vector<const XCAFPrs_Style *> &out, std::vector<char> &seen) {
-  const XCAFPrs_Style *own = surface_style(styles, shape);
+             const XCAFPrs_Style *over, const TopTools_IndexedMapOfShape &faces, std::vector<const XCAFPrs_Style *> &out,
+             std::vector<char> &seen) {
+  const XCAFPrs_Style *own =
+      over != nullptr && shape.ShapeType() != TopAbs_FACE ? over : surface_style(styles, shape);
   const XCAFPrs_Style *style = own != nullptr ? own : inherited;
   if (shape.ShapeType() == TopAbs_FACE) {
     const int i = faces.FindIndex(shape) - 1;
@@ -91,7 +93,7 @@ void descend(const XCAFPrs_IndexedDataMapOfShapeStyle &styles, const TopoDS_Shap
     return;
   }
   if (shape.ShapeType() > TopAbs_FACE) return;
-  for (TopoDS_Iterator it(shape); it.More(); it.Next()) descend(styles, it.Value(), style, faces, out, seen);
+  for (TopoDS_Iterator it(shape); it.More(); it.Next()) descend(styles, it.Value(), style, over, faces, out, seen);
 }
 
 double area(const TopoDS_Shape &f) {
@@ -166,15 +168,15 @@ void paint(const Handle(TDocStd_Document) & doc, const TDF_Label &part, const To
 }
 
 rust::Vec<double> face_colors(const XCAFPrs_IndexedDataMapOfShapeStyle &styles, const TopoDS_Shape &shape,
-                              const XCAFPrs_Style *inherited) {
+                              const XCAFPrs_Style *inherited, const XCAFPrs_Style *over) {
   rust::Vec<double> out;
-  if (shape.IsNull() || (styles.IsEmpty() && inherited == nullptr)) return out;
+  if (shape.IsNull() || (styles.IsEmpty() && inherited == nullptr && over == nullptr)) return out;
   TopTools_IndexedMapOfShape faces;
   TopExp::MapShapes(shape, TopAbs_FACE, faces);
   const size_t n = static_cast<size_t>(faces.Extent());
   std::vector<const XCAFPrs_Style *> found(n, nullptr);
   std::vector<char> seen(n, 0);
-  descend(styles, shape, inherited, faces, found, seen);
+  descend(styles, shape, inherited, over, faces, found, seen);
   if (std::all_of(found.begin(), found.end(), [](const XCAFPrs_Style *s) { return s == nullptr; })) return out;
   for (const XCAFPrs_Style *s : found) {
     double c[4] = {-1, -1, -1, 1};
@@ -276,9 +278,14 @@ rust::Vec<uint32_t> match_faces(const Shape &source, const Shape &target, rust::
         if (used[i] == 0 && alike(i)) found.push_back(i);
       if (found.size() == 1) best = static_cast<int>(found[0]);
       if (found.size() > 1) {
+        // Faces with the same box may still lie apart, like the halves of a
+        // square cut along its diagonal.
+        const int on = from.find(face);
+        if (std::any_of(found.begin(), found.end(), [&](size_t i) { return static_cast<int>(i) == on; })) best = on;
         const double own = area(face);
         double off = 1e100;
         for (size_t i : found) {
+          if (best == on && on >= 0) break;
           const double d = std::abs(area(from.faces[i]) - own);
           if (d < off) {
             off = d;
