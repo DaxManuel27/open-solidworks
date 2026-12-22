@@ -805,8 +805,12 @@ pub(crate) fn heal(fid: FeatureId, p: &Heal, prev: &State, state: &mut State) ->
         if p.gaps {
             let sewn = shape.sew(p.tolerance).map_err(geo)?;
             shape = sewn.result.shape;
-            if sewn.free_edges == 0 && !closed {
-                if let Ok(solid) = shape.solidify() {
+            // Sewing gives a shell even from a sound solid, so close it again.
+            if shape.count(Kind::Solid) == 0 {
+                closed = false;
+                if sewn.free_edges == 0
+                    && let Ok(solid) = shape.solidify()
+                {
                     shape = solid.shape;
                     closed = true;
                 }
