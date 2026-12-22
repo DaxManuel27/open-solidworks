@@ -24,12 +24,15 @@ function patch(name: keyof typeof THREE.ShaderChunk, from: string, to: string): 
 }
 
 const POSITION = 'varying vec3 vClipPosition;'
+// Where smoothing samples outside a face seen edge on, its position would be
+// far off, and specks of what is cut away would stay.
+const CENTROID = `centroid ${POSITION}`
 patch(
   'clipping_planes_pars_vertex',
   POSITION,
-  `${POSITION}\n\tattribute float ${SKIP};\n\tflat varying int vClipSkip;`,
+  `${CENTROID}\n\tattribute float ${SKIP};\n\tflat varying int vClipSkip;`,
 )
-patch('clipping_planes_pars_fragment', POSITION, `${POSITION}\n\tflat varying int vClipSkip;`)
+patch('clipping_planes_pars_fragment', POSITION, `${CENTROID}\n\tflat varying int vClipSkip;`)
 patch(
   'clipping_planes_vertex',
   'vClipPosition = - mvPosition.xyz;',

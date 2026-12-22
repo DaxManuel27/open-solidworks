@@ -11,6 +11,7 @@ import {
 import { type NavTool, toggleNavTool, useNavigation } from '../viewport/navigation'
 import { activeEngine } from '../viewport/active'
 import { useViewStyle } from '../viewport/display-state'
+import { useSection } from '../viewport/section-state'
 import { displayCommands } from './display'
 import { sectionCommands } from './section'
 import type { IconId } from './icons'
@@ -807,6 +808,7 @@ export function useCommands() {
   // Some commands also depend on the view.
   useNavigation()
   useViewStyle()
+  useSection()
   const pending = useOperation((s) => s.pending)
   return (id: CommandId) => {
     const c: Definition = commands[id]

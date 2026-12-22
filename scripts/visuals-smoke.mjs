@@ -3,6 +3,7 @@
 import { appearances, componentLooks, textureMapping } from './visuals/appearances.mjs'
 import { appearanceExport } from './visuals/export.mjs'
 import { navigation } from './visuals/navigation.mjs'
+import { assemblySection, modelBreak, sectionView } from './visuals/section.mjs'
 import { coveredLines, displayStyles } from './visuals/styles.mjs'
 
 const SCENARIOS = {
@@ -13,6 +14,9 @@ const SCENARIOS = {
   textureMapping,
   appearances,
   componentLooks,
+  sectionView,
+  modelBreak,
+  assemblySection,
 }
 
 export async function visualsSmoke(context) {
