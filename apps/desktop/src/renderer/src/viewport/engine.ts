@@ -47,6 +47,7 @@ import {
   facetGeometry,
   passGeometry,
   passObjects,
+  addAll,
 } from './style-passes'
 import { DEFAULT_STYLE, type EntityType, typeShown } from './display-state'
 import { temporaryAxes } from './temporary-axes'
@@ -636,7 +637,7 @@ export class Engine {
     this.cutting.solidsChanged()
     if (this.decals.set(this.look?.decals ?? [], b.mesh.geometry, b.faceRanges)) {
       this.decalGroup.clear()
-      this.decalGroup.add(...this.decals.objects())
+      addAll(this.decalGroup, this.decals.objects())
       this.keepWhole(b)
     }
   }
@@ -713,7 +714,10 @@ export class Engine {
         skipPlanes(g, SKIP_SECTION)
     const geometry = [cut, whole].filter((g) => g !== null)
     const group = new THREE.Group()
-    group.add(...geometry.flatMap((g) => passObjects(g, this.lineMaterials)))
+    addAll(
+      group,
+      geometry.flatMap((g) => passObjects(g, this.lineMaterials)),
+    )
     into.add(group)
     owner.passes = { geometry, group }
   }
@@ -822,9 +826,9 @@ export class Engine {
         ),
       )
     if (shown('cameras'))
-      this.glyphGroup.add(...cameraGlyphs(this.display?.cameras ?? [], this.size))
+      addAll(this.glyphGroup, cameraGlyphs(this.display?.cameras ?? [], this.size))
     if (shown('lights'))
-      this.glyphGroup.add(...lightGlyphs(this.display?.lights ?? [], this.bounds))
+      addAll(this.glyphGroup, lightGlyphs(this.display?.lights ?? [], this.bounds))
   }
 
   setPreview(scene: Scene | null): void {

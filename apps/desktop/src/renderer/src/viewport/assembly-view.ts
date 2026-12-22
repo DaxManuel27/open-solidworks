@@ -27,6 +27,7 @@ import {
   disposePasses,
   passGeometry,
   passObjects,
+  addAll,
 } from './style-passes'
 import { temporaryAxes } from './temporary-axes'
 
@@ -361,7 +362,7 @@ export class AssemblyView {
       passes.set(p.style, g)
     }
     p.lines.clear()
-    p.lines.add(...passObjects(this.isWhole(p) ? wholePasses(g) : g, this.engine.lineMaterials))
+    addAll(p.lines, passObjects(this.isWhole(p) ? wholePasses(g) : g, this.engine.lineMaterials))
     this.engine.cutting.solidsChanged()
   }
 
@@ -434,7 +435,7 @@ export class AssemblyView {
         derived: p.derived,
       })
       p.decals.clear()
-      if (this.showDecals && !unshaded) p.decals.add(...this.looks.decals(p.partKey, inSelection))
+      if (this.showDecals && !unshaded) addAll(p.decals, this.looks.decals(p.partKey, inSelection))
       if (whole)
         for (const o of p.decals.children as THREE.Mesh[]) o.geometry = wholeCopy(o.geometry)
     }

@@ -174,9 +174,10 @@ export async function qualitySmoke({ js, call, wait, win }) {
   // Evaluate tools. A material from the library: brass, with properties.
   await command('material')
   await panel('Material')
-  await js(
-    `[...document.querySelectorAll('.material-row')].find(b => b.textContent.startsWith('Brass')).click()`,
-  )
+  // The library comes from the core after the panel opens.
+  const brass = `[...document.querySelectorAll('.material-row')].find(b => b.textContent.startsWith('Brass'))`
+  await wait(() => js(`!!${brass}`), 'the material library')
+  await js(`${brass}.click()`)
   await frame()
   assert.ok(await js(`document.querySelector('.panel').textContent.includes('Elastic modulus')`))
   await js(`document.querySelector('.panel .ok').click()`)

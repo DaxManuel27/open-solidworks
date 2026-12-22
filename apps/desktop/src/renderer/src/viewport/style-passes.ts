@@ -237,3 +237,8 @@ export function passObjects(p: PassGeometry, materials: LineMaterials): THREE.Ob
   }
   return objects
 }
+
+/** Put objects, if any, in a group: three.js logs an error for a spread of none. */
+export function addAll(group: THREE.Object3D, objects: THREE.Object3D[]): void {
+  for (const o of objects) group.add(o)
+}
