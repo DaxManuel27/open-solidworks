@@ -56,11 +56,14 @@ Phase 5: [implementation plan](phase-5-plan.md) and [current status](phase-5-sta
 
 Phase 6: [implementation plan](phase-6-plan.md) and [current status](phase-6-status.md).
 
-Phase 7: [implementation plan](phase-7-plan.md) (in progress).
+Phase 7: [implementation plan](phase-7-plan.md) and [current status](phase-7-status.md).
 
 Current state: Phases 1–4 are merged into `main`. On the `phase-7` branch, Phase 5
-([status](phase-5-status.md)) and Phase 6 ([status](phase-6-status.md)) are complete and Phase 7 is
-in progress. There is no CI: a phase lands once the [local checks](../AGENTS.md#checks) pass, in
+([status](phase-5-status.md)), Phase 6 ([status](phase-6-status.md)) and Phase 7
+([status](phase-7-status.md)) are implemented. The current priority is Phase 7's final local run
+and the merge into `main`, then the checks that need the owner (Windows, macOS, a real GPU and a
+3D PDF in Acrobat Reader). Phase 8 (add-ins and automation) is next and not yet planned.
+There is no CI: a phase lands once the [local checks](../AGENTS.md#checks) pass, in
 place of the hosted runs that earlier plans and status pages ask for. Windows and macOS are not
 checked automatically. AI assistant development stays deferred until a separate decision to resume
 it.

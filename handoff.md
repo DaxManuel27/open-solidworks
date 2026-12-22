@@ -1,3 +1,75 @@
+# Handoff: Phase 7 implemented (2026-12-22)
+
+Read this first. The Phase 6 and 5 notes below are history.
+
+## State
+
+- Branch `phase-7`, which carries Phases 5, 6 and 7. `main` has Phases 1–4.
+- Plan: `docs/phase-7-plan.md`; what was built, deviations, decisions, limits and the
+  verification run: `docs/phase-7-status.md`. Feature docs 16–19 and the catalog say what is
+  supported.
+- The GitHub Actions workflow was removed. The local checks in `AGENTS.md` are the only gate.
+- Left: the final run's numbers in the status page (`FINAL_RUN`), the merge into `main`, and
+  for the owner: Windows, macOS, a real GPU, a 3D PDF in Acrobat Reader.
+- Never commit `docs/soliworks-ui.jpeg` (clean-room rule).
+
+## Where things are
+
+- Model: `of-model/src/{pmi/,appearance,look,texture_map,textures,texture_bake,display,sun,
+section_view,sensors,evaluate,materials}.rs`; assemblies `of-assembly/src/{appearance,
+stackup}.rs`; 3D PDF `of-drawing/src/{publish,u3d}.rs`.
+- Kernel: `of-kernel-sys/cpp/{quality,pmi,colors}.cpp`; exporters `of-io/src/{scene,gltf,obj,
+threemf}.rs`.
+- Core: `openforge/src/{appearance,display,evaluate,pmi,publish,exchange_colors,
+visual_export}.rs`; method list and shapes in `docs/protocol.md`.
+- Desktop (`apps/desktop/src/renderer/src`): `display/` (Display tab), `viewport/` (materials,
+  `stage.ts` scenes and lights, `panes.ts`, `cutting.ts` sections, `view-camera.ts`), `views/`
+  (cameras, snapshots, walks), `render/` with `render.html` and `main/render-window.ts`.
+- Checks: `scripts/visuals-smoke.mjs` with scenarios in `scripts/visuals/`
+  (`OPENFORGE_SMOKE_ONLY=visuals OPENFORGE_SMOKE_VISUALS=<name>,...`); `mbd`, `publish` and
+  `quality` smoke areas; `scripts/conformance/phase-7.mjs`; `scripts/phase-7-performance.mjs`;
+  `pnpm test:viewport`, `test:render`, `check:gltf`.
+
+## Gotchas
+
+**Core**
+
+- OCCT data exchange is not thread safe: every STEP, IGES and XCAF entry point takes the lock
+  in `cpp/exchange.h`. Scratch files come from `of_model::file::scratch`.
+- cxx 1.0.198 needs `#[allow(clippy::clone_on_copy)]` on non-Copy shared structs; newer cxx
+  adds it itself and needs a higher MSRV.
+- MSVC: `windows.h` reaches every kernel source, so never name a variable `near` or `far`.
+- OCCT calls with out-parameters must not read those parameters in the same argument list.
+- Use `look::look` for resolved appearances. `Appearances::prune` and `release` take the
+  `Display` so a scene's background image survives.
+- A display-only undo, redo or `draft.commit` returns a snapshot without `scene`: the desktop
+  keeps the drawn one. Undo decides through `appearance::only_display_differs`.
+- The mapping formulas exist twice (Rust and GLSL); the shared vectors are
+  `of-model/tests/fixtures/texture-mapping.json`.
+
+**Desktop**
+
+- Display edits go through the store's `editDisplay`. Drag locally and send one edit on
+  release, or each step is an undo step.
+- Overlay geometry that borrows a mesh's buffers must be freed with `sharedGeometry` /
+  `freeShared`, or decals vanish. Overlay materials are cached and marked `userData.kept`;
+  never dispose them. `disposeUploaded` frees geometry only.
+- `engine.viewCamera` and `engine.camera` change (active pane, projection): don't cache them.
+  `engine.draw()` is the only render point and runs its passes once per pane; everything drawn
+  goes through `cutting.draw`.
+- Section `normal` points at the hidden side. Backgrounds and floors are not clipped.
+- `three-gpu-pathtracer` is pinned (0.0.27) and `render/tracer.ts` uses private fields.
+
+**Smoke**
+
+- Under load on software GL, runs can stop with "Renderer script did not settle in 20 s"
+  (no animation frame after GPU errors), sometimes near start-up; also seen on unchanged code.
+  Building the path tracer's shaders can take minutes. Raise time limits if needed; do not
+  weaken assertions.
+- The NIST PMI test passes by skipping unless `OPENFORGE_NIST_DIR` is set.
+
+---
+
 # Handoff: Phase 6 complete locally (2026-10-17)
 
 Read this first. The Phase 5 notes below are history.
