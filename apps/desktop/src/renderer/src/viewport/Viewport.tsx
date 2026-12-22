@@ -221,6 +221,12 @@ export function Viewport() {
     asmRef.current?.setDisplay(style, display)
   }, [style, display])
 
+  // Appearances and decals: an edit changes the look of the scene already drawn.
+  const look = useStore((s) => s.snapshot?.look ?? s.scene?.look)
+  const asmLook = useStore((s) => s.assembly?.look)
+  useEffect(() => engineRef.current?.setLook(look), [look, scene, asmScene])
+  useEffect(() => asmRef.current?.setLook(asmLook), [asmLook])
+
   // The document's projection, when it opens and when an edit or undo changes it.
   useEffect(() => {
     if (perspective !== undefined) engineRef.current?.setPerspective(perspective)

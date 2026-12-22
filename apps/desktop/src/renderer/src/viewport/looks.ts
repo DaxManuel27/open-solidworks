@@ -1,0 +1,256 @@
+/**
+ * What parts look like: the materials of an appearance table, and decals.
+ * Both follow a new look from the core in place, over the mesh that is drawn.
+ */
+import * as THREE from 'three'
+import type { Appearance } from '../../../shared/tools.gen'
+import type { AssemblyLook, DecalLook, PartLook } from '../protocol'
+import { DEFAULT_APPEARANCE, decodeU32 } from '../protocol'
+import { AppearanceMaterial, DEFAULT_LOOK, DecalMaterial } from './appearance-material'
+import { faceRuns } from './edge-lines'
+import type { TextureStore } from './textures'
+
+/** One material per entry of an appearance table, kept while entries change. */
+export class LookMaterials {
+  /** For faces without an appearance. */
+  readonly base: AppearanceMaterial
+  table: AppearanceMaterial[] = []
+  private dimmed = false
+
+  constructor(
+    private readonly textures: TextureStore,
+    look: Appearance = DEFAULT_LOOK,
+  ) {
+    this.base = new AppearanceMaterial(textures, look)
+  }
+
+  set(table: Appearance[]): void {
+    for (const m of this.table.splice(table.length)) m.free()
+    table.forEach((look, i) => {
+      const known = this.table[i]
+      if (known) known.set(look)
+      else {
+        const m = new AppearanceMaterial(this.textures, look)
+        m.dim(this.dimmed)
+        this.table.push(m)
+      }
+    })
+  }
+
+  dim(on: boolean): void {
+    this.dimmed = on
+    for (const m of [this.base, ...this.table]) m.dim(on)
+  }
+
+  free(): void {
+    this.set([])
+    this.base.free()
+  }
+}
+
+/** Table entry per face, or `DEFAULT_APPEARANCE`; it may run on past the mesh's faces. */
+export const faceTable = (look: PartLook | undefined): Uint32Array =>
+  look ? decodeU32(look.face_appearance) : new Uint32Array()
+
+/** The material slot of a face when `[base, ...table]` are its mesh's materials. */
+export const tableSlot = (faces: Uint32Array, face: number): number =>
+  (faces[face] ?? DEFAULT_APPEARANCE) === DEFAULT_APPEARANCE ? 0 : faces[face]! + 1
+
+interface DecalMesh {
+  geometry: THREE.BufferGeometry
+  /** As it is, and faint. */
+  materials: [DecalMaterial, DecalMaterial]
+  faces: Set<number>
+  hidden: boolean
+}
+
+/** How a decal shows on a face. */
+export type DecalState = 'full' | 'faint' | null
+
+/**
+ * A part's decals: overlays that share the buffers of its mesh. Later ones
+ * are on top.
+ */
+export class DecalSet {
+  private decals: DecalMesh[] = []
+
+  constructor(
+    private readonly textures: TextureStore,
+    private readonly mesh: THREE.BufferGeometry,
+    private readonly faceRanges: Uint32Array,
+  ) {}
+
+  /** Follow new decals; true when their number changed, so `objects` must be placed again. */
+  set(decals: DecalLook[]): boolean {
+    const before = this.decals.length
+    for (const d of this.decals.splice(decals.length)) this.drop(d)
+    decals.forEach((look, i) => {
+      let d = this.decals[i]
+      if (!d) {
+        const geometry = new THREE.BufferGeometry()
+        for (const name of ['position', 'normal'])
+          geometry.setAttribute(name, this.mesh.getAttribute(name))
+        geometry.setIndex(this.mesh.getIndex())
+        if (!this.mesh.boundingSphere) this.mesh.computeBoundingSphere()
+        geometry.boundingSphere = this.mesh.boundingSphere
+        const materials: DecalMesh['materials'] = [
+          new DecalMaterial(this.textures, false),
+          new DecalMaterial(this.textures, true),
+        ]
+        d = { geometry, materials, faces: new Set(), hidden: false }
+        this.decals.push(d)
+      }
+      for (const m of d.materials) m.set(look)
+      d.faces = new Set(look.face_indices)
+      d.hidden = look.hidden
+    })
+    this.show(() => 'full')
+    return this.decals.length !== before
+  }
+
+  /** Choose how decals show face by face. */
+  show(state: (face: number) => DecalState): void {
+    for (const d of this.decals) {
+      d.geometry.clearGroups()
+      const slot = (f: number) => {
+        const s = d.hidden || !d.faces.has(f) ? null : state(f)
+        return s && (s === 'full' ? 0 : 1)
+      }
+      for (const r of faceRuns(this.faceRanges, slot)) d.geometry.addGroup(r.start, r.count, r.slot)
+    }
+  }
+
+  /** Meshes to put in a group placed like the part; `faint` shows all of it faint. */
+  objects(faint = false): THREE.Object3D[] {
+    return this.decals.map((d, i) => {
+      const mesh = new THREE.Mesh(d.geometry, faint ? [d.materials[1]] : [...d.materials])
+      // After the model's see-through faces, in the document's order.
+      mesh.renderOrder = 0.1 + i * 1e-4
+      mesh.raycast = () => {}
+      mesh.userData.decal = i
+      return mesh
+    })
+  }
+
+  private drop(d: DecalMesh): void {
+    // Its buffers belong to the part's mesh.
+    for (const name of ['position', 'normal']) d.geometry.deleteAttribute(name)
+    d.geometry.setIndex(null)
+    d.geometry.dispose()
+    for (const m of d.materials) m.free()
+  }
+
+  free(): void {
+    this.set([])
+  }
+}
+
+/** One part's look in an assembly, shared by its instances. */
+class ComponentPart {
+  readonly materials: LookMaterials
+  readonly decals: DecalSet
+
+  constructor(
+    textures: TextureStore,
+    private readonly mesh: THREE.BufferGeometry,
+    private readonly faceRanges: Uint32Array,
+  ) {
+    this.materials = new LookMaterials(textures)
+    this.decals = new DecalSet(textures, mesh, faceRanges)
+  }
+
+  set(look: PartLook | undefined): void {
+    this.materials.set(look?.appearance_table ?? [])
+    this.decals.set(look?.decals ?? [])
+    const faces = faceTable(look)
+    this.mesh.clearGroups()
+    for (const r of faceRuns(this.faceRanges, (f) => tableSlot(faces, f)))
+      this.mesh.addGroup(r.start, r.count, r.slot)
+  }
+
+  free(): void {
+    this.materials.free()
+    this.decals.free()
+  }
+}
+
+/** A selected component's colour. */
+const TINT = 0x93b4f5
+
+/** The looks of an assembly's components: their parts' own, or an override for all of one. */
+export class ComponentLooks {
+  private readonly parts = new Map<string, ComponentPart>()
+  /** Overrides, and for the base components derived from a pattern or mirror. */
+  private readonly overrides: LookMaterials
+  private table: Record<string, number> = {}
+  private readonly tinted = tint(false)
+  private readonly glass = tint(true)
+  private readonly unshaded = new THREE.MeshBasicMaterial({
+    visible: false,
+    side: THREE.DoubleSide,
+  })
+
+  constructor(private readonly textures: TextureStore) {
+    this.overrides = new LookMaterials(textures, {
+      name: 'Derived',
+      color: [0xc9 / 255, 0xd1 / 255, 0xd9 / 255],
+    })
+  }
+
+  /** Take in a part's own look, as its mesh arrives. */
+  setPart(
+    key: string,
+    mesh: THREE.BufferGeometry,
+    faceRanges: Uint32Array,
+    look: PartLook | undefined,
+  ): void {
+    let part = this.parts.get(key)
+    if (!part) this.parts.set(key, (part = new ComponentPart(this.textures, mesh, faceRanges)))
+    part.set(look)
+  }
+
+  dropPart(key: string): void {
+    this.parts.get(key)?.free()
+    this.parts.delete(key)
+  }
+
+  setOverrides(look: AssemblyLook | undefined): void {
+    this.overrides.set(look?.appearance_table ?? [])
+    this.table = look?.component_appearance ?? {}
+  }
+
+  /** The materials of the component `id`, made of `part`. */
+  material(
+    id: string,
+    part: string,
+    how: { selected: boolean; unshaded: boolean; derived: boolean },
+  ): THREE.Material | THREE.Material[] {
+    // Without shading only a selection tints the faces, and lines show through it.
+    if (how.unshaded) return how.selected ? this.glass : this.unshaded
+    if (how.selected) return this.tinted
+    const override = this.overrides.table[this.table[id] ?? -1]
+    if (override) return override
+    const { base, table } = this.parts.get(part)!.materials
+    return [how.derived ? this.overrides.base : base, ...table]
+  }
+
+  /** The part's decals, which stay on over an override. */
+  decals(part: string, faint: boolean): THREE.Object3D[] {
+    return this.parts.get(part)?.decals.objects(faint) ?? []
+  }
+}
+
+function tint(glass: boolean): THREE.Material {
+  return new THREE.MeshStandardMaterial({
+    color: TINT,
+    metalness: 0.05,
+    roughness: 0.55,
+    polygonOffset: true,
+    polygonOffsetFactor: 1,
+    polygonOffsetUnits: 1,
+    side: THREE.DoubleSide,
+    transparent: glass,
+    opacity: glass ? 0.35 : 1,
+    depthWrite: !glass,
+  })
+}
