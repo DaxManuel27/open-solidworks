@@ -8,12 +8,17 @@ import type {
   DisplaySettings,
   Kind,
   MeshBodyView,
+  PartLook,
   PlaneData,
   Ref,
   Scene,
   Vec3,
 } from '../protocol'
 import { decodeF32, decodeU32 } from '../protocol'
+import { AppearanceMaterial } from './appearance-material'
+import { studioEnvironment } from './environment'
+import { DecalSet, LookMaterials, faceTable, tableSlot } from './looks'
+import { TextureStore } from './textures'
 import type { AnalysisOverlay, FacetSelection, Pick, PickKind, ViewName } from '../store'
 import { type FieldOverlay, fieldMesh, lineMesh, recolor, updateZebra, zebraMesh } from './fields'
 import { AnnotationLayer } from './annotations'
@@ -38,7 +43,6 @@ import { ViewCamera } from './view-camera'
 import type { CameraPose, ModelDisplayStyle } from '../../../shared/tools.gen'
 
 export const COLORS = {
-  body: 0xb9c3cd,
   hover: 0xf59e0b,
   selected: 0x2563eb,
   aux: 0x0ea5e9,
@@ -50,7 +54,7 @@ export const COLORS = {
   handle: 0xdc2626,
 }
 
-/** The body's materials: one per way of showing a face, then an analysis's colours. */
+/** The body's materials: ways of showing a face, then appearances, then an analysis's colours. */
 const SLOT = {
   base: 0,
   hover: 1,
@@ -60,6 +64,8 @@ const SLOT = {
   unshaded: 4,
   /** Added to a highlight for faces without shading: lines show through it. */
   glass: 4,
+  /** The first of the appearance table; `base` is the default appearance. */
+  look: 8,
 }
 
 /** Lines and hiding faces of a body, in its display styles. */
@@ -72,6 +78,10 @@ interface Passes {
 interface MeshBody {
   id: string
   mesh: THREE.Mesh
+  /** Its own colours, and an analysis's. */
+  plain: THREE.MeshStandardMaterial
+  /** The appearance it was given. */
+  look: AppearanceMaterial | null
   passes: Passes | null
   positions: Float32Array
   indices: Uint32Array
@@ -90,6 +100,7 @@ interface BodyMesh {
   vertices: Float32Array
   faceCount: number
   materials: THREE.Material[]
+  decals: DecalSet | null
 }
 
 function hiddenTopology(scene: Scene): Record<Kind, Set<number>> {
@@ -189,6 +200,14 @@ export class Engine {
   private display: DisplaySettings | undefined
   /** Shared by everything drawn in lines. */
   readonly lineMaterials = new LineMaterials()
+  /** Images of appearances and decals. */
+  readonly textures: TextureStore
+  /** How the part looks, and the materials that show it. */
+  private look: PartLook | undefined
+  private readonly looks: LookMaterials
+  private faceLooks: Uint32Array = new Uint32Array()
+  private decalGroup = new THREE.Group()
+  private environment: THREE.WebGLRenderTarget | null = null
   private readonly darkTheme = window.matchMedia('(prefers-color-scheme: dark)')
   private originGroup = new THREE.Group()
   private temporaryGroup = new THREE.Group()
@@ -224,15 +243,24 @@ export class Engine {
     this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true })
     this.renderer.setPixelRatio(window.devicePixelRatio)
     container.appendChild(this.renderer.domElement)
-    this.scene.add(new THREE.AmbientLight(0xffffff, 0.55))
-    const key = new THREE.DirectionalLight(0xffffff, 1.6)
+    this.textures = new TextureStore(
+      Math.min(8, this.renderer.capabilities.getMaxAnisotropy()),
+      () => this.requestRender(),
+    )
+    this.looks = new LookMaterials(this.textures)
+    // Most light comes from the surroundings; the headlight shapes what faces the viewer.
+    this.lightStudio()
+    // Drawn on the GPU, so it goes with a lost context, unlike what is uploaded.
+    this.canvas.addEventListener('webglcontextrestored', this.lightStudio)
+    const key = new THREE.DirectionalLight(0xffffff, 1.1)
     key.position.set(0.4, 0.7, 1)
-    const fill = new THREE.DirectionalLight(0xffffff, 0.5)
+    const fill = new THREE.DirectionalLight(0xffffff, 0.3)
     fill.position.set(-0.6, -0.3, 0.5)
     this.headlight.add(key, fill)
     this.scene.add(this.headlight)
     for (const g of [
       this.bodyGroup,
+      this.decalGroup,
       this.previewGroup,
       this.datumGroup,
       this.planeGroup,
@@ -259,6 +287,13 @@ export class Engine {
     new ResizeObserver(() => this.resize()).observe(container)
   }
 
+  private readonly lightStudio = () => {
+    this.environment?.dispose()
+    this.environment = studioEnvironment(this.renderer)
+    this.scene.environment = this.environment.texture
+    this.requestRender()
+  }
+
   private readonly themeChanged = () => {
     const ink = getComputedStyle(this.container).getPropertyValue('--fg').trim()
     this.lineMaterials.setLineColor(ink || '#1f262e')
@@ -269,6 +304,9 @@ export class Engine {
     this.darkTheme.removeEventListener('change', this.themeChanged)
     this.lineMaterials.dispose()
     this.annotations.dispose()
+    this.looks.free()
+    this.textures.dispose()
+    this.environment?.dispose()
     cancelAnimationFrame(this.frame)
     this.renderer.dispose()
     this.renderer.domElement.remove()
@@ -353,6 +391,7 @@ export class Engine {
   setScene(scene: Scene | null): void {
     this.clearBody()
     this.bodies = scene?.bodies ?? []
+    this.readLook(scene?.look)
     this.disposeThreadLines(this.datumGroup)
     this.datumGroup.clear()
     this.datumMeshes = []
@@ -372,6 +411,7 @@ export class Engine {
     )
     if (scene.body) {
       this.body = this.uploadBody(scene.body, this.bodyGroup, false, scene)
+      this.dressBody(this.body)
       this.showFaces()
     }
     this.setMeshes(scene.meshes ?? [])
@@ -453,6 +493,44 @@ export class Engine {
     this.applyHighlights()
   }
 
+  // ---- Appearances and decals ----
+
+  /** Show the drawn part with other appearances and decals. Only materials change. */
+  setLook(look: PartLook | undefined): void {
+    if (look === this.look) return
+    this.readLook(look)
+    if (this.body) this.dressBody(this.body)
+    for (const m of this.meshBodies) this.dressMeshBody(m)
+    this.applyHighlights()
+  }
+
+  private readLook(look: PartLook | undefined): void {
+    this.look = look
+    this.looks.set(look?.appearance_table ?? [])
+    this.faceLooks = faceTable(look)
+  }
+
+  private dressBody(b: BodyMesh): void {
+    // Analysis colours come after the table, and are added again as they are needed.
+    this.analysisMaterials.clear()
+    b.materials.splice(SLOT.look, Infinity, ...this.looks.table)
+    b.decals ??= new DecalSet(this.textures, b.mesh.geometry, b.faceRanges)
+    if (b.decals.set(this.look?.decals ?? [])) {
+      this.decalGroup.clear()
+      this.decalGroup.add(...b.decals.objects())
+    }
+  }
+
+  private dressMeshBody(m: MeshBody): void {
+    const look = this.look?.appearance_table[this.look.mesh_appearance[m.id] ?? -1]
+    if (!look) {
+      m.look?.free()
+      m.look = null
+    } else if (m.look) m.look.set(look)
+    else m.look = new AppearanceMaterial(this.textures, look, true)
+    this.shadeMeshBody(m)
+  }
+
   // ---- Display styles and hidden types ----
 
   /**
@@ -532,13 +610,16 @@ export class Engine {
   private shadeMeshBody(m: MeshBody): void {
     const style = this.display?.body_styles?.[m.id] ?? this.style
     const colored = this.analysis?.mesh?.body === m.id
-    ;(m.mesh.material as THREE.Material).visible = colored || !isLineStyle(style)
+    const material = colored ? m.plain : (m.look ?? m.plain)
+    material.visible = colored || !isLineStyle(style)
+    m.mesh.material = material
   }
 
   /** An analysis's field stands in for the body's faces, and a preview is seen through them. */
   private showFaces(): void {
     if (!this.body) return
     this.body.mesh.visible = !this.fieldShown
+    this.decalGroup.visible = !this.fieldShown && typeShown(this.display, 'decals')
     this.body.passes?.group.traverse((o) => {
       if (o.userData.hiding) o.visible = !this.fieldShown && !this.previewShown
     })
@@ -550,6 +631,7 @@ export class Engine {
     for (const o of this.datumGroup.children)
       if (o.userData.type) o.visible = shown(o.userData.type as EntityType)
     this.sketchGroup.visible = shown('sketches')
+    this.showFaces()
     this.originGroup.visible = shown('origins')
     for (const group of [this.temporaryGroup, this.glyphGroup]) {
       group.traverse((o) => {
@@ -584,13 +666,8 @@ export class Engine {
       if (!annotation.hidden) this.addThreadLines(annotation.polylines, this.previewGroup)
     }
     // Dim the real body so the preview reads clearly.
-    if (this.body) {
-      const m = this.body.materials[0] as THREE.MeshStandardMaterial
-      m.transparent = !!scene?.body
-      m.opacity = scene?.body ? 0.35 : 1
-      m.depthWrite = !scene?.body
-      m.needsUpdate = true
-    }
+    this.looks.dim(this.previewShown)
+    this.applyHighlights()
     this.requestRender()
   }
 
@@ -627,6 +704,8 @@ export class Engine {
   private clearBody(): void {
     this.bodyGroup.traverse((o) => (o as THREE.Mesh).geometry?.dispose())
     this.bodyGroup.clear()
+    this.decalGroup.clear()
+    this.body?.decals?.free()
     this.body = null
   }
 
@@ -640,19 +719,9 @@ export class Engine {
     const geom = new THREE.BufferGeometry()
     geom.setAttribute('position', new THREE.BufferAttribute(decodeF32(p.positions), 3))
     geom.setAttribute('normal', new THREE.BufferAttribute(decodeF32(p.normals), 3))
+    geom.setAttribute('uv', new THREE.BufferAttribute(decodeF32(p.uvs), 2))
     geom.setIndex(new THREE.BufferAttribute(decodeU32(p.indices), 1))
     const faceRanges = decodeU32(p.face_ranges)
-    const base = new THREE.MeshStandardMaterial({
-      color: preview ? COLORS.preview : COLORS.body,
-      metalness: 0.05,
-      roughness: 0.55,
-      polygonOffset: true,
-      polygonOffsetFactor: 1,
-      polygonOffsetUnits: 1,
-      transparent: preview,
-      opacity: preview ? 0.75 : 1,
-      side: THREE.DoubleSide,
-    })
     const mat = (c: number) =>
       new THREE.MeshStandardMaterial({
         color: c,
@@ -669,8 +738,9 @@ export class Engine {
       Object.assign(m, { transparent: true, opacity: 0.35, depthWrite: false })
       return m
     }
+    const previewed = () => Object.assign(mat(COLORS.preview), { transparent: true, opacity: 0.75 })
     const materials = [
-      base,
+      preview ? previewed() : this.looks.base,
       ...highlights.map(mat),
       new THREE.MeshBasicMaterial({ visible: false, side: THREE.DoubleSide }),
       ...highlights.map(glass),
@@ -695,6 +765,7 @@ export class Engine {
       vertices,
       faceCount: p.face_count,
       materials,
+      decals: null,
     }
     if (preview) {
       const lines = passGeometry(passMesh(body), body.styles, 'visible', () => 'preview')
@@ -843,7 +914,7 @@ export class Engine {
       return
     }
     // Faces: material per face via geometry groups.
-    const style = new Uint8Array(b.faceCount)
+    const style = new Uint32Array(b.faceCount)
     const mark = (p: { kind: string; index?: number }, s: number) => {
       if (p.kind === 'face' && p.index !== undefined && p.index < b.faceCount) style[p.index] = s
     }
@@ -856,10 +927,23 @@ export class Engine {
     for (const a of this.highlights.aux) mark(a, 3)
     for (const s of this.highlights.selected) mark(s as { kind: string; index?: number }, 2)
     if (this.highlights.hover) mark(this.highlights.hover as { kind: string; index?: number }, 1)
+    // Decals give way to highlights, and to an analysis's colours.
+    const highlit = (f: number) => style[f]! >= SLOT.hover && style[f]! <= SLOT.aux
+    const lines = (f: number) => {
+      const own = b.styles.face[f]
+      return !!own && isLineStyle(own)
+    }
+    b.decals?.show((f) => {
+      if (b.hidden.face.has(f) || lines(f) || style[f]! > SLOT.aux) return null
+      return highlit(f) || this.previewShown ? 'faint' : 'full'
+    })
     // Faces without shading show only their highlight, as glass.
     for (let f = 0; f < b.faceCount; f++) {
-      const own = b.styles.face[f]
-      if (own && isLineStyle(own) && style[f]! <= SLOT.aux) style[f]! += SLOT.glass
+      if (lines(f)) style[f]! += style[f]! <= SLOT.aux ? SLOT.glass : 0
+      else if (style[f] === SLOT.base) {
+        const slot = tableSlot(this.faceLooks, f)
+        if (slot) style[f] = SLOT.look + slot - 1
+      }
     }
     const g = b.mesh.geometry
     g.clearGroups()
@@ -1203,12 +1287,12 @@ export class Engine {
           c[3 * i + 2] = (v & 255) / 255
         })
         geom.setAttribute('color', new THREE.BufferAttribute(c, 3))
-        ;(m.mesh.material as THREE.MeshStandardMaterial).vertexColors = true
+        m.plain.vertexColors = true
       } else if (!m.mesh.userData.fileColors) {
         geom.deleteAttribute('color')
-        ;(m.mesh.material as THREE.MeshStandardMaterial).vertexColors = false
+        m.plain.vertexColors = false
       }
-      ;(m.mesh.material as THREE.Material).needsUpdate = true
+      m.plain.needsUpdate = true
       this.shadeMeshBody(m)
     }
     this.applyHighlights()
@@ -1217,7 +1301,8 @@ export class Engine {
   private setMeshes(meshes: MeshBodyView[]): void {
     for (const m of this.meshBodies) {
       m.mesh.geometry.dispose()
-      ;(m.mesh.material as THREE.Material).dispose()
+      m.plain.dispose()
+      m.look?.free()
       if (m.passes) disposePasses(m.passes.geometry)
     }
     this.meshGroup.clear()
@@ -1252,9 +1337,18 @@ export class Engine {
       }
       mesh.userData.meshBody = view.id
       this.meshGroup.add(mesh)
-      const body: MeshBody = { id: view.id, mesh, passes: null, positions, indices }
+      const body: MeshBody = {
+        id: view.id,
+        mesh,
+        plain: material,
+        look: null,
+        passes: null,
+        positions,
+        indices,
+      }
       this.meshBodies.push(body)
       this.styleMeshBody(body)
+      this.dressMeshBody(body)
     }
     if (this.analysis) this.setAnalysis(this.analysis)
   }

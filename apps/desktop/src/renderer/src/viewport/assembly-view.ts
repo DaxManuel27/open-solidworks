@@ -3,13 +3,21 @@ import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js'
 import { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js'
 import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeometry.js'
 import type { ModelDisplayStyle, ModelTangentEdges } from '../../../shared/tools.gen'
-import type { AsmInstance, AsmScene, DisplaySettings, Kind, MeshPayload } from '../protocol'
+import type {
+  AsmInstance,
+  AsmScene,
+  AssemblyLook,
+  DisplaySettings,
+  Kind,
+  MeshPayload,
+} from '../protocol'
 import { decodeF32, decodeU32 } from '../protocol'
 import type { AsmMarks, AsmPick } from '../store'
 import { DEFAULT_STYLE, typeShown } from './display-state'
 import { componentStyle, isLineStyle, seesThrough } from './edge-lines'
 import { BEHIND, COLORS, type Engine, axisLines } from './engine'
 import type { Topology } from './entity-geometry'
+import { ComponentLooks } from './looks'
 import {
   type PassGeometry,
   type PassMesh,
@@ -38,12 +46,14 @@ interface Placed {
   key: string[]
   id: string
   part: PartGeometry
+  /** The part's key in the scene. */
+  partKey: string
   matrix: THREE.Matrix4
   mesh: THREE.Mesh
   /** Lines and hiding faces, in the component's style. */
   lines: THREE.Group
+  decals: THREE.Group
   style: ModelDisplayStyle
-  material: THREE.MeshStandardMaterial
   derived: boolean
 }
 
@@ -63,6 +73,7 @@ function partGeometry(p: MeshPayload): PartGeometry {
   const mesh = new THREE.BufferGeometry()
   mesh.setAttribute('position', new THREE.BufferAttribute(decodeF32(p.positions), 3))
   mesh.setAttribute('normal', new THREE.BufferAttribute(decodeF32(p.normals), 3))
+  mesh.setAttribute('uv', new THREE.BufferAttribute(decodeF32(p.uvs), 2))
   mesh.setIndex(new THREE.BufferAttribute(decodeU32(p.indices), 1))
   mesh.computeBoundingSphere()
   const edgePoints = decodeF32(p.edge_points)
@@ -107,6 +118,8 @@ export class AssemblyView {
   private triad = new THREE.Group()
   private parts = new Map<string, PartGeometry>()
   private placed: Placed[] = []
+  private readonly looks: ComponentLooks
+  private showDecals = true
   private highlights: AsmHighlights = {
     hover: null,
     selected: [],
@@ -123,6 +136,7 @@ export class AssemblyView {
   triadFrame: THREE.Matrix4 | null = null
 
   constructor(private readonly engine: Engine) {
+    this.looks = new ComponentLooks(engine.textures)
     engine.scene.add(this.group, this.lines, this.overlay, this.triad, this.axes)
     engine.addSurfaces(() => this.placed.map((p) => p.mesh))
   }
@@ -132,6 +146,7 @@ export class AssemblyView {
   }
 
   clear(): void {
+    for (const key of this.parts.keys()) this.looks.dropPart(key)
     for (const p of this.parts.values()) disposePart(p)
     this.parts.clear()
     this.group.clear()
@@ -157,11 +172,14 @@ export class AssemblyView {
     }
     // Upload new part meshes; drop ones no instance uses any more.
     for (const [key, payload] of Object.entries(scene.parts)) {
-      if (!payload || this.parts.has(key)) continue
-      this.parts.set(key, partGeometry(payload))
+      if (!payload) continue
+      const part = this.parts.get(key) ?? partGeometry(payload)
+      this.parts.set(key, part)
+      this.looks.setPart(key, part.mesh, part.faceRanges, payload.look)
     }
     for (const key of [...this.parts.keys()]) {
       if (!(key in scene.parts)) {
+        this.looks.dropPart(key)
         disposePart(this.parts.get(key)!)
         this.parts.delete(key)
       }
@@ -174,32 +192,27 @@ export class AssemblyView {
       const part = this.parts.get(inst.part)
       if (!part) continue
       const matrix = new THREE.Matrix4().fromArray(positions.get(keyOf(inst.key)) ?? inst.transform)
-      const material = new THREE.MeshStandardMaterial({
-        color: inst.derived !== null ? 0xc9d1d9 : COLORS.body,
-        metalness: 0.05,
-        roughness: 0.55,
-        polygonOffset: true,
-        polygonOffsetFactor: 1,
-        polygonOffsetUnits: 1,
-        side: THREE.DoubleSide,
-      })
-      const mesh = new THREE.Mesh(part.mesh, material)
+      const mesh = new THREE.Mesh(part.mesh)
       mesh.matrixAutoUpdate = false
       mesh.matrix.copy(matrix)
       const lines = new THREE.Group()
       lines.matrixAutoUpdate = false
       lines.matrix.copy(matrix)
+      const decals = new THREE.Group()
+      decals.matrixAutoUpdate = false
+      decals.matrix.copy(matrix)
       mesh.userData.key = inst.key
-      this.group.add(mesh, lines)
+      this.group.add(mesh, lines, decals)
       const placed: Placed = {
         key: inst.key,
         id: keyOf(inst.key),
         part,
+        partKey: inst.part,
         matrix,
         mesh,
         lines,
+        decals,
         style: componentStyle(inst.key, this.componentStyles, this.style),
-        material,
         derived: inst.derived !== null,
       }
       this.placed.push(placed)
@@ -243,8 +256,18 @@ export class AssemblyView {
       this.showAxes = showAxes
       this.placeAxes()
     }
-    if (changed) this.applyHighlights()
+    const showDecals = typeShown(display, 'decals')
+    if (changed || showDecals !== this.showDecals) {
+      this.showDecals = showDecals
+      this.applyHighlights()
+    }
     this.engine.requestRender()
+  }
+
+  /** Show other appearances on the components: only materials change. */
+  setLook(look: AssemblyLook | undefined): void {
+    this.looks.setOverrides(look)
+    this.applyHighlights()
   }
 
   private drawLines(p: Placed): void {
@@ -281,8 +304,10 @@ export class AssemblyView {
       p.matrix.fromArray(t)
       p.mesh.matrix.copy(p.matrix)
       p.lines.matrix.copy(p.matrix)
+      p.decals.matrix.copy(p.matrix)
       p.mesh.matrixWorldNeedsUpdate = true
       p.lines.matrixWorldNeedsUpdate = true
+      p.decals.matrixWorldNeedsUpdate = true
     }
     this.placeAxes()
     this.applyHighlights()
@@ -299,14 +324,14 @@ export class AssemblyView {
     const chosen = new Set(h.components.map(keyOf))
     for (const p of this.placed) {
       const inSelection = [...chosen].some((c) => p.id === c || p.id.startsWith(`${c}/`))
-      p.material.color.set(inSelection ? 0x93b4f5 : p.derived ? 0xc9d1d9 : COLORS.body)
-      // Without shading only a selection tints the faces, and lines show through it.
       const unshaded = isLineStyle(p.style)
-      if (p.material.transparent !== unshaded) p.material.needsUpdate = true
-      p.material.visible = !unshaded || inSelection
-      p.material.transparent = unshaded
-      p.material.opacity = unshaded ? 0.35 : 1
-      p.material.depthWrite = !unshaded
+      p.mesh.material = this.looks.material(p.id, p.partKey, {
+        selected: inSelection,
+        unshaded,
+        derived: p.derived,
+      })
+      p.decals.clear()
+      if (this.showDecals && !unshaded) p.decals.add(...this.looks.decals(p.partKey, inSelection))
     }
     const faceOverlay = (pick: AsmPick, color: number, opacity = 1) => {
       const p = this.placed.find((x) => x.id === keyOf(pick.component))
