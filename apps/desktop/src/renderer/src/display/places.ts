@@ -168,7 +168,7 @@ export async function showPlaces(places: Place[]): Promise<void> {
     return
   }
   const faces = places.flatMap((p) => (p.type === 'face' ? [p.face] : []))
-  await s.setHighlights(faces)
+  const current = await s.setHighlights(faces)
   const wide = places.filter((p) => p.type !== 'face')
   if (!wide.length || !s.scene) return
   const names = wide.some((p) => p.type === 'feature') ? await faceNames() : []
@@ -178,6 +178,8 @@ export async function showPlaces(places: Place[]): Promise<void> {
       return names.flatMap((name, i) => (name?.startsWith(`${p.id}.`) ? [i] : []))
     return s.scene!.bodies.flatMap((b) => b.faces)
   })
+  // Something else may have been selected meanwhile.
+  if (!current()) return
   useStore.setState((now) => ({
     highlights: [...now.highlights, ...indices.map((index) => ({ kind: 'face' as const, index }))],
   }))

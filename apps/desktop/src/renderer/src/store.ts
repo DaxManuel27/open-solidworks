@@ -396,7 +396,8 @@ interface Actions {
 
   pick(pick: Pick, additive: boolean): Promise<void>
   clearSelection(): void
-  setHighlights(refs: Ref[]): Promise<void>
+  /** Mark entities; the answer tells whether they are still the ones asked for last. */
+  setHighlights(refs: Ref[]): Promise<() => boolean>
   setPickTarget(t: PickTarget | null): void
   selectFeature(id: number | null): void
 
@@ -444,6 +445,7 @@ interface Actions {
 
 let toastId = 1
 let previewSequence = 0
+let highlightSequence = 0
 let dragInFlight = false
 let pendingDrag: { point: number; to: [number, number] } | null = null
 
@@ -801,6 +803,8 @@ export const useStore = create<State & Actions>((set, get) => ({
   },
 
   async setHighlights(refs) {
+    const sequence = ++highlightSequence
+    const current = () => sequence === highlightSequence
     const out: Pick[] = []
     for (const r of refs) {
       if (r.type === 'curve_segment') {
@@ -819,7 +823,8 @@ export const useStore = create<State & Actions>((set, get) => ({
         // A reference that no longer resolves just isn't highlighted.
       }
     }
-    set({ highlights: out })
+    if (current()) set({ highlights: out })
+    return current
   },
 
   setPickTarget(t) {

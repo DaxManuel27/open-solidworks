@@ -141,7 +141,7 @@ export async function paneSections(context) {
   await store(`s.editDisplay('display.model_break.set', { model_break: null }).then(() => true)`)
   await wait(() => nav('!e.cutting.modelBreak'), 'whole again')
 
-  // A look changed while a section leaves everything whole keeps the part's buffers.
+  // A body left whole by the section, then no section: nothing is lost or piles up.
   await kit.section({ ...cutAt(10), exclude: [await store('s.scene.bodies[0].id')] })
   await cutsAt([10], 'the document')
   await activate('front')
