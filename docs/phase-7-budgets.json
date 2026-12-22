@@ -1,0 +1,53 @@
+{
+  "recorded_at_utc": "2026-12-22T03:02:47.211Z",
+  "machine": "Intel(R) Xeon(R) Processor @ 2.10GHz, linux x64",
+  "build_profile": "debug",
+  "fixture": "Recognition, prismatic auto scheme and PMI state on a 480 x 400 x 10 plate with 336 pockets and 336 holes (over 2,000 faces); AP242 export of a plate with 100 holes of different sizes under a full scheme (over 200 annotations); wall thickness of a filleted angle bracket at the default resolution, by ray and by sphere; curvature of eight rings at precision 1 (over 200k vertices), with and without tessellating; 3D PDF of fourteen of those parts in an assembly (over 500k triangles)",
+  "rule": "Each budget is three times the slowest of three runs (at least 50 ms). Scale with OPENFORGE_BUDGET_SCALE on slower machines.",
+  "budgets": {
+    "recognize_2000_faces_ms": 4574,
+    "auto_scheme_2000_faces_ms": 3551,
+    "pmi_state_2000_faces_ms": 1524,
+    "ap242_200_annotations_ms": 519,
+    "thickness_ray_ms": 16594,
+    "thickness_sphere_ms": 41933,
+    "curvature_first_200k_ms": 6791,
+    "curvature_200k_ms": 2448,
+    "pdf_500k_triangles_ms": 17444
+  },
+  "observed": [
+    {
+      "recognize_2000_faces_ms": 1524.5443090000008,
+      "auto_scheme_2000_faces_ms": 1183.6061029999983,
+      "pmi_state_2000_faces_ms": 507.7612649999992,
+      "ap242_200_annotations_ms": 172.71756500000083,
+      "thickness_ray_ms": 5447.170555999999,
+      "thickness_sphere_ms": 13518.449570999997,
+      "curvature_first_200k_ms": 2137.7587920000005,
+      "curvature_200k_ms": 815.8021460000018,
+      "pdf_500k_triangles_ms": 5803.212142999997
+    },
+    {
+      "recognize_2000_faces_ms": 1347.64084,
+      "auto_scheme_2000_faces_ms": 1016.3437699999995,
+      "pmi_state_2000_faces_ms": 434.99999899999966,
+      "ap242_200_annotations_ms": 160.84847900000022,
+      "thickness_ray_ms": 5531.241062000001,
+      "thickness_sphere_ms": 13977.450529999995,
+      "curvature_first_200k_ms": 2263.516380000001,
+      "curvature_200k_ms": 730.1237190000102,
+      "pdf_500k_triangles_ms": 5814.553042
+    },
+    {
+      "recognize_2000_faces_ms": 1387.9211849999992,
+      "auto_scheme_2000_faces_ms": 1135.2167210000043,
+      "pmi_state_2000_faces_ms": 434.8393380000052,
+      "ap242_200_annotations_ms": 152.82298700000683,
+      "thickness_ray_ms": 5239.821597000002,
+      "thickness_sphere_ms": 13391.131388000009,
+      "curvature_first_200k_ms": 2173.0134620000026,
+      "curvature_200k_ms": 797.7455889999983,
+      "pdf_500k_triangles_ms": 5771.540649000002
+    }
+  ]
+}
