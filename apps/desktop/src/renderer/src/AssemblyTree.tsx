@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { DisplayStyleChoice } from './DisplayStyleMenu'
 import type { AsmComponent, MateView } from './protocol'
 import { useStore } from './store'
 
@@ -287,6 +288,21 @@ export function AssemblyTree() {
           style={{ left: menu.x, top: menu.y }}
           onPointerDown={(e) => e.stopPropagation()}
         >
+          <DisplayStyleChoice
+            value={
+              assembly.display?.component_styles?.find((s) =>
+                same(s.component, menu.component!.key),
+              )?.style ?? null
+            }
+            onChange={(style) => {
+              setMenu(null)
+              void useStore.getState().editDisplay('display.component_style.set', {
+                component: menu.component!.key,
+                style,
+              })
+            }}
+          />
+          <div className="sep" />
           {menu.component.key.length === 1 && !menu.component.key[0]!.includes('@') ? (
             <>
               {item('Component Properties…', () =>

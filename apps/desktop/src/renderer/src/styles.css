@@ -347,6 +347,14 @@ input.bad {
   background: var(--accent-soft);
 }
 
+.context-menu .menu-choice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 5px 10px;
+}
+
 .context-menu .sep {
   height: 1px;
   background: var(--line);

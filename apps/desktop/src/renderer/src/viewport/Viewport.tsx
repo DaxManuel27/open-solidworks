@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import * as THREE from 'three'
+import type { ModelDisplayStyle } from '../../../shared/tools.gen'
 import { call } from '../core'
 import type {
   AsmScene,
@@ -16,6 +17,7 @@ import { formatAngle, formatLength, parseAngle, parseLength } from '../units'
 import { AssemblyView, type TriadHandle } from './assembly-view'
 import { Engine } from './engine'
 import { setActiveEngine } from './active'
+import { DEFAULT_STYLE, documentDisplay, showStyle, typeShown, useViewStyle } from './display-state'
 import { facingPlane } from './entity-geometry'
 import { instantEdit } from './instant3d'
 import { useMove } from './move-state'
@@ -160,7 +162,7 @@ export function Viewport() {
     const spatial = new SpatialSketcher(engine, () => engine.onCamera())
     spatialRef.current = spatial
     asmRef.current = new AssemblyView(engine)
-    const navTools = new NavTools(engine, asmRef.current)
+    const navTools = new NavTools(engine, asmRef.current, sketcher)
     navRef.current = navTools
     const detach = attachNavigation(engine.viewCamera, navTools)
     let labelFrame = 0
@@ -183,7 +185,11 @@ export function Viewport() {
     }
   }, [])
 
+  // Before the effect that carries out view commands: opening a document sends one.
+  useEffect(() => navRef.current?.documentChanged(), [generation])
+
   useEffect(() => {
+    navRef.current?.modelChanged()
     if (asmScene) return
     engineRef.current?.setScene(scene)
   }, [scene, asmScene])
@@ -202,6 +208,17 @@ export function Viewport() {
     engine.setBounds(asmScene.bbox?.min ?? null, asmScene.bbox?.max ?? null)
     view.setScene(asmScene, null)
   }, [asmScene])
+
+  // The document's display style, when it opens and when an edit or undo changes it.
+  const display = useStore(documentDisplay)
+  const storedStyle = (display as { style?: ModelDisplayStyle | null } | undefined)?.style
+  useEffect(() => showStyle(storedStyle ?? DEFAULT_STYLE), [storedStyle, generation])
+
+  const style = useViewStyle((s) => s.style)
+  useEffect(() => {
+    engineRef.current?.setDisplay(style, display)
+    asmRef.current?.setDisplay(style, display)
+  }, [style, display])
 
   // The document's projection, when it opens and when an edit or undo changes it.
   useEffect(() => {
@@ -246,7 +263,7 @@ export function Viewport() {
   )
   const pmiSelection = useStore((s) => s.pmiSelection)
   const shownPmi = useShownPmi(pmi)
-  const annotationsHidden = useStore((s) => !!s.snapshot?.display?.hidden_types?.annotations)
+  const annotationsHidden = !typeShown(display, 'annotations')
   useEffect(() => {
     engineRef.current?.setPmi(shownPmi ?? null, pmiSelection, annotationsHidden)
   }, [shownPmi, pmiSelection, annotationsHidden])
@@ -273,15 +290,18 @@ export function Viewport() {
     e.setHighlights({ hover, selected: selection.map((s) => s.pick), aux: highlights })
   }, [hover, selection, highlights])
 
+  // Picking a plane for a panel shows them even while their type is hidden.
+  const planesShown = typeShown(display, 'planes')
   useEffect(() => {
     const e = engineRef.current
     if (!e) return
     const wantsPlane =
       (pickTarget?.kinds.includes('std_plane') ?? false) ||
       (useStore.getState().asmTarget?.kinds.includes('face') ?? false)
-    const empty = asmScene ? asmScene.instances.length === 0 : !scene?.body && !sketch
+    const empty =
+      planesShown && (asmScene ? asmScene.instances.length === 0 : !scene?.body && !sketch)
     e.setStdPlanesVisible(wantsPlane || empty || (hoverFeature !== null && hoverFeature < 0))
-  }, [pickTarget, scene, sketch, hoverFeature, asmScene])
+  }, [pickTarget, scene, sketch, hoverFeature, asmScene, planesShown])
 
   useEffect(() => {
     if (units) sketcherRef.current?.setView(sketch, units)
@@ -719,13 +739,19 @@ export function Viewport() {
       else if (!useStore.getState().pickTarget) useStore.getState().clearSelection()
     }
 
+    // The release will never come: let go of the view.
+    const onCancel = () => {
+      navTools.endDrag()
+      nav = null
+      down = null
+    }
+
     const onWheel = (e: WheelEvent) => {
       e.preventDefault()
       const factor = Math.exp(
         (e.ctrlKey ? e.deltaY * 0.01 : e.deltaY * 0.0015) * (e.deltaMode === 1 ? 20 : 1),
       )
       engine.zoom(factor, e.clientX, e.clientY)
-      if (sketcher.active) sketcher.redraw()
     }
 
     const onDbl = () => void sketcher.onDoubleClick()
@@ -737,6 +763,7 @@ export function Viewport() {
     canvas.addEventListener('pointerdown', onDown)
     canvas.addEventListener('pointermove', onMove)
     canvas.addEventListener('pointerup', onUp)
+    canvas.addEventListener('pointercancel', onCancel)
     canvas.addEventListener('wheel', onWheel, { passive: false })
     canvas.addEventListener('dblclick', onDbl)
     canvas.addEventListener('contextmenu', onContext)
@@ -763,6 +790,7 @@ export function Viewport() {
       canvas.removeEventListener('pointerdown', onDown)
       canvas.removeEventListener('pointermove', onMove)
       canvas.removeEventListener('pointerup', onUp)
+      canvas.removeEventListener('pointercancel', onCancel)
       canvas.removeEventListener('wheel', onWheel)
       canvas.removeEventListener('dblclick', onDbl)
       canvas.removeEventListener('contextmenu', onContext)
@@ -819,9 +847,12 @@ export function Viewport() {
     else s.setSketchSelection([l.id])
   }
 
+  const relationsShown = typeShown(display, 'sketch_relations')
+  const namesShown = typeShown(display, 'dimension_names')
+  const shownLabels = relationsShown ? labels : labels.filter((l) => l.kind === 'dim')
   return (
     <div className="viewport" ref={host}>
-      {labels.map((l) => (
+      {shownLabels.map((l) => (
         <div
           key={l.id}
           className={`label ${l.kind} ${l.status} ${l.selected ? 'selected' : ''} ${l.driving ? '' : 'driven'}`}
@@ -834,7 +865,7 @@ export function Viewport() {
               : 'Relation — click to select, Delete to remove'
           }
         >
-          {l.text}
+          {l.kind === 'dim' && namesShown && l.driving ? `D${l.id} = ${l.text}` : l.text}
         </div>
       ))}
       {viewCamera && <ViewCube view={viewCamera} />}

@@ -2,16 +2,31 @@ import * as THREE from 'three'
 import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js'
 import { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js'
 import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeometry.js'
-import type { AsmInstance, AsmScene, Kind, MeshPayload } from '../protocol'
+import type { ModelDisplayStyle, ModelTangentEdges } from '../../../shared/tools.gen'
+import type { AsmInstance, AsmScene, DisplaySettings, Kind, MeshPayload } from '../protocol'
 import { decodeF32, decodeU32 } from '../protocol'
 import type { AsmMarks, AsmPick } from '../store'
-import { COLORS, type Engine } from './engine'
+import { DEFAULT_STYLE, typeShown } from './display-state'
+import { componentStyle, isLineStyle, seesThrough } from './edge-lines'
+import { BEHIND, COLORS, type Engine, axisLines } from './engine'
 import type { Topology } from './entity-geometry'
+import {
+  type PassGeometry,
+  type PassMesh,
+  disposePasses,
+  passGeometry,
+  passObjects,
+} from './style-passes'
+import { temporaryAxes } from './temporary-axes'
 
 /** A part's tessellation, uploaded once and shared by its instances. */
 interface PartGeometry {
   mesh: THREE.BufferGeometry
-  edges: THREE.BufferGeometry
+  /** The same tessellation, for its lines and axes. */
+  source: PassMesh
+  /** What each display style in use draws besides the shaded faces. */
+  passes: Map<ModelDisplayStyle, PassGeometry>
+  axes?: ReturnType<typeof temporaryAxes>
   faceRanges: Uint32Array
   edgePoints: Float32Array
   edgeRanges: Uint32Array
@@ -25,7 +40,9 @@ interface Placed {
   part: PartGeometry
   matrix: THREE.Matrix4
   mesh: THREE.Mesh
-  edges: THREE.LineSegments
+  /** Lines and hiding faces, in the component's style. */
+  lines: THREE.Group
+  style: ModelDisplayStyle
   material: THREE.MeshStandardMaterial
   derived: boolean
 }
@@ -50,25 +67,36 @@ function partGeometry(p: MeshPayload): PartGeometry {
   mesh.computeBoundingSphere()
   const edgePoints = decodeF32(p.edge_points)
   const edgeRanges = decodeU32(p.edge_ranges)
-  const segs: number[] = []
-  for (let e = 0; e + 1 < edgeRanges.length; e++) {
-    for (let i = edgeRanges[e]!; i + 1 < edgeRanges[e + 1]!; i++) {
-      for (let k = 0; k < 6; k++) segs.push(edgePoints[3 * i + k]!)
-    }
-  }
-  const edges = new THREE.BufferGeometry().setAttribute(
-    'position',
-    new THREE.Float32BufferAttribute(segs, 3),
-  )
+  const faceRanges = decodeU32(p.face_ranges)
   return {
     mesh,
-    edges,
-    faceRanges: decodeU32(p.face_ranges),
+    source: {
+      geometry: mesh,
+      positions: mesh.getAttribute('position').array,
+      normals: mesh.getAttribute('normal').array,
+      indices: mesh.getIndex()!.array,
+      faceRanges,
+      edgePoints,
+      edgeRanges,
+      edgeFlags: decodeU32(p.edge_flags),
+    },
+    passes: new Map(),
+    faceRanges,
     edgePoints,
     edgeRanges,
     vertices: decodeF32(p.vertices),
     faceCount: p.face_count,
   }
+}
+
+function disposeStyles(p: PartGeometry): void {
+  for (const g of p.passes.values()) disposePasses(g)
+  p.passes.clear()
+}
+
+function disposePart(p: PartGeometry): void {
+  disposeStyles(p)
+  p.mesh.dispose()
 }
 
 /** Draws an assembly: shared part meshes placed per instance. */
@@ -85,12 +113,17 @@ export class AssemblyView {
     components: [],
     marks: { faces: [], meshes: [] },
   }
+  private axes = new THREE.Group()
+  private style: ModelDisplayStyle = DEFAULT_STYLE
+  private tangentEdges: ModelTangentEdges = 'visible'
+  private componentStyles: NonNullable<DisplaySettings['component_styles']> = []
+  private showAxes = false
   private triadHandles: { object: THREE.Object3D; handle: TriadHandle }[] = []
   /** Triad origin and axes, while one is shown. */
   triadFrame: THREE.Matrix4 | null = null
 
   constructor(private readonly engine: Engine) {
-    engine.scene.add(this.group, this.lines, this.overlay, this.triad)
+    engine.scene.add(this.group, this.lines, this.overlay, this.triad, this.axes)
     engine.addSurfaces(() => this.placed.map((p) => p.mesh))
   }
 
@@ -99,15 +132,13 @@ export class AssemblyView {
   }
 
   clear(): void {
-    for (const p of this.parts.values()) {
-      p.mesh.dispose()
-      p.edges.dispose()
-    }
+    for (const p of this.parts.values()) disposePart(p)
     this.parts.clear()
     this.group.clear()
     this.placed = []
     this.disposeGroup(this.lines)
     this.disposeGroup(this.overlay)
+    this.disposeGroup(this.axes)
     this.engine.requestRender()
   }
 
@@ -131,9 +162,7 @@ export class AssemblyView {
     }
     for (const key of [...this.parts.keys()]) {
       if (!(key in scene.parts)) {
-        const p = this.parts.get(key)!
-        p.mesh.dispose()
-        p.edges.dispose()
+        disposePart(this.parts.get(key)!)
         this.parts.delete(key)
       }
     }
@@ -157,25 +186,26 @@ export class AssemblyView {
       const mesh = new THREE.Mesh(part.mesh, material)
       mesh.matrixAutoUpdate = false
       mesh.matrix.copy(matrix)
-      const edges = new THREE.LineSegments(
-        part.edges,
-        new THREE.LineBasicMaterial({ color: COLORS.edge }),
-      )
-      edges.matrixAutoUpdate = false
-      edges.matrix.copy(matrix)
+      const lines = new THREE.Group()
+      lines.matrixAutoUpdate = false
+      lines.matrix.copy(matrix)
       mesh.userData.key = inst.key
-      this.group.add(mesh, edges)
-      this.placed.push({
+      this.group.add(mesh, lines)
+      const placed: Placed = {
         key: inst.key,
         id: keyOf(inst.key),
         part,
         matrix,
         mesh,
-        edges,
+        lines,
+        style: componentStyle(inst.key, this.componentStyles, this.style),
         material,
         derived: inst.derived !== null,
-      })
+      }
+      this.placed.push(placed)
+      this.drawLines(placed)
     }
+    this.placeAxes()
     this.disposeGroup(this.lines)
     for (const [a, b] of scene.explode_lines) {
       const g = new THREE.BufferGeometry().setFromPoints([
@@ -192,6 +222,56 @@ export class AssemblyView {
     this.applyHighlights()
   }
 
+  /** Show components in `style` or their own, with the document's tangent edges and types. */
+  setDisplay(style: ModelDisplayStyle, display: DisplaySettings | undefined): void {
+    const tangentEdges = display?.tangent_edges ?? 'visible'
+    const redraw = tangentEdges !== this.tangentEdges
+    this.style = style
+    this.tangentEdges = tangentEdges
+    this.componentStyles = display?.component_styles ?? []
+    if (redraw) for (const p of this.parts.values()) disposeStyles(p)
+    let changed = redraw
+    for (const p of this.placed) {
+      const own = componentStyle(p.key, this.componentStyles, style)
+      if (own === p.style && !redraw) continue
+      p.style = own
+      this.drawLines(p)
+      changed = true
+    }
+    const showAxes = typeShown(display, 'temporary_axes')
+    if (showAxes !== this.showAxes) {
+      this.showAxes = showAxes
+      this.placeAxes()
+    }
+    if (changed) this.applyHighlights()
+    this.engine.requestRender()
+  }
+
+  private drawLines(p: Placed): void {
+    const { source, passes } = p.part
+    let g = passes.get(p.style)
+    if (!g) {
+      const every = (length: number) => new Array<ModelDisplayStyle>(length).fill(p.style)
+      const styles = {
+        face: every(source.faceRanges.length - 1),
+        edge: every(source.edgeRanges.length - 1),
+      }
+      g = passGeometry(source, styles, this.tangentEdges)
+      passes.set(p.style, g)
+    }
+    p.lines.clear()
+    p.lines.add(...passObjects(g, this.engine.lineMaterials))
+  }
+
+  private placeAxes(): void {
+    this.disposeGroup(this.axes)
+    if (!this.showAxes) return
+    for (const p of this.placed) {
+      p.part.axes ??= temporaryAxes(p.part.source)
+      if (p.part.axes.length) this.axes.add(axisLines(p.part.axes, this.engine.size, p.matrix))
+    }
+  }
+
   /** Move instances without rebuilding (drag previews). */
   setPositions(instances: AsmInstance[]): void {
     const byKey = new Map(instances.map((i) => [keyOf(i.key), i.transform]))
@@ -200,10 +280,11 @@ export class AssemblyView {
       if (!t) continue
       p.matrix.fromArray(t)
       p.mesh.matrix.copy(p.matrix)
-      p.edges.matrix.copy(p.matrix)
+      p.lines.matrix.copy(p.matrix)
       p.mesh.matrixWorldNeedsUpdate = true
-      p.edges.matrixWorldNeedsUpdate = true
+      p.lines.matrixWorldNeedsUpdate = true
     }
+    this.placeAxes()
     this.applyHighlights()
   }
 
@@ -219,11 +300,19 @@ export class AssemblyView {
     for (const p of this.placed) {
       const inSelection = [...chosen].some((c) => p.id === c || p.id.startsWith(`${c}/`))
       p.material.color.set(inSelection ? 0x93b4f5 : p.derived ? 0xc9d1d9 : COLORS.body)
+      // Without shading only a selection tints the faces, and lines show through it.
+      const unshaded = isLineStyle(p.style)
+      if (p.material.transparent !== unshaded) p.material.needsUpdate = true
+      p.material.visible = !unshaded || inSelection
+      p.material.transparent = unshaded
+      p.material.opacity = unshaded ? 0.35 : 1
+      p.material.depthWrite = !unshaded
     }
     const faceOverlay = (pick: AsmPick, color: number, opacity = 1) => {
       const p = this.placed.find((x) => x.id === keyOf(pick.component))
       if (!p) return
       if (pick.kind === 'face') {
+        const strength = isLineStyle(p.style) ? opacity * 0.35 : opacity
         if (pick.index >= p.part.faceCount) return
         const start = p.part.faceRanges[pick.index]! * 3
         const end = p.part.faceRanges[pick.index + 1]! * 3
@@ -236,8 +325,8 @@ export class AssemblyView {
           g,
           new THREE.MeshStandardMaterial({
             color,
-            transparent: opacity < 1,
-            opacity,
+            transparent: strength < 1,
+            opacity: strength,
             polygonOffset: true,
             polygonOffsetFactor: -1,
             polygonOffsetUnits: -1,
@@ -333,9 +422,10 @@ export class AssemblyView {
           const v = new THREE.Vector3(vs[3 * i], vs[3 * i + 1], vs[3 * i + 2]).applyMatrix4(
             p.matrix,
           )
-          if (depth(v) > faceDepth + tol) continue
+          const behind = depth(v) > faceDepth + tol
+          if (behind && !seesThrough(p.style)) continue
           const s = this.engine.toScreen(v)
-          const d = Math.hypot(s.x - mx, s.y - my)
+          const d = Math.hypot(s.x - mx, s.y - my) + (behind ? BEHIND : 0)
           if (d < bestD) {
             bestD = d
             best = { component: p.key, kind: 'vertex', index: i }
@@ -356,15 +446,12 @@ export class AssemblyView {
           for (let i = r[e]!; i + 1 < r[e + 1]!; i++) {
             a.set(pts[3 * i]!, pts[3 * i + 1]!, pts[3 * i + 2]!).applyMatrix4(p.matrix)
             b.set(pts[3 * i + 3]!, pts[3 * i + 4]!, pts[3 * i + 5]!).applyMatrix4(p.matrix)
-            const sa = this.engine.toScreen(a)
-            const sb = this.engine.toScreen(b)
-            const dx = sb.x - sa.x
-            const dy = sb.y - sa.y
-            const len2 = dx * dx + dy * dy
-            const t =
-              len2 > 0 ? Math.max(0, Math.min(1, ((mx - sa.x) * dx + (my - sa.y) * dy) / len2)) : 0
-            const d = Math.hypot(sa.x + t * dx - mx, sa.y + t * dy - my)
-            if (d < bestD && depth(a.clone().lerp(b, t)) <= faceDepth + tol) {
+            const near = this.engine.nearSegment(mx, my, a, b)
+            if (!near) continue
+            const behind = near.depth > faceDepth + tol
+            if (behind && !seesThrough(p.style)) continue
+            const d = near.distance + (behind ? BEHIND : 0)
+            if (d < bestD) {
               bestD = d
               best = { component: p.key, kind: 'edge', index: e }
             }

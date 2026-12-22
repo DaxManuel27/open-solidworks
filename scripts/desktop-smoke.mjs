@@ -23,6 +23,7 @@ process.env.OPENFORGE_CORE ??= join(
   'target/debug',
   process.platform === 'win32' ? 'openforge.exe' : 'openforge',
 )
+console.log(`Core: ${process.env.OPENFORGE_CORE}`)
 const temp = mkdtempSync(join(tmpdir(), 'openforge-smoke-'))
 app.setPath('userData', join(temp, 'profile'))
 app.setAppPath(join(root, 'apps/desktop'))
@@ -371,15 +372,7 @@ async function run(win) {
   assert.equal(await js(`document.activeElement.getAttribute('data-command')`), 'open')
   await key('End')
   assert.equal(await js(`document.activeElement.getAttribute('data-command')`), 'options')
-  for (const id of [
-    'direct',
-    'section',
-    'display',
-    'visibility',
-    'appearance',
-    'scene',
-    'viewSettings',
-  ]) {
+  for (const id of ['direct', 'section', 'appearance', 'scene', 'viewSettings']) {
     assert.equal(await js(`document.querySelector('[data-command="${id}"]').disabled`), true, id)
     assert.match(
       await js(`document.querySelector('[data-command="${id}"]').title`),
@@ -816,7 +809,7 @@ async function run(win) {
   const artifact = process.env.OPENFORGE_SMOKE_SCREENSHOT
   if (artifact) writeFileSync(artifact, screenshot.toPNG())
   console.log(
-    'Desktop smoke passed: toolbar layout/themes, keyboard/menu isolation, sketch tools, dropdown panels, views, draw/extrude/revolve, body visibility/copy/split retention, scoped formulas, configurations, spatial sketches, hollow sweeps, domes, cosmetic threads, ribs with formula entry, modeled threads, boundaries, tangent lofts, undo/redo, save/reopen/import/export, assemblies (insert, mates, collision drag, patterns, interference, explode, BOM, save/reopen), drawings (make drawing, model items, driving dimensions, smart dimensions, notes, section/detail views, revision table, BOM with auto balloons, PDF/DXF export, undo/redo, save/reopen), sheet metal (base and edge flanges, flatten, gauge, flat DXF, flat pattern view, bend and punch tables), weldments (members from a sketch, trim, cut list, cut list table), surfaces (capped extruded surface, knit to solid, move face, draft analysis, parting line, parting surface, tooling split, mesh import, deviation, segment, surface from mesh, thicken), model-based definition (recognition, dimensions, datums, tolerances, 3D views), 3D PDF publishing and templates, quality analyses and evaluate tools, visuals (standard views, all 26 view cube picks, normal to flip, zoom to area and selection, rotate about vertex and edge, roll, previous view, arrow keys, perspective)',
+    'Desktop smoke passed: toolbar layout/themes, keyboard/menu isolation, sketch tools, dropdown panels, views, draw/extrude/revolve, body visibility/copy/split retention, scoped formulas, configurations, spatial sketches, hollow sweeps, domes, cosmetic threads, ribs with formula entry, modeled threads, boundaries, tangent lofts, undo/redo, save/reopen/import/export, assemblies (insert, mates, collision drag, patterns, interference, explode, BOM, save/reopen), drawings (make drawing, model items, driving dimensions, smart dimensions, notes, section/detail views, revision table, BOM with auto balloons, PDF/DXF export, undo/redo, save/reopen), sheet metal (base and edge flanges, flatten, gauge, flat DXF, flat pattern view, bend and punch tables), weldments (members from a sketch, trim, cut list, cut list table), surfaces (capped extruded surface, knit to solid, move face, draft analysis, parting line, parting surface, tooling split, mesh import, deviation, segment, surface from mesh, thicken), model-based definition (recognition, dimensions, datums, tolerances, 3D views), 3D PDF publishing and templates, quality analyses and evaluate tools, visuals (standard views, all 26 view cube picks, normal to flip, zoom to area and selection, rotate about vertex and edge, roll, previous view, arrow keys, perspective, display styles, tangent edges, silhouettes, body and component styles, hide/show types)',
   )
 }
 

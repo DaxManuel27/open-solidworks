@@ -10,11 +10,13 @@ import {
 } from './actions'
 import { type NavTool, toggleNavTool, useNavigation } from '../viewport/navigation'
 import { activeEngine } from '../viewport/active'
+import { useViewStyle } from '../viewport/display-state'
+import { displayCommands } from './display'
 import type { IconId } from './icons'
 import { FORM_FEATURES, type Needs } from './phase6'
 
 type State = ReturnType<typeof useStore.getState>
-interface Definition {
+export interface Definition {
   label: string
   icon: IconId
   shortcut?: string
@@ -22,6 +24,8 @@ interface Definition {
   unavailable?: (s: State) => string | undefined
   active?: (s: State) => boolean
   view?: boolean
+  /** Its menu stays open, to change several settings at once. */
+  keepOpen?: boolean
 }
 const body = (s: State) =>
   s.assembly ? 'Open a part to use this' : !s.scene?.body ? 'Requires a solid body' : undefined
@@ -597,7 +601,11 @@ export const commands = {
     run: () => useNavigation.getState().tools?.zoomToSelection(),
     unavailable: (s) =>
       noModel(s) ??
-      (!(s.assembly ? s.asmSelection.length + s.asmComponents.length : s.selection.length)
+      (!(
+        (s.assembly ? s.asmSelection.length + s.asmComponents.length : s.selection.length) ||
+        s.pmiSelection !== null ||
+        (s.sketch && s.sketchSelection.length)
+      )
         ? 'Select something to zoom to'
         : undefined),
   },
@@ -625,8 +633,7 @@ export const commands = {
     unavailable: noModel,
   },
   section: placeholder('Section View', 'section'),
-  display: placeholder('Display Style', 'extrude'),
-  visibility: placeholder('Visibility', 'visibility'),
+  ...displayCommands,
   appearance: placeholder('Appearance', 'appearance'),
   scene: placeholder('Scene', 'scene'),
   viewSettings: placeholder('View Settings', 'settings'),
@@ -798,6 +805,7 @@ export function useCommands() {
   const state = useStore()
   // Some commands also depend on the view.
   useNavigation()
+  useViewStyle()
   const pending = useOperation((s) => s.pending)
   return (id: CommandId) => {
     const c: Definition = commands[id]

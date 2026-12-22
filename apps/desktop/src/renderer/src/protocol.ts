@@ -1069,7 +1069,7 @@ export interface View3dData {
   id: number
   name: string
   pose: import('../../shared/tools.gen').CameraPose
-  style?: string
+  style?: ModelDisplayStyle
   configuration?: number
   /** Body IDs (parts). */
   hidden?: string[]

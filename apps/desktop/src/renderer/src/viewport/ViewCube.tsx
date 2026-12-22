@@ -46,8 +46,22 @@ export function ViewCube({ view }: { view: ViewCamera }) {
     region,
     facing: vec(region.orientation.back).normalize().applyQuaternion(turn).z,
   })).filter((r) => r.facing > 0.02)
+  const facingMost = shown.reduce((a, b) => (b.facing > a.facing ? b : a)).region
   return (
-    <svg className="view-cube" viewBox="-46 -46 92 92" role="group" aria-label="View cube">
+    <svg
+      className="view-cube"
+      viewBox="-46 -46 92 92"
+      role="group"
+      aria-label="View cube"
+      aria-description={`${facingMost.label}. Arrow keys turn the view, Enter faces it squarely.`}
+      // One Tab stop: the arrow keys reach every region.
+      tabIndex={0}
+      onKeyDown={(e) => {
+        if (e.key !== 'Enter' && e.key !== ' ') return
+        e.preventDefault()
+        view.orient(facingMost.orientation)
+      }}
+    >
       {shown.map(({ region, facing }) => (
         <g key={region.id}>
           <polygon

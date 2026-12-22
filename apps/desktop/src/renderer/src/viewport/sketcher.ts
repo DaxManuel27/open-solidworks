@@ -92,6 +92,9 @@ export class Sketcher {
   private dimFirst: Hit = null
   private arcSweep = 0
   private lastArcAngle = 0
+  /** Pixel size the sketch was last drawn for. */
+  private drawnPx = 0
+  private readonly stopWatching: () => void
 
   constructor(
     private readonly engine: Engine,
@@ -100,9 +103,14 @@ export class Sketcher {
     this.group.matrixAutoUpdate = false
     this.rubber.matrixAutoUpdate = false
     engine.scene.add(this.group, this.rubber)
+    // Dashes and handles are sized in pixels.
+    this.stopWatching = engine.viewCamera.subscribe(() => {
+      if (this.view && this.px !== this.drawnPx) this.redraw()
+    })
   }
 
   dispose(): void {
+    this.stopWatching()
     this.engine.scene.remove(this.group, this.rubber)
   }
 
@@ -157,12 +165,27 @@ export class Sketcher {
     return new THREE.Vector3(p[0], p[1], 0).applyMatrix4(this.group.matrix)
   }
 
+  /** Where the curves and points `ids` are, in the model. */
+  points(ids: number[]): THREE.Vector3[] {
+    return ids
+      .flatMap((id): Vec2[] => {
+        const point = this.point(id)
+        return this.curve(id)?.samples ?? (point ? [point] : [])
+      })
+      .map((p) => this.world(p))
+  }
+
   private screen(p: Vec2): { x: number; y: number } {
     return this.engine.toScreen(this.world(p))
   }
 
   private get px(): number {
     return this.engine.pixel
+  }
+
+  /** Sketch units per pixel at `p`, which a perspective view may show nearer or farther. */
+  private pxAt(p: Vec2): number {
+    return this.engine.viewCamera.pixelAt(this.world(p))
   }
 
   // ---- Lookup ----
@@ -179,7 +202,8 @@ export class Sketcher {
   private hitTest(p: Vec2): Hit {
     if (!this.view) return null
     let best: Hit = null
-    let bd = 9 * this.px
+    const px = this.pxAt(p)
+    let bd = 9 * px
     for (const q of this.view.points) {
       const d = dist([q.x, q.y], p)
       if (d < bd) {
@@ -188,7 +212,7 @@ export class Sketcher {
       }
     }
     if (best) return best
-    bd = 6 * this.px
+    bd = 6 * px
     for (const c of this.view.curves) {
       const { d } = closestOnPolyline(c.samples, p)
       if (d < bd) {
@@ -201,7 +225,8 @@ export class Sketcher {
 
   private snap(p: Vec2, from?: Vec2): Snap {
     if (!this.view) return { type: 'free', at: p }
-    const r = 10 * this.px
+    const px = this.pxAt(p)
+    const r = 10 * px
     let best: Snap | null = null
     let bd = r
     for (const q of this.view.points) {
@@ -227,13 +252,13 @@ export class Sketcher {
     if (best) return best
     for (const c of this.view.curves) {
       const { at, d } = closestOnPolyline(c.samples, p)
-      if (d < 6 * this.px) return { type: 'curve', id: c.id, at }
+      if (d < 6 * px) return { type: 'curve', id: c.id, at }
     }
     if (from) {
       const v = sub(p, from)
       const ang = Math.abs(Math.atan2(v[1], v[0]))
       const tol = (3 * Math.PI) / 180
-      if (len(v) > 4 * this.px) {
+      if (len(v) > 4 * px) {
         if (ang < tol || Math.PI - ang < tol)
           return { type: 'free', at: [p[0], from[1]], inferred: 'h' }
         if (Math.abs(ang - Math.PI / 2) < tol)
@@ -754,6 +779,7 @@ export class Sketcher {
   }
 
   redraw(): void {
+    this.drawnPx = this.px
     this.group.traverse((o) => (o as THREE.Mesh).geometry?.dispose())
     this.group.clear()
     const v = this.view

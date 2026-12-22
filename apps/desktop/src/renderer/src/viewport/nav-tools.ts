@@ -13,6 +13,7 @@ import { COLORS, type Engine } from './engine'
 import { type Pivot, entityPivot, entityPoints } from './entity-geometry'
 import { type NavTool, useNavigation } from './navigation'
 import { boxCorners } from './orientation'
+import type { Sketcher } from './sketcher'
 
 /** Arrow keys turn the model by this much, or by a right angle with Shift. */
 const STEP = THREE.MathUtils.degToRad(15)
@@ -39,6 +40,7 @@ export class NavTools {
   constructor(
     private readonly engine: Engine,
     private readonly assembly: AssemblyView,
+    private readonly sketcher: Sketcher,
   ) {
     this.frame.className = 'zoom-area'
     this.frame.hidden = true
@@ -76,7 +78,19 @@ export class NavTools {
       )
   }
 
-  private endDrag(): void {
+  /** Another document opened: its views and entities are not this one's. */
+  documentChanged(): void {
+    if (useNavigation.getState().tool) this.start(null)
+    this.engine.viewCamera.startOver()
+  }
+
+  /** The model moved or was rebuilt, so what was picked may be elsewhere. */
+  modelChanged(): void {
+    if (this.pivot) this.setPivot(null)
+  }
+
+  /** End a drag whose release never came. */
+  endDrag(): void {
     this.drag = null
     this.frame.hidden = true
   }
@@ -97,6 +111,10 @@ export class NavTools {
   onMove(e: PointerEvent): boolean {
     const d = this.drag
     if (!d) return false
+    if (!e.buttons) {
+      this.endDrag()
+      return false
+    }
     if (!d.moved && Math.hypot(e.clientX - d.startX, e.clientY - d.startY) <= CLICK) return true
     d.moved = true
     const [x0, y0] = [d.x, d.y]
@@ -139,8 +157,8 @@ export class NavTools {
     const view = this.engine.viewCamera
     if (e.altKey) {
       if (!across) return false
-      view.step(0, 0, -across * angle)
-    } else view.step(across * angle, down * angle, 0, this.pivot?.point)
+      view.step(0, 0, -across * angle, undefined, e.repeat)
+    } else view.step(across * angle, down * angle, 0, this.pivot?.point, e.repeat)
     return true
   }
 
@@ -170,16 +188,24 @@ export class NavTools {
     return true
   }
 
-  /** Fill the view with the selected entities or components. False when nothing is selected. */
-  zoomToSelection(): boolean {
+  /** Fill the view with the selected entities or components; says so if they have no place. */
+  zoomToSelection(): void {
     const points = this.selectionPoints()
-    if (!points.length) return false
-    this.engine.viewCamera.fit(points, undefined, this.engine.size * 0.02)
-    return true
+    if (points.length)
+      this.engine.viewCamera.fit(points, undefined, this.engine.size * 0.02, (target, back) =>
+        this.engine.clearance(target, back),
+      )
+    else useStore.getState().toast('The selection has no geometry to zoom to', 'info')
   }
 
   private selectionPoints(): THREE.Vector3[] {
     const s = useStore.getState()
+    const note = (s.assembly?.pmi ?? s.snapshot?.pmi)?.annotations.find(
+      (a) => a.id === s.pmiSelection,
+    )
+    if (s.sketch && s.sketchSelection.length) return this.sketcher.points(s.sketchSelection)
+    if (note && !s.selection.length && !s.asmSelection.length && !s.asmComponents.length)
+      return [note.at, note.anchor, ...(note.ends ?? [])].map((p) => new THREE.Vector3(...p))
     if (!s.assembly) return s.selection.flatMap((x) => this.engine.pickPoints(x.pick))
     const picked = s.asmSelection.flatMap(({ pick }) => {
       const part = pick && this.assembly.placedUnder(pick.component)[0]

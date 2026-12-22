@@ -24,6 +24,16 @@ export interface CameraState {
   halfHeight: number
 }
 
+interface Projection {
+  perspective: boolean
+  fov: number
+}
+
+/** A step of the history: where the camera was and how it projected. */
+interface PastView extends CameraState {
+  projection: Projection
+}
+
 export const DEFAULT_FOV = Math.PI / 6
 const ANIMATION_MS = 260
 const HISTORY = 50
@@ -56,14 +66,14 @@ export class ViewCamera {
     target: new THREE.Vector3(),
     halfHeight: 100,
   }
-  private projection: { perspective: boolean; fov: number } = {
-    perspective: false,
-    fov: DEFAULT_FOV,
-  }
+  /** Replaced, never changed: the history shares it. */
+  private projection: Projection = { perspective: false, fov: DEFAULT_FOV }
   private width = 1
   private height = 1
   private animation: { from: CameraState; to: CameraState; t0: number } | null = null
-  private history: CameraState[] = []
+  private history: PastView[] = []
+  /** Nothing has moved the view since the document opened. */
+  private fresh = false
   /** A drag has started but hasn't moved the view yet. */
   private gesture = false
   private lastZoom = -Infinity
@@ -120,6 +130,11 @@ export class ViewCamera {
   /** World units per screen pixel at the target. */
   get pixel(): number {
     return (2 * this.state.halfHeight) / this.height
+  }
+
+  /** World units per screen pixel at the depth of `p`. */
+  pixelAt(p: THREE.Vector3): number {
+    return (2 * this.halfHeightAt(p)) / this.height
   }
 
   private get modelSize(): number {
@@ -204,19 +219,31 @@ export class ViewCamera {
     this.gesture = true
   }
 
+  /** Forget the views of the last document; the first view of this one isn't a step either. */
+  startOver(): void {
+    this.history = []
+    this.fresh = true
+    for (const l of this.listeners) l()
+  }
+
+  private sameAsNow(past: PastView): boolean {
+    return past.projection.perspective === this.perspective && same(past, this.settled)
+  }
+
   private remember(): void {
-    const now = clone(this.settled)
+    this.fresh = false
     const last = this.history.at(-1)
-    if (last && same(last, now)) return
-    this.history.push(now)
+    if (last && this.sameAsNow(last)) return
+    this.history.push({ ...clone(this.settled), projection: this.projection })
     if (this.history.length > HISTORY) this.history.shift()
   }
 
-  /** Go back to the view before the last change. False when there is none. */
+  /** Go back to the view before the last change, and its projection. False when there is none. */
   previous(): boolean {
     let to = this.history.pop()
-    while (to && same(to, this.settled)) to = this.history.pop()
+    while (to && this.sameAsNow(to)) to = this.history.pop()
     if (!to) return false
+    this.projection = to.projection
     this.animate(to)
     return true
   }
@@ -321,39 +348,61 @@ export class ViewCamera {
 
   /** Move to a new state, keeping what it leaves out, as one step of the history. */
   goTo(to: Partial<CameraState>): void {
-    this.remember()
+    if (!this.fresh) this.remember()
+    this.fresh = false
     this.animate({ ...this.settled, ...to })
   }
 
-  /** Show all of `points` (by default the model) from rotation `q` (by default the current one). */
-  fit(points = boxCorners(this.bounds), q = this.settled.quaternion, floor = 1): void {
+  /**
+   * Show all of `points` (by default the model) from rotation `q` (by default
+   * the current one). `clearance` says how far from a target the eye of a
+   * perspective view must be to have nothing behind it.
+   */
+  fit(
+    points = boxCorners(this.bounds),
+    q = this.settled.quaternion,
+    floor = 1,
+    clearance?: (target: THREE.Vector3, back: THREE.Vector3) => number,
+  ): void {
     const fov = this.perspective ? this.projection.fov : null
     const fitted = fitPoints(points, q, { aspect: this.aspect, fov, floor })
-    if (fitted) this.goTo({ quaternion: q, ...fitted })
+    if (!fitted) return
+    if (fov !== null && clearance) {
+      const back = new THREE.Vector3(0, 0, 1).applyQuaternion(q)
+      const distance = clearance(fitted.target, back)
+      fitted.halfHeight = Math.max(fitted.halfHeight, distance * Math.tan(fov / 2))
+    }
+    this.goTo({ quaternion: q, ...fitted })
   }
 
   orient(o: Orientation): void {
     this.fit(undefined, rotationOf(o))
   }
 
-  /** Look square at a plane; from the far side if it is already seen square and `flip` is set. */
+  /** Look square at a plane; from the far side if that is the view already and `flip` is set. */
   normalTo(normal: THREE.Vector3, up: THREE.Vector3, flip: boolean): void {
     const n = normal.clone().normalize()
-    const back = new THREE.Vector3(0, 0, 1).applyQuaternion(this.settled.quaternion)
-    if (flip && back.dot(n) > 1 - 1e-6) n.negate()
+    const square = Math.abs(lookRotation(n, up).dot(this.settled.quaternion)) > 1 - 1e-9
+    if (flip && square) n.negate()
     this.fit(undefined, lookRotation(n, up))
   }
 
-  /** Turn the model by fixed angles, radians: `right` and `down` as a drag would, then `roll`. */
-  step(right: number, down: number, roll: number, pivot?: THREE.Vector3): void {
+  /**
+   * Turn the model by fixed angles, radians: `right` and `down` as a drag
+   * would, then `roll`. `more` continues the last step, as a held key does,
+   * without another entry in the history.
+   */
+  step(right: number, down: number, roll: number, pivot?: THREE.Vector3, more = false): void {
     const { quaternion, target } = this.settled
     const rotation = this.dragRotation(right, down, quaternion)
     if (roll) rotation.multiply(this.rollRotation(roll, quaternion))
     const about = pivot ?? target
-    this.goTo({
+    const to = {
       quaternion: rotation.clone().multiply(quaternion),
       target: target.clone().sub(about).applyQuaternion(rotation).add(about),
-    })
+    }
+    if (more) this.animate({ ...this.settled, ...to })
+    else this.goTo(to)
   }
 
   // ---- Projection ----
@@ -373,7 +422,7 @@ export class ViewCamera {
       this.state.target.addScaledVector(back, at.clone().sub(this.state.target).dot(back))
       this.state.halfHeight = clampHeight(halfHeight)
     }
-    this.projection.perspective = on
+    this.projection = { ...this.projection, perspective: on }
     this.changed()
   }
 
@@ -394,15 +443,18 @@ export class ViewCamera {
     }
   }
 
-  /** Take on a pose's projection and say where its camera is; null if the pose is degenerate. */
-  private adopt(p: CameraPose): CameraState | null {
+  /** Where a pose's camera is and how it projects; null if the pose is degenerate. */
+  private read(p: CameraPose): PastView | null {
     const target = vec(p.target)
     const back = vec(p.position).sub(target)
     const distance = back.length()
     if (distance < 1e-9) return null
-    if (p.fov) this.projection = { perspective: true, fov: p.fov }
-    else if (p.height) this.projection = { ...this.projection, perspective: false }
     return {
+      projection: p.fov
+        ? { perspective: true, fov: p.fov }
+        : p.height
+          ? { ...this.projection, perspective: false }
+          : this.projection,
       quaternion: lookRotation(back, vec(p.up)),
       target,
       halfHeight: p.fov
@@ -415,15 +467,24 @@ export class ViewCamera {
 
   /** Move to a saved pose. */
   goToPose(p: CameraPose): void {
-    const to = this.adopt(p)
-    if (to) this.goTo(to)
+    const to = this.read(p)
+    if (!to) return
+    // The view left behind keeps its own projection in the history.
+    if (!this.fresh) this.remember()
+    this.fresh = false
+    this.projection = to.projection
+    this.animate(to)
   }
 
   /** Run `f` with the camera at `p`, then put everything back. */
   withPose<T>(p: CameraPose, f: () => T): T {
     const saved = { state: this.state, projection: this.projection, animation: this.animation }
     this.animation = null
-    this.state = this.adopt(p) ?? this.state
+    const at = this.read(p)
+    if (at) {
+      this.state = clone(at)
+      this.projection = at.projection
+    }
     this.place()
     try {
       return f()
