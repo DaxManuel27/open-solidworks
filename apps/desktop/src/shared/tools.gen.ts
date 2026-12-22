@@ -6556,7 +6556,7 @@ export interface ToolArgs {
     /** Omitted saves to the path the part was opened from. */
     path?: string | null
   }
-  /** Export a configuration (default: active) to STEP, IGES, STL, glTF (.gltf, .glb), OBJ or 3MF, by extension. Fails while active features have errors. Hidden bodies are included. STEP carries PMI and 3D views (`pmi.skipped` lists the rest). STEP and IGES carry face colours; glTF (metres) appearances, textures, decals and cameras; OBJ the same without cameras, with files beside it (`files`); 3MF a colour per face. `skipped` lists what was left out and why. A part's .dxf is its sheet metal flat patterns (layers CUT, BEND_UP, BEND_DOWN, FORM, BEND_NOTES). A drawing exports every sheet to .pdf or .dxf. */
+  /** Export a configuration (default: active) to STEP, IGES, STL, glTF (.gltf, .glb), OBJ or 3MF, by extension. Fails while active features have errors. Includes hidden bodies. STEP carries PMI and 3D views (`pmi.skipped` lists the rest). STEP and IGES carry face colours; glTF (metres) appearances, textures, decals and cameras; OBJ the same without cameras, with files beside it (`files`); 3MF a colour per face. `skipped` says what was left out. A part's .dxf is its sheet metal flat patterns (layers CUT, BEND_UP, BEND_DOWN, FORM, BEND_NOTES); a drawing exports every sheet to .pdf or .dxf. */
   export: {
     /**
      * `.step`, `.stp`, `.iges`, `.igs`, `.stl`, `.gltf`, `.glb`, `.obj` or
