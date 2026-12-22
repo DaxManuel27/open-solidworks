@@ -803,6 +803,7 @@ pub(crate) fn heal(fid: FeatureId, p: &Heal, prev: &State, state: &mut State) ->
         }
         let mut closed = shape.count(Kind::Solid) > 0;
         if p.gaps {
+            let before = (closed, shape.count(Kind::Solid), shape.clone());
             let sewn = shape.sew(p.tolerance).map_err(geo)?;
             shape = sewn.result.shape;
             // Sewing gives a shell even from a sound solid, so close it again.
@@ -814,6 +815,12 @@ pub(crate) fn heal(fid: FeatureId, p: &Heal, prev: &State, state: &mut State) ->
                     shape = solid.shape;
                     closed = true;
                 }
+            }
+            // A hollow solid sews into an outer shell and its cavities, which
+            // would each close into material. Keep it as it was instead.
+            if before.0 && (!closed || shape.count(Kind::Solid) != before.1) {
+                shape = before.2;
+                closed = true;
             }
         }
         Ok((matched(fid, body, shape), closed))

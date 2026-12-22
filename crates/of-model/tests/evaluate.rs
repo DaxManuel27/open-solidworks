@@ -332,6 +332,39 @@ fn healing_an_import_keeps_the_solid_and_its_names() {
 }
 
 #[test]
+fn healing_a_hollow_solid_keeps_its_cavity() {
+    let (m, _) = block();
+    let mut doc = m.doc.clone();
+    doc.add(FeatureKind::Shell(of_model::ShellDef {
+        faces: vec![],
+        thickness: 1.0,
+        outward: false,
+    }));
+    let hollow = Model::new(doc.clone());
+    ok(&hollow);
+    let volume = |m: &Model| {
+        let b = m.state().body.as_ref().unwrap();
+        (
+            b.shape.mass_props().unwrap().volume,
+            b.shape.count(of_model::geom::Kind::Solid),
+        )
+    };
+    let (before, solids) = volume(&hollow);
+    assert!(before < 5999.0 && solids == 1, "{before} {solids}");
+    doc.add(FeatureKind::Heal(body_tools::Heal {
+        bodies: vec![],
+        faces: true,
+        gaps: true,
+        tolerance: 0.01,
+    }));
+    let healed = Model::new(doc);
+    ok(&healed);
+    let (after, solids) = volume(&healed);
+    close(after, before, 1e-6);
+    assert_eq!(solids, 1);
+}
+
+#[test]
 fn statistics_time_every_feature_and_compare_spots_changes() {
     let (m, _) = block();
     let s = evaluate::statistics(&m);
