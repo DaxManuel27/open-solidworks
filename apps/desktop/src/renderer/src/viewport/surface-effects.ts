@@ -148,9 +148,15 @@ export class SurfaceEffects {
     camera.layers.set(SURFACE_LAYER)
     const sphere = bounds.getBoundingSphere(new THREE.Sphere())
     const ahead = new THREE.Vector3(0, 0, -1).applyQuaternion(view.quaternion)
-    const depth = sphere.center.clone().sub(view.position).dot(ahead)
     // Room for components on the move.
     const reach = Math.max(sphere.radius * 2, 1e-3)
+    let depth = sphere.center.clone().sub(view.position).dot(ahead)
+    if (camera === this.orthographic) {
+      // The occlusion takes the way to the eye for the view direction, which
+      // for a view without perspective is right from far away.
+      camera.position.addScaledVector(ahead, depth - reach * 50)
+      depth = reach * 50
+    }
     camera.far = depth + reach
     camera.near = camera === this.lens ? Math.max(depth - reach, view.near) : depth - reach
     camera.updateProjectionMatrix()
@@ -183,13 +189,14 @@ export class SurfaceEffects {
     const camera = this.measure(view, bounds, 1)
     const { width, height, texture, depthTexture } = this.target
     if (!this.occlusion) {
-      this.occlusion = new GTAOPass(this.scene, camera, width, height, {
-        depthTexture: depthTexture!,
-        normalTexture: texture,
-      })
+      this.occlusion = new GTAOPass(this.scene, camera, width, height)
       this.occlusion.output = -1 // Only worked out: laid over the picture here.
-      // The pass resizes and frees one of these, also when it is given textures.
-      Object.assign(this.occlusion, { normalRenderTarget: this.target })
+      // It reads and resizes this target even when it is given the textures,
+      // so it gets ours in place of the one it made.
+      const own = this.occlusion as GTAOPass & { normalRenderTarget: THREE.WebGLRenderTarget }
+      own.normalRenderTarget.dispose()
+      own.normalRenderTarget = this.target
+      own.setGBuffer(depthTexture!, texture)
     }
     const pass = this.occlusion
     if (pass.width !== width || pass.height !== height) pass.setSize(width, height)
@@ -228,6 +235,7 @@ export class SurfaceEffects {
   }
 
   dispose(): void {
+    this.occlusion?.gtaoMaterial.dispose()
     this.occlusion?.dispose()
     this.target.depthTexture?.dispose()
     this.target.dispose()

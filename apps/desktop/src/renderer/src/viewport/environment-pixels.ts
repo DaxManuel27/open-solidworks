@@ -124,9 +124,9 @@ function studio(d: Rgb): Rgb {
 }
 
 const softPanels = placed([
-  { at: [0, 6, 0.01], size: [9, 9], light: 2.2 },
-  { at: [-8, 1.5, 1], size: [8, 7], light: 1.3 },
-  { at: [8, 1.5, 1], size: [8, 7], light: 1.3 },
+  { at: [0, 6, 0.01], size: [9, 9], light: 1.6 },
+  { at: [-8, 1.5, 1], size: [8, 7], light: 1.1 },
+  { at: [8, 1.5, 1], size: [8, 7], light: 1.1 },
 ])
 function softBox(d: Rgb): Rgb {
   const wall = mix(0.5, 0.8, step(-1, 1, d[1]))
