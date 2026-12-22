@@ -70,7 +70,11 @@ const KEYS: Record<string, [keyof Omit<WalkInput, 'fast'>, number]> = {
 let end: (() => void) | null = null
 let record: ((on: boolean) => void) | null = null
 
-/** Stop walking or playing. The view stays where it is; Previous View goes back. */
+/**
+ * Stop walking or playing. The view stays where it is; Previous View goes back.
+ * It keeps the walk's lens until it goes to another view, which brings back
+ * the projection from before, so the walk's rig stays on the view.
+ */
 export function stopWalk(): void {
   end?.()
 }
@@ -228,7 +232,6 @@ export function startWalk(from?: CameraPose): void {
     }
   })
 
-  // Once ended, letting go of the view must not end it again.
   end = () => {
     end = null
     stopFrames()
@@ -240,13 +243,12 @@ export function startWalk(from?: CameraPose): void {
     setRecording(false)
     record = null
     useWalk.setState(IDLE)
-    view.release()
   }
   record = setRecording
   useWalk.setState({ ...IDLE, mode: 'walking', speed: engine.size / 6 })
   // The whole walk is one step of the history.
   view.beginGesture()
-  view.hold({ mayMove: () => false, released: stopWalk })
+  view.hold({ mayMove: () => !end, released: stopWalk }, view.currentProjection)
   show()
   canvas.focus({ preventScroll: true })
 }
@@ -256,6 +258,7 @@ export function playWalk(name: string, keys: PoseKey[]): void {
   stopWalk()
   const view = activeEngine()?.viewCamera
   if (!view || keys.length < 2) return
+  view.release()
   const length = walkLength(keys)
   let time = 0
   const onKey = (e: KeyboardEvent) => {
@@ -276,15 +279,16 @@ export function playWalk(name: string, keys: PoseKey[]): void {
     stopFrames()
     window.removeEventListener('keydown', onKey, true)
     useWalk.setState(IDLE)
-    view.release()
   }
   useWalk.setState({ ...IDLE, mode: 'playing', name, length })
-  view.release()
   view.beginGesture()
-  view.hold({
-    // Taking over by hand ends the playback.
-    mayMove: () => (stopWalk(), true),
-    released: stopWalk,
-  })
+  view.hold(
+    {
+      // Taking over by hand ends the playback.
+      mayMove: () => (stopWalk(), true),
+      released: stopWalk,
+    },
+    view.currentProjection,
+  )
   view.showPose(poseAt(keys, 0))
 }

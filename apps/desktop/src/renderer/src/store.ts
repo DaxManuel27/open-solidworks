@@ -832,7 +832,7 @@ export const useStore = create<State & Actions>((set, get) => ({
     ++previewSequence
     const editing = get().panel?.editing
     set({ panel: null, previewScene: null, previewError: null, highlights: [], pickTarget: null })
-    if (!get().drawing) await call('feature.preview', { feature: null })
+    if (!get().drawing && !get().assembly) await call('feature.preview', { feature: null })
     if (editing !== undefined && !get().drawing) await get().run('edit.end')
   },
 

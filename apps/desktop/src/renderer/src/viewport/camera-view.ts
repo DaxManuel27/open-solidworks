@@ -32,8 +32,10 @@ let session: Session | null = null
 /** A button is held, so a drag may not be over. */
 let pressed = false
 window.addEventListener('pointerdown', () => (pressed = true), true)
-for (const end of ['pointerup', 'pointercancel', 'blur'])
+for (const end of ['pointerup', 'pointercancel'])
   window.addEventListener(end, () => (pressed = false), true)
+// Not capturing: that would hear every element losing the focus, as a press makes one do.
+window.addEventListener('blur', () => (pressed = false))
 
 const cameras = () => documentDisplay(useStore.getState())?.cameras ?? []
 const cameraOf = (id: number) => cameras().find((c) => c.id === id)

@@ -303,7 +303,9 @@ export async function viewTools(context) {
   nearVec(path.keys[0].pose.position, start.position, 1e-6, 'it starts at the start')
   nearVec(path.keys.at(-1).pose.position, stop.position, 1e-6, 'and ends at the end')
 
-  await view('front')
+  assert.ok((await pose()).fov, 'the view stays as the walk left it')
+  p = await view('front')
+  assert.equal(p.fov, undefined, 'another view is in the projection from before')
   await click(`Play ${path.name}`)
   await wait(async () => {
     const z = (await nav('v.pose().position'))[2]

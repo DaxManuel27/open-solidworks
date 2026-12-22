@@ -45,7 +45,7 @@
   flex: 0 0 auto;
   width: 64px;
   height: 40px;
-  object-fit: cover;
+  object-fit: contain;
   border: 1px solid var(--line);
   border-radius: 2px;
   background: linear-gradient(var(--viewport-top), var(--viewport-bottom));

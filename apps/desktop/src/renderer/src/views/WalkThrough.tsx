@@ -105,7 +105,12 @@ export function WalkBar() {
       ) : (
         <>
           <span>Walking, {formatLength(speed, units)}/s</span>
-          <button className={recording ? 'recording' : ''} onClick={toggleRecording} title="R">
+          <button
+            className={recording ? 'recording' : ''}
+            aria-label={recording ? 'Stop Recording' : 'Record'}
+            title="R"
+            onClick={toggleRecording}
+          >
             {recording ? `■ Stop Recording, ${seconds(time)}` : '● Record'}
           </button>
         </>
