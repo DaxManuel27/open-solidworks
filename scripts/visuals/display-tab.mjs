@@ -8,8 +8,8 @@ import { near, nearVec, viewportKit } from './kit.mjs'
 const quoted = JSON.stringify
 
 /** Ways to use the tab as a person does. */
-function hands({ js, wait }, kit) {
-  const { frame, nav, onScreen, store } = kit
+function hands({ call, js, wait }, kit) {
+  const { frame, input, nav, onScreen, store } = kit
   const labelled = (label) =>
     `[...document.querySelectorAll('.sidebar [aria-label]')].find(e => e.getAttribute('aria-label') === ${quoted(label)})`
   /** Type into or choose in a field, as React hears it. */
@@ -79,11 +79,50 @@ function hands({ js, wait }, kit) {
     ).catch(async (e) => {
       throw new Error(`${e.message}, but ${(await rows(section)).join(', ')}`)
     })
-  /** Double-click the row called `name`, the `nth` of them. */
-  const open = (name, nth = 0) =>
-    js(
-      `[...document.querySelectorAll('.display-tree .tree-item')].filter(e => e.querySelector('.name')?.textContent === ${quoted(name)})[${nth}].dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))`,
+  /** The middle of what `find` finds, scrolled into view. */
+  const middleOf = (find) =>
+    js(`(() => {
+      const e = ${find}
+      e.scrollIntoView({ block: 'nearest' })
+      const r = e.getBoundingClientRect()
+      return [r.left + r.width / 2, r.top + r.height / 2]
+    })()`)
+  const press = (x, y, clickCount) => {
+    for (const type of ['mouseDown', 'mouseUp']) input(type, x, y, { button: 'left', clickCount })
+  }
+  /** Double-click with the mouse, which clicks a row twice before its editor opens. */
+  const openRow = async (find) => {
+    const [x, y] = await middleOf(find)
+    input('mouseMove', x, y)
+    press(x, y, 1)
+    press(x, y, 2)
+    await wait(() => js(`!!document.querySelector('.panel')`), 'the editor opens')
+    // The core answers in order, so what the clicks asked for is back after this.
+    await call('doc.info')
+    await frame()
+    assert.equal(await store('s.highlights.length'), 0, 'no marks cover what is edited')
+  }
+  const rowNamed = (name) =>
+    `[...document.querySelectorAll('.display-tree .tree-item')].find(e => e.querySelector('.name')?.textContent === ${quoted(name)})?.querySelector('.name')`
+  const open = (name) => openRow(rowNamed(name))
+  const openDecal = () => openRow(`document.querySelector('[data-decal] .name')`)
+  /** Click a row once, and wait for it to be the selected one. */
+  const select = async (name) => {
+    const [x, y] = await middleOf(rowNamed(name))
+    input('mouseMove', x, y)
+    press(x, y, 1)
+    await wait(
+      () => js(`${rowNamed(name)}.closest('.tree-item').classList.contains('selected')`),
+      `${name} selected`,
     )
+  }
+  const pressDelete = async () => {
+    await js(
+      `document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true })), void 0`,
+    )
+    await call('doc.info')
+    await frame()
+  }
   const panel = (title) =>
     wait(
       () => js(`document.querySelector('.panel-title')?.textContent === ${quoted(title)}`),
@@ -132,7 +171,10 @@ function hands({ js, wait }, kit) {
     offered,
     ok,
     open,
+    openDecal,
     panel,
+    pressDelete,
+    select,
     thumbnail,
     thumbnails,
   }
@@ -311,15 +353,25 @@ export async function displayTab(context) {
   await applied('Matte White Plastic')
   await view('front')
   await ui.hasRows('appearances', ['Matte White Plastic', `Face of ${names[0]}`])
-  await ui.open('Matte White Plastic')
-  await ui.panel('Appearance')
-  openAs(file)
-  await click('Import Image')
-  await wait(
-    () =>
-      js(`!!document.querySelector('.sidebar select[aria-label=Image]')?.value.startsWith('s:')`),
-    'the imported image',
-  )
+  const importImage = async () => {
+    await ui.open('Matte White Plastic')
+    await ui.panel('Appearance')
+    openAs(file)
+    await click('Import Image')
+    await wait(
+      () =>
+        js(`!!document.querySelector('.sidebar select[aria-label=Image]')?.value.startsWith('s:')`),
+      'the imported image',
+    )
+  }
+  // Cancel takes the image out of the document again, and nothing else.
+  const stored = () => store('s.snapshot.appearances.textures.length')
+  await importImage()
+  assert.equal(await stored(), 1, 'an image in the document')
+  await ui.cancel()
+  await wait(async () => (await stored()) === 0, 'the image is taken back')
+  await ui.hasRows('appearances', ['Matte White Plastic', `Face of ${names[0]}`])
+  await importImage()
   await ui.number('Mapping', 'projection')
   await click('Place on Face')
   await clickAt(...(await onScreen(at.top)))
@@ -381,14 +433,26 @@ export async function displayTab(context) {
   // Wrapped round the cylinder, facing the viewer.
   await view('right')
   const round = (a, z) => [100 + 15 * Math.cos(a), 20 + 15 * Math.sin(a), z]
-  await js(
-    `document.querySelector('[data-decal]').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))`,
-  )
+  const chips = () => js(`document.querySelectorAll('.refbox .chip').length`)
+  await ui.openDecal()
+  await ui.panel('Decal')
+  // Putting it on another face adds that face, or it would show nowhere there.
+  await click('Place on Face')
+  await clickAt(...(await onScreen(round(0, 10))))
+  await wait(async () => (await chips()) === 2, 'the face it was put on')
+  await leave(kit)
+  // Still turned half way, so blue is where green goes below.
+  await wait(async () => (await color(round(-0.25, 10)))[2] > 90, 'the decal on that face')
+  isColor('blue', await color(round(-0.25, 10)), 'the decal on that face')
+  await shot('display-decal-placed')
+  await ui.cancel()
+  assert.equal(await store('s.snapshot.appearances.decals[0].faces.length'), 1, 'cancelled')
+  await ui.openDecal()
   await ui.panel('Decal')
   await js(`document.querySelector('.refbox').click()`)
   await frame()
   await clickAt(...(await onScreen(round(0, 10))))
-  await wait(() => js(`document.querySelectorAll('.refbox .chip').length === 2`), 'a second face')
+  await wait(async () => (await chips()) === 2, 'a second face')
   await click('Place on Face')
   await clickAt(...(await onScreen(round(0, 10))))
   await wait(() => js(`!document.querySelector('.panel-body button.active')`), 'placed')
@@ -452,6 +516,18 @@ export async function displayTab(context) {
   await ui.hasRows('decals', ['Decal 1'])
   await wait(() => store('s.highlights.length === 0'), 'nothing is marked')
 
+  // Nor does it take a row that was left for something in the model.
+  await store(
+    `s.editDisplay('appearance.assign', { targets: [{ type: 'part' }], library: 'Gold' }).then(() => true)`,
+  )
+  await ui.hasRows('appearances', ['Gold', 'Whole part'])
+  await ui.select('Gold')
+  await pick(round(0, 10))
+  assert.equal(await js(`!!document.querySelector('.display-tree .selected')`), false, 'no row')
+  await ui.pressDelete()
+  await ui.hasRows('appearances', ['Gold', 'Whole part'])
+  await store(`(s.clearSelection(), true)`)
+
   // Search looks through every category.
   await ui.fill('Search appearances', 'glass')
   const found = await js(
@@ -468,7 +544,7 @@ export async function displayTabAssembly(context) {
   const { js, call, click, temp, wait } = context
   console.log('Visuals smoke: the Display tab of an assembly')
   const kit = await viewportKit(context)
-  const { frame, noErrors, shot, store, view } = kit
+  const { clickAt, frame, noErrors, onScreen, shot, store, view } = kit
   const { color } = eyes(kit)
   const ui = hands(context, kit)
   await store(`s.newDoc().then(() => true)`)
@@ -532,8 +608,25 @@ export async function displayTabAssembly(context) {
     `s.assembly.components.find((c) => c.key[0] === ${quoted(third[0])}).name`,
   )
   await ui.hasRows('appearances', ['Red Plastic', places[1], last, 'Green Plastic', places[0]])
+  // Delete doesn't take a row that was left for another component.
+  await ui.select(last)
+  assert.deepEqual(await store('s.asmComponents'), [third], 'the row marks its component')
+  await clickAt(...(await onScreen(top(0))))
+  await wait(() => store(`s.asmSelection.length === 1`), 'another component')
+  const kept = await store('s.snapshot.revision')
+  await ui.pressDelete()
+  assert.equal(await store('s.snapshot.revision'), kept, 'nothing is deleted')
+  await store(`(s.selectComponents([]), true)`)
+  await leave(kit)
+
   await ui.open(last)
   await ui.panel('Appearance')
+  // Nothing in the model can be selected over the look.
+  await clickAt(...(await onScreen(top(200))))
+  await call('doc.info')
+  await frame()
+  assert.deepEqual(await store('[s.asmComponents, s.asmSelection]'), [[], []], 'calm')
+  await leave(kit)
   await ui.fill('Color', '#0820d0')
   await wait(async () => (await color(top(200)))[2] > 100, 'the edit on the component')
   isColor('blue', await color(top(200)), 'the edited component')

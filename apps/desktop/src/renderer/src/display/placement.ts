@@ -15,26 +15,45 @@ function across(v: THREE.Vector3, axis: THREE.Vector3): THREE.Vector3 | null {
   return rest.length() > 1e-6 ? rest.normalize() : null
 }
 
+export interface Placed {
+  mapping: TextureMapping
+  /** The image is on the inside of a round face, such as a hole. */
+  inside: boolean
+}
+
+/** Whether a mapping made earlier seems to be in a hole: round, and mirrored as placing does there. */
+export const startsInside = (m: TextureMapping): boolean =>
+  !!m.mirror_u && (m.kind === 'cylindrical' || m.kind === 'spherical')
+
 /**
  * The mapping centred on a face and turned to it: around it when it is round,
  * unless `keep` holds the kind. Size, turn and offset stay. `eye` points from
  * the model to the viewer; the middle of a full cylinder's image goes there.
+ * Inside a hole the image is seen from the other side, so going in or out of
+ * one (`wasInside` tells where it was) mirrors it, over any mirroring of the
+ * user's own.
  */
 export function placeOnFace(
   t: Topology,
   face: number,
   mapping: TextureMapping,
   eye: THREE.Vector3,
+  wasInside: boolean,
   keep?: MappingKind,
-): TextureMapping | null {
+): Placed | null {
   const frame = faceFrame(t, face)
   if (!frame) return null
-  const flat = (normal: THREE.Vector3, at: THREE.Vector3): TextureMapping => ({
-    ...mapping,
-    kind: keep ?? 'projection',
-    origin: vec(at),
-    axis: vec(normal),
-    up: vec(upright(normal)),
+  const seen = (inside: boolean) => (inside === wasInside ? mapping.mirror_u : !mapping.mirror_u)
+  const flat = (normal: THREE.Vector3, at: THREE.Vector3): Placed => ({
+    mapping: {
+      ...mapping,
+      kind: keep ?? 'projection',
+      origin: vec(at),
+      axis: vec(normal),
+      up: vec(upright(normal)),
+      mirror_u: seen(false),
+    },
+    inside: false,
   })
   const position = t.geometry.getAttribute('position')
   const normals = t.geometry.getAttribute('normal')
@@ -88,13 +107,16 @@ export function placeOnFace(
   const origin = ball
     ? middle
     : middle.clone().addScaledVector(axis, frame.center.clone().sub(middle).dot(axis))
+  const inside = radius < 0
   return {
-    ...mapping,
-    kind: ball ? 'spherical' : 'cylindrical',
-    origin: vec(origin),
-    axis: vec(axis),
-    up: vec(out),
-    // Inside a hole the image is seen from the other side.
-    mirror_u: radius < 0,
+    mapping: {
+      ...mapping,
+      kind: ball ? 'spherical' : 'cylindrical',
+      origin: vec(origin),
+      axis: vec(axis),
+      up: vec(out),
+      mirror_u: seen(inside),
+    },
+    inside,
   }
 }

@@ -1,10 +1,10 @@
-// The maths of cameras, the redefined front view and walk-throughs, which
-// needs no window.
+// The maths of cameras, the redefined front view, walk-throughs and placing
+// images on faces, which needs no window.
 import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import ts from 'typescript'
 
@@ -16,16 +16,16 @@ process.on('exit', () => rmSync(built, { recursive: true, force: true }))
 const three = pathToFileURL(
   createRequire(join(desktop, 'package.json')).resolve('three').replace(/cjs$/, 'module.js'),
 ).href
-/** Compile a module and the ones beside it that it imports. */
+/** Compile a module and the ones it imports. */
 const compile = (name) => {
   const { outputText } = ts.transpileModule(readFileSync(join(viewport, `${name}.ts`), 'utf8'), {
     compilerOptions: { target: ts.ScriptTarget.ES2023, module: ts.ModuleKind.ESNext },
   })
   const linked = outputText.replace(/from '([^']+)'/g, (_, from) => {
-    const url = from === 'three' ? three : compile(from.slice(2))
+    const url = from === 'three' ? three : compile(join(dirname(name), from))
     return `from ${JSON.stringify(url)}`
   })
-  const file = join(built, `${name}.mjs`)
+  const file = join(built, `${basename(name)}.mjs`)
   writeFileSync(file, linked)
   return pathToFileURL(file).href
 }
@@ -56,6 +56,53 @@ const lens = m.withLens(flat, 0.5, [3, 4, 10])
 near(lens.target, [0, 0, 10], 1e-12, 'the target is at the depth asked for')
 near(2 * (lens.position[2] - 10) * Math.tan(0.25), 40, 1e-9, 'and as tall as it was')
 assert.equal(m.withLens(pose, 1), pose, 'a perspective pose stays')
+
+// ---- Placing an image on a face ----
+
+const { placeOnFace, startsInside } = await import(compile('../display/placement'))
+{
+  // A quarter of a cylinder of radius 5 about Z, seen from outside or in, and a flat face.
+  const strip = (normal) => {
+    const at = [0, 1, 2, 3].flatMap((i) => [0, 10].map((z) => [(i * Math.PI) / 6, z]))
+    const points = at.map(([a, z]) => [5 * Math.cos(a), 5 * Math.sin(a), z])
+    const cells = [0, 1, 2].flatMap((i) => {
+      const k = 2 * i
+      return [k, k + 2, k + 3, k, k + 3, k + 1]
+    })
+    const geometry = new THREE.BufferGeometry()
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(points.flat(), 3))
+    const normals = at.flatMap(([a]) => normal(a))
+    geometry.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3))
+    geometry.setIndex(cells)
+    return { geometry, faceRanges: new Uint32Array([0, 6]), faceCount: 1 }
+  }
+  const outside = strip((a) => [Math.cos(a), Math.sin(a), 0])
+  const hole = strip((a) => [-Math.cos(a), -Math.sin(a), 0])
+  const flat = strip(() => [0, 0, 1])
+  const eye = new THREE.Vector3(1, 0, 0)
+  const walk = (mapping, faces) => {
+    let at = { mapping, inside: startsInside(mapping) }
+    return faces.map((f) => {
+      at = placeOnFace(f, 0, at.mapping, eye, at.inside)
+      return [at.mapping.kind, !!at.mapping.mirror_u]
+    })
+  }
+  const route = [flat, hole, hole, flat, outside]
+  const kinds = ['projection', 'cylindrical', 'cylindrical', 'projection', 'cylindrical']
+  const mirrored = [false, true, true, false, false]
+  assert.deepEqual(
+    walk({ size: [10, 10] }, route),
+    kinds.map((k, i) => [k, mirrored[i]]),
+    'mirrored in a hole only',
+  )
+  assert.deepEqual(
+    walk({ size: [10, 10], mirror_u: true }, route),
+    kinds.map((k, i) => [k, !mirrored[i]]),
+    "the user's own mirror is kept",
+  )
+  // Opened again later, with only the mapping to go by.
+  assert.deepEqual(walk({ kind: 'cylindrical', mirror_u: true }, [flat]), [['projection', false]])
+}
 
 // ---- The redefined front ----
 

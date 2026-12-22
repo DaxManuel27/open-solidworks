@@ -8,7 +8,9 @@ import { type PickKind, useStore } from '../store'
 import { MappingFields } from './MappingFields'
 import { ColorField, Slider, TextureField } from './controls'
 import { openDecal, useCalm } from './editing'
-import { locateFace, partLook, showLook } from './preview'
+import { useImports } from './imports'
+import { locateFaces } from './places'
+import { partLook, showLook } from './preview'
 
 const FACES: PickKind[] = ['face']
 const NO_TEXTURES: TextureInfo[] = []
@@ -30,6 +32,7 @@ function NewDecal() {
   )
   const close = useStore((s) => s.closePanel)
   const textures = useTextures()
+  const undoImports = useImports()
   const place = async () => {
     const s = useStore.getState()
     // Images with nothing clear in them show whole all the same.
@@ -45,7 +48,7 @@ function NewDecal() {
       title="Add Decal"
       onOk={() => void place()}
       okDisabled={!image || !faces.length}
-      onCancel={() => void close()}
+      onCancel={() => void close().then(undoImports)}
     >
       <Section title="Decal">
         <TextureField label="Image" value={image} stored={textures} onChange={setImage} />
@@ -70,6 +73,7 @@ function EditDecal({ decal }: { decal: Decal }) {
   const [saving, setSaving] = useState(false)
   const close = useStore((s) => s.closePanel)
   const textures = useTextures()
+  const undoImports = useImports()
   const { faces, mask } = draft
   useCalm(!active)
   const set = (d: Partial<Decal>) => {
@@ -80,9 +84,7 @@ function EditDecal({ decal }: { decal: Decal }) {
 
   useEffect(() => {
     let live = true
-    void Promise.all(faces.map(locateFace)).then(
-      (found) => live && setIndices(found.filter((i) => i !== null)),
-    )
+    void locateFaces(faces).then((found) => live && setIndices(found.filter((i) => i !== null)))
     return () => {
       live = false
     }
@@ -118,7 +120,7 @@ function EditDecal({ decal }: { decal: Decal }) {
       title="Decal"
       onOk={() => void ok()}
       okDisabled={saving || !draft.name.trim() || !faces.length}
-      onCancel={() => void close()}
+      onCancel={() => void close().then(undoImports)}
     >
       <Section title="Decal">
         <label className="field">
@@ -178,6 +180,10 @@ function EditDecal({ decal }: { decal: Decal }) {
           decal
           mapping={draft.mapping}
           onChange={(mapping: TextureMapping) => set({ mapping })}
+          onPlaced={(mapping, index, face) =>
+            // A decal shows only on its faces.
+            set({ mapping, faces: indices?.includes(index) ? faces : [...faces, face] })
+          }
           placing={active === 'place'}
           onPlacing={(on) => setActive(on ? 'place' : null)}
         />

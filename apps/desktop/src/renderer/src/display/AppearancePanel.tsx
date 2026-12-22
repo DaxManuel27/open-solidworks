@@ -9,6 +9,7 @@ import { MappingFields } from './MappingFields'
 import { LiveSphere } from './Sphere'
 import { ColorField, Slider, TextureField } from './controls'
 import { appearanceEdit, useCalm } from './editing'
+import { useImports } from './imports'
 import { assign, placeLabel, useListing } from './places'
 import { appearancePreview, partLook, showLook } from './preview'
 
@@ -44,6 +45,7 @@ export function AppearancePanel() {
   useEffect(() => preview?.show(look), [preview, look])
   useEffect(() => () => showLook({}), [])
   useCalm(!placing)
+  const undoImports = useImports()
 
   if (!edit) return null
   const set = (a: Partial<Appearance>) => setLook((was) => ({ ...was, ...a }))
@@ -62,7 +64,7 @@ export function AppearancePanel() {
       title="Appearance"
       onOk={() => void ok()}
       okDisabled={saving || !look.name.trim()}
-      onCancel={() => void close()}
+      onCancel={() => void close().then(undoImports)}
     >
       <LiveSphere look={look} />
       <Section title="Appearance">

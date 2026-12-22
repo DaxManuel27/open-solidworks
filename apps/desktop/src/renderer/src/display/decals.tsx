@@ -3,6 +3,7 @@ import type { Decal } from '../protocol'
 import { useStore } from '../store'
 import { RowButton } from './appearances'
 import { openDecal } from './editing'
+import { showPlaces } from './places'
 import { selectRow, unselectRow, useDeleteKey, useTab } from './tab-state'
 
 const NO_DECALS: Decal[] = []
@@ -36,8 +37,8 @@ export function DecalRows() {
       data-decal={d.id}
       title="Double-click to edit"
       onClick={() => {
+        void showPlaces(d.faces.map((face) => ({ type: 'face', face })))
         selectRow(rowOf(d))
-        void useStore.getState().setHighlights(d.faces)
       }}
       onDoubleClick={() => openDecal(d.id)}
     >

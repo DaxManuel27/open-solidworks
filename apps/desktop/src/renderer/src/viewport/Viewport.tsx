@@ -658,6 +658,7 @@ export function Viewport() {
         hoverFrame = 0
         if (assemblyOpen()) {
           const target = useStore.getState().asmTarget
+          if (target && !target.kinds.length) return setAsmHover(null)
           const kinds = (target?.kinds.filter((k) => k !== 'component') ?? [
             'vertex',
             'edge',
@@ -744,6 +745,8 @@ export function Viewport() {
       if (assemblyOpen()) {
         const s = useStore.getState()
         const target = s.asmTarget
+        // Nothing is asked for while a look is edited.
+        if (target && !target.kinds.length) return
         const kinds = (target?.kinds.filter((k) => k !== 'component') ?? [
           'vertex',
           'edge',
