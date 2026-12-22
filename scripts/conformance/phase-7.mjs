@@ -3,8 +3,8 @@
 // its catalog row. What only the desktop can prove is listed in DESKTOP with the
 // smoke scenario that covers it.
 import { Buffer } from 'node:buffer'
-import { existsSync, readFileSync, statSync } from 'node:fs'
-import { join } from 'node:path'
+import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { join, resolve } from 'node:path'
 import {
   HINGE,
   circle,
@@ -21,7 +21,7 @@ const PI = Math.PI
 
 /**
  * Pixels and pointer work, which the core can't prove: `scenario` in
- * scripts/visuals-smoke.mjs covers it, or null when nothing does yet.
+ * scripts/visuals-smoke.mjs covers it. A row without one fails the run.
  */
 export const DESKTOP = [
   {
@@ -46,8 +46,18 @@ export const DESKTOP = [
   },
   {
     spec: '18 Appearances (colors, textures, illumination, mapping)',
-    name: 'appearances and every texture mapping in the viewport',
+    name: 'appearances on faces, features, bodies and the part, as drawn',
     scenario: 'appearances',
+  },
+  {
+    spec: '18 Appearances (colors, textures, illumination, mapping)',
+    name: 'every texture mapping',
+    scenario: 'textureMapping',
+  },
+  {
+    spec: '18 Appearances (colors, textures, illumination, mapping)',
+    name: 'dragging from the library, and the editor with its preview',
+    scenario: 'displayTab',
   },
   {
     spec: '18 Decals',
@@ -58,55 +68,79 @@ export const DESKTOP = [
   {
     spec: '18 Perspective and cameras',
     name: 'looking through a camera',
-    scenario: null,
+    scenario: 'viewTools',
   },
   {
     spec: '18 Section view (models)',
     name: 'the cut model with its caps',
-    scenario: null,
+    scenario: 'sectionView',
   },
   {
     spec: '18 Model break view',
     name: 'the model with its middle taken out',
-    scenario: null,
+    scenario: 'modelBreak',
   },
   {
     spec: '18 Viewports (two and four views)',
     name: 'two and four views side by side',
-    scenario: null,
+    scenario: 'viewports',
   },
   {
     spec: '18 Scenes and HDRI backgrounds',
     name: 'backgrounds, floor and environment lighting',
-    scenario: null,
+    scenario: 'scenes',
   },
   {
     spec: '18 Lights (ambient, directional, point, spot, sunlight)',
     name: 'each light on the model',
-    scenario: null,
+    scenario: 'scenes',
   },
   {
     spec: '18 RealView, shadows, ambient occlusion',
     name: 'realistic display',
-    scenario: null,
+    scenario: 'scenes',
   },
-  { spec: '18 Cartoon rendering', name: 'cartoon display', scenario: null },
-  { spec: '18 Walk-through', name: 'walking and replaying a path', scenario: null },
-  { spec: '18 Solar access studies', name: 'the shadows of a day', scenario: null },
+  { spec: '18 Cartoon rendering', name: 'cartoon display', scenario: 'scenes' },
+  { spec: '18 Walk-through', name: 'walking and replaying a path', scenario: 'viewTools' },
+  { spec: '18 Solar access studies', name: 'the shadows of a day', scenario: 'solarAccess' },
   {
     spec: '18 Image capture and screen recording',
-    name: 'saved images, the clipboard and recordings',
-    scenario: null,
+    name: 'saved images and the clipboard',
+    scenario: 'renderWindow',
+  },
+  {
+    spec: '18 Image capture and screen recording',
+    name: 'recordings',
+    scenario: 'recordVideo',
   },
   {
     spec: '19 Images: JPEG, PNG, TIFF, PSD, AI',
     name: 'PNG, JPEG, TIFF and BMP files of the graphics area',
-    scenario: null,
+    scenario: 'renderWindow',
   },
 ]
 
+/** A STEP file's solid with one face given edges and vertices of its own. */
+function looseFace(step) {
+  const entities = new Map([...step.matchAll(/^#(\d+) = ([^;]*);/gm)].map((m) => [m[1], m[2]]))
+  const [shell, faces] = step.match(/= CLOSED_SHELL\('',\(([^)]*)\)/)
+  const face = faces.split(',').at(-1).slice(1)
+  const renamed = (id) => `#${Number(id) + 100000}`
+  const copies = new Map()
+  const copy = (id) => {
+    if (copies.has(id)) return
+    const body = entities.get(id)
+    copies.set(id, `${renamed(id)} = ${body.replace(/#(\d+)/g, (_, i) => renamed(i))};`)
+    for (const [, i] of body.matchAll(/#(\d+)/g)) copy(i)
+  }
+  copy(face)
+  return step
+    .replace(shell, shell.replace(new RegExp(`#${face}\\b`), renamed(face)))
+    .replace(/ENDSEC;\s*END-ISO/, (end) => `${[...copies.values()].join('\n')}\n${end}`)
+}
+
 export function phase7Checks(kit) {
-  const { check, call, fails, expect, near, tmp, topology, face, edge, facing } = kit
+  const { check, call, fails, skip, expect, near, tmp, topology, face, edge, facing } = kit
   const front = { type: 'front_plane' }
   const right = { type: 'right_plane' }
   /** A 40 × 20 × 10 block on the front plane; returns the extrude's ID. */
@@ -306,12 +340,17 @@ export function phase7Checks(kit) {
       const own = (await call('asm.info')).pmi.annotations.find((a) => a.id === created)
       near(own.nominal, 1, 1e-6, 'the play')
       await call('asm.apply_pair_tolerances', { fit: 'clearance' })
-      await call('doc.open', { path: pair.pin_file })
-      const pin = (await call('pmi.state')).annotations
-      expect(
-        pin.some((a) => a.text.join().includes('g6')),
-        `pin ${JSON.stringify(pin.map((a) => a.text))}`,
-      )
+      for (const [path, grade] of [
+        [pair.pin_file, 'g6'],
+        [pair.hole_file, 'H7'],
+      ]) {
+        await call('doc.open', { path })
+        const texts = (await call('pmi.state')).annotations.map((a) => a.text.join())
+        expect(
+          texts.some((t) => t.includes(grade)),
+          `${grade} in ${path}: ${texts.join(' | ')}`,
+        )
+      }
     },
   )
 
@@ -525,20 +564,54 @@ export function phase7Checks(kit) {
 
   check(
     '17 Import diagnostics',
-    'an open import is found, healing leaves it whole or says what remains',
+    'an open import is found and stays open; one whose faces share no edges heals to a solid',
     async () => {
       const path = join(tmp, 'c17-import.step')
+      const heal = async () => {
+        const snap = await call('feature.add', { feature: { type: 'heal', tolerance: 0.01 } })
+        expect(!snap.features.at(-1).error, snap.features.at(-1).error)
+        return call('doc.check', {})
+      }
       await block()
       await call('export', { path })
+      const top = await face(facing([0, 0, 1]))
+      await call('feature.add', { feature: { type: 'delete_face', faces: [top], mode: 'delete' } })
+      const open = join(tmp, 'c17-open.step')
+      await call('export', { path: open })
       await call('doc.new')
-      await call('import', { path })
-      expect((await call('doc.check', {})).ok === true, 'a sound import')
-      const snap = await call('feature.add', { feature: { type: 'heal', tolerance: 0.01 } })
-      expect(!snap.features.at(-1).error, snap.features.at(-1).error)
+      await call('import', { path: open })
+      const found = await call('doc.check', {})
+      expect(found.open_edges.length === 4, `${found.open_edges.length} open edges`)
+      expect(found.solids === 0, 'no solid')
+      const left = await heal()
+      expect(left.open_edges.length === 4, `${left.open_edges.length} open edges after healing`)
+      expect(left.solids === 0, 'a missing face is not made up')
+
+      const loose = join(tmp, 'c17-loose.step')
+      writeFileSync(loose, looseFace(readFileSync(path, 'latin1')), 'latin1')
+      await call('doc.new')
+      await call('import', { path: loose })
+      expect((await call('doc.check', {})).solids === 0, 'a loose face makes no solid')
+      const whole = await heal()
+      expect(whole.solids === 1 && whole.open_edges.length === 0, 'sewn into a solid')
       near((await call('mass_properties')).volume, 8000, 1e-6, 'healed volume')
-      expect((await call('doc.check', {})).ok === true, 'sound after healing')
     },
   )
+
+  check('17 Import diagnostics', 'healing a sound import leaves it a solid', async () => {
+    const path = join(tmp, 'c17-sound.step')
+    await block()
+    await call('export', { path })
+    await call('doc.new')
+    await call('import', { path })
+    const before = await call('doc.check', {})
+    expect(before.ok && before.solids === 1, 'a sound import')
+    const snap = await call('feature.add', { feature: { type: 'heal', tolerance: 0.01 } })
+    expect(!snap.features.at(-1).error, snap.features.at(-1).error)
+    const after = await call('doc.check', {})
+    expect(after.ok && after.solids === 1, `${after.solids} solids after healing`)
+    near((await call('mass_properties')).volume, 8000, 1e-6, 'volume')
+  })
 
   check(
     '17 Deviation analysis',
@@ -629,7 +702,7 @@ export function phase7Checks(kit) {
 
   check(
     '17 Compare documents, features, geometry, BOMs',
-    'a deeper extrusion shows as one changed feature and its extra volume',
+    'two parts: one changed feature, one property and the extra volume (BOMs are not compared)',
     async () => {
       const id = await block()
       const path = join(tmp, 'c17-older.ofp')
@@ -649,7 +722,7 @@ export function phase7Checks(kit) {
 
   check(
     '17 Statistics (feature, assembly, drawing)',
-    'features by type and geometry counts of a part',
+    'parts only: features by type and geometry counts',
     async () => {
       await block()
       const s = await call('doc.statistics', {})
@@ -1044,6 +1117,24 @@ export function phase7Checks(kit) {
       'none dangling',
     )
   })
+  for (const file of [
+    'nist_ctc_01_asme1_ap242-e1.stp',
+    'nist_ctc_02_asme1_ap242-e2.stp',
+    'nist_ctc_03_asme1_ap242-e2.stp',
+  ])
+    check('19 STEP (AP203, AP214, AP242)', `PMI of NIST's ${file.slice(5, 11)}`, async () => {
+      const folder = process.env.OPENFORGE_NIST_DIR
+      if (!folder) skip('needs scripts/nist/fetch.sh and OPENFORGE_NIST_DIR')
+      await call('doc.new')
+      const { pmi_import } = await call('import', { path: resolve(folder, file) })
+      expect(pmi_import.added > 10, `${pmi_import.added} annotations`)
+      expect(!pmi_import.skipped.length, `left out ${JSON.stringify(pmi_import.skipped)}`)
+      const { annotations } = await call('pmi.state')
+      expect(
+        annotations.every((a) => !a.dangling),
+        'none dangling',
+      )
+    })
   check('19 IGES', 'colours survive export and import', () => colours('c19-colours.igs'))
   check('19 PDF and 3D PDF', 'an assembly publishes as one 3D PDF with its BOM', async () => {
     await hinge(call, tmp)

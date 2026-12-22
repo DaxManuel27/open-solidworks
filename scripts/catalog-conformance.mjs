@@ -5,8 +5,8 @@
 //
 // Each check names the spec section it comes from. Exit status is nonzero when a
 // check fails; the report lists every result. Areas 16 to 18 must have a check or
-// a named desktop smoke scenario for every row of the catalog (SMOKE lines); rows
-// nothing covers yet are listed as OPEN.
+// a desktop smoke scenario for every row of the catalog. A SMOKE line only says that
+// the scenario exists: the desktop smoke runs it. SKIP lines were not checked at all.
 import { spawn } from 'node:child_process'
 import { mkdtempSync, existsSync, readFileSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -16,7 +16,9 @@ import readline from 'node:readline'
 import { DESKTOP, phase7Checks } from './conformance/phase-7.mjs'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
-const exe = join(root, 'target/debug', process.platform === 'win32' ? 'openforge.exe' : 'openforge')
+const exe =
+  process.env.OPENFORGE_CORE ??
+  join(root, 'target/debug', process.platform === 'win32' ? 'openforge.exe' : 'openforge')
 const filter = process.argv[2]?.toLowerCase()
 const tmp = mkdtempSync(join(tmpdir(), 'openforge-conformance-'))
 const PI = Math.PI
@@ -49,6 +51,11 @@ const fails = async (method, params) => {
 }
 
 class Failure extends Error {}
+class Skipped extends Error {}
+/** End a check that can't run here; it counts as neither passed nor failed. */
+const skip = (why) => {
+  throw new Skipped(why)
+}
 const expect = (ok, message) => {
   if (!ok) throw new Failure(message)
 }
@@ -3865,7 +3872,7 @@ check(
 )
 
 // 16 to 19: the rest of Phase 7
-phase7Checks({ check, call, fails, expect, near, tmp, topology, face, edge, facing })
+phase7Checks({ check, call, fails, skip, expect, near, tmp, topology, face, edge, facing })
 
 // ---- run ----
 const results = []
@@ -3879,27 +3886,26 @@ for (const c of checks) {
     results.push({
       ...c,
       ok: false,
-      error: e instanceof Failure ? e.message : `error: ${e.message}`,
+      skipped: e instanceof Skipped,
+      error: e instanceof Failure || e instanceof Skipped ? e.message : `error: ${e.message}`,
     })
   }
 }
 core.kill()
 for (const r of results)
-  console.log(`${r.ok ? 'PASS' : 'FAIL'}  ${r.spec} — ${r.name}${r.ok ? '' : `\n      ${r.error}`}`)
+  console.log(
+    `${r.ok ? 'PASS' : r.skipped ? 'SKIP' : 'FAIL'}  ${r.spec} — ${r.name}${r.ok ? '' : `\n      ${r.error}`}`,
+  )
 
 // What only the desktop can prove is left to its smoke scenarios.
 const smoke = readFileSync(join(root, 'scripts/visuals-smoke.mjs'), 'utf8')
 const scenarios = smoke.match(/const SCENARIOS = \{([^}]*)\}/)[1].match(/\w+/g)
-let failed = results.filter((r) => !r.ok).length
-const open = []
-for (const d of DESKTOP.filter(wanted)) {
-  const { spec, name, scenario } = d
-  if (!scenario) open.push(d)
-  if (!scenario) console.log(`OPEN  ${spec} — ${name}\n      no smoke scenario yet`)
-  else if (scenarios.includes(scenario)) console.log(`SMOKE ${spec} — ${name} (${scenario})`)
+let failed = results.filter((r) => !r.ok && !r.skipped).length
+for (const { spec, name, scenario } of DESKTOP.filter(wanted)) {
+  if (scenarios.includes(scenario)) console.log(`SMOKE ${spec} — ${name} (${scenario})`)
   else {
     failed++
-    console.log(`FAIL  ${spec} — ${name}\n      no smoke scenario ${scenario}`)
+    console.log(`FAIL  ${spec} — ${name}\n      no smoke scenario ${scenario ?? 'named'}`)
   }
 }
 // Every row of areas 16 to 18 has a check or a scenario.
@@ -3914,6 +3920,8 @@ for (const area of ['16', '17', '18']) {
   }
 }
 const passed = results.filter((r) => r.ok).length
-console.log(`\n${passed} of ${results.length} checks passed`)
-if (open.length) console.log(`${open.length} desktop rows still open`)
+const skipped = results.filter((r) => r.skipped).length
+console.log(
+  `\n${passed} of ${results.length} checks passed${skipped ? `, ${skipped} skipped` : ''}`,
+)
 process.exit(failed ? 1 : 0)
