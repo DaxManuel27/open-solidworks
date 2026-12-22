@@ -20,6 +20,7 @@ export async function visualsSmoke(context) {
   try {
     await navigation(context)
     await displayStyles(context)
+    await coveredLines(context)
   } finally {
     await js(`window.confirm = window.__visualsConfirm; void 0`)
   }
@@ -524,12 +525,8 @@ async function navigation(context) {
   await store(`s.newDoc().then(() => true)`)
 }
 
-async function displayStyles(context) {
-  const { js, call, click, wait, temp } = context
-  console.log('Visuals smoke: display styles, tangent edges, silhouettes, hidden types')
-  const kit = await viewportKit(context)
-  const { menu, nav, noErrors, onScreen, pose, shot, store, view } = kit
-
+/** Reading what is drawn at points of the model. */
+function inkOf({ nav }) {
   // Read the picture around model points: is there ink, and what covers them.
   const look = (points) =>
     nav(`(() => {
@@ -546,17 +543,28 @@ async function displayStyles(context) {
     })()`)
   /** How much of the line from `a` to `b` is drawn, 0 to 1, leaving out its ends. */
   const inked = async (a, b) => {
-    const n = 60
+    // Closer together than the dashes, or they could all land on ink.
+    const n = 240
     const points = Array.from({ length: n }, (_, i) =>
       a.map((x, k) => x + (b[k] - x) * (0.12 + (0.76 * i) / (n - 1))),
     )
     return (await look(points)).filter((p) => p.ink).length / n
   }
-  const all = (share, what) => assert.ok(share > 0.95, `${what} is drawn: ${share}`)
-  const none = (share, what) => assert.ok(share < 0.15, `${what} is not drawn: ${share}`)
-  const broken = (share, what) =>
-    assert.ok(share > 0.4 && share < 0.95, `${what} is broken: ${share}`)
   const covered = async (point) => (await look([point]))[0].at[3] > 250
+  return { inked, look, covered }
+}
+const all = (share, what) => assert.ok(share > 0.95, `${what} is drawn: ${share}`)
+const none = (share, what) => assert.ok(share < 0.15, `${what} is not drawn: ${share}`)
+const broken = (share, what) =>
+  assert.ok(share > 0.4 && share < 0.95, `${what} is broken: ${share}`)
+
+async function displayStyles(context) {
+  const { js, call, click, wait, temp } = context
+  console.log('Visuals smoke: display styles, tangent edges, silhouettes, hidden types')
+  const kit = await viewportKit(context)
+  const { menu, nav, noErrors, onScreen, pose, shot, store, view } = kit
+
+  const { inked, look, covered } = inkOf(kit)
   const style = async (name) => {
     await menu('Display Style', name)
     await pose()
@@ -919,6 +927,325 @@ async function displayStyles(context) {
   assert.equal(await store('s.assembly.display.style'), null, 'as before it was set')
   assert.equal(await store('s.asmScene.instances.length'), 2, 'the components stay drawn')
   await noErrors('component styles')
+  await store(`s.newDoc().then(() => true)`)
+  await pose()
+}
+
+/** Lines that something in front should cover, and picking past it. */
+async function coveredLines(context) {
+  const { call, wait, temp } = context
+  console.log('Visuals smoke: long bores, thin panels, picking through mixed styles')
+  const kit = await viewportKit(context)
+  const { frame, input, nav, noErrors, onScreen, pose, shot, store, view } = kit
+  const { inked, covered } = inkOf(kit)
+  const style = async (name) => {
+    await store(`s.editDisplay('display.options.set', { style: '${name}' }).then(() => true)`)
+    await wait(() => nav(`e.style === '${name}'`), name)
+    await frame()
+  }
+  const perspective = async (on) => {
+    await nav(`(e.setPerspective(${on}), true)`)
+    await pose()
+  }
+  /** Extrude shapes drawn on the front plane from `from` to `from + depth`. */
+  const extrude = async (ops, from, depth) => {
+    const { id } = await call('sketch.new', { plane: { type: 'front_plane' } })
+    for (const op of ops) await call('sketch.edit', { id, op })
+    await call('sketch.close')
+    await call('feature.add', {
+      feature: {
+        type: 'extrude',
+        sketch: id,
+        end1: { type: 'blind', depth },
+        start_offset: from,
+        merge: false,
+      },
+    })
+  }
+  /** The most that a colour differs from the middle one in the 9 by 9 pixels round a point. */
+  const uneven = (p) =>
+    nav(`(() => {
+      e.draw()
+      const gl = e.renderer.getContext(), r = e.renderer.getPixelRatio()
+      const s = e.toScreen(v.target.clone().set(${p.join(',')}))
+      const b = new Uint8Array(324)
+      gl.readPixels(Math.floor(s.x * r) - 4, Math.floor((e.viewSize.height - s.y) * r) - 4, 9, 9, gl.RGBA, gl.UNSIGNED_BYTE, b)
+      return Math.max(...b.map((x, i) => Math.abs(x - b[160 + (i % 4)])))
+    })()`)
+  const circle = (at, radius) => ({ op: 'add_circle', center: { at }, radius })
+  const part = async (bodies, what) => {
+    await store(`s.run('doc.new').then(() => true)`)
+    for (const [ops, from, depth] of bodies) await extrude(ops, from, depth)
+    await store(`s.run('doc.info').then(() => true)`)
+    await wait(() => store(`s.scene?.bodies.length === ${bodies.length}`), what)
+  }
+
+  // A long square bar with a round bore, and a shaft beside it.
+  await part(
+    [
+      [[{ op: 'rectangle', a: [-10, -10], b: [10, 10] }, circle([0, 0], 8)], 0, 300],
+      [[circle([0, 40], 10)], 0, 300],
+    ],
+    'a bar and a shaft',
+  )
+  for (const lens of [false, true]) {
+    const name = lens ? 'in perspective' : 'orthographic'
+    await perspective(lens)
+    await view('right')
+    const along = (y) => [
+      [0, y, 0],
+      [0, y, 300],
+    ]
+    for (const [wanted, bore] of [
+      ['hidden_lines_removed', none],
+      ['hidden_lines_visible', broken],
+    ]) {
+      await style(wanted)
+      await shot(`bore-${wanted}${lens ? '-perspective' : ''}`)
+      for (const y of [-8, 8]) bore(await inked(...along(y)), `${wanted} ${name}: the bore`)
+      all(await inked([10, 10, 0], [10, 10, 300]), `${wanted} ${name}: the bar's edge`)
+      for (const y of [30, 50]) all(await inked(...along(y)), `${wanted} ${name}: the shaft`)
+    }
+  }
+  await perspective(false)
+
+  // Close up, no part of the width of the shaft's outline is under its facets.
+  await style('hidden_lines_removed')
+  for (const [name, back] of [
+    ['square on', [1, 0, 0]],
+    ['at an angle', unit([1, 0.4, 0.7])],
+  ]) {
+    // Where the outline is: square to both the axis and the line of sight.
+    const side = unit([-back[1], back[0], 0])
+    const at = [side[0] * 10, 40 + side[1] * 10, 150]
+    const eye = at.map((x, i) => x + back[i] * 300)
+    await nav(
+      `(e.goToPose(${JSON.stringify({ position: eye, target: at, up: [0, 0, 1], height: 2 })}), true)`,
+    )
+    await pose()
+    const width = await nav(`(() => {
+      e.draw()
+      const gl = e.renderer.getContext(), r = e.renderer.getPixelRatio()
+      const c = v.target.clone().set(${at.join(',')})
+      const s = e.toScreen(c), t = e.toScreen(c.add(v.target.clone().set(0, 0, 0.01)))
+      const l = Math.hypot(t.x - s.x, t.y - s.y), n = [-(t.y - s.y) / l, (t.x - s.x) / l]
+      let ink = 0
+      for (let i = -60; i <= 60; i++) {
+        const b = new Uint8Array(4)
+        gl.readPixels(Math.round((s.x + n[0] * i / 2) * r), Math.round((e.viewSize.height - s.y - n[1] * i / 2) * r), 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, b)
+        if (b[3] > 60 && b[0] + b[1] + b[2] < 500) ink += 0.5
+      }
+      return ink
+    })()`)
+    await shot(`shaft-close-${name.replaceAll(' ', '-')}`)
+    assert.ok(width >= 1 && width <= 3, `the shaft's outline ${name} is whole: ${width} px`)
+  }
+
+  // A seam is not drawn, so it is picked only for panels that ask for edges.
+  const seam = await nav(`(() => {
+    const t = e.topology()
+    for (let i = 0; i + 1 < t.edgeRanges.length; i++) {
+      const p = [...t.edgePoints.slice(3 * t.edgeRanges[i], 3 * t.edgeRanges[i] + 3)]
+      if (t.edgeFlags[i] === 2 && p[1] > 25) return { index: i, p }
+    }
+  })()`)
+  assert.ok(seam, 'the shaft has a seam')
+  const out = unit([seam.p[0], seam.p[1] - 40, 0])
+  const mid = [seam.p[0], seam.p[1], 150]
+  await nav(
+    `(e.goToPose(${JSON.stringify({ position: mid.map((x, i) => x + out[i] * 300), target: mid, up: [0, 0, 1], height: 40 })}), true)`,
+  )
+  await pose()
+  const onSeam = (await onScreen(mid)).join(',')
+  assert.equal((await nav(`e.pick(${onSeam}, ['edge', 'face'])`))?.kind, 'face', 'the face there')
+  assert.deepEqual(
+    await nav(`e.pick(${onSeam}, ['edge', 'face'], true)`),
+    { kind: 'edge', index: seam.index },
+    'the seam, when asked for',
+  )
+
+  // A thin panel hides what is fixed to its back, however small it is drawn.
+  await part(
+    [
+      [[{ op: 'rectangle', a: [0, 0], b: [1500, 1000] }], 0, 1.5],
+      [[{ op: 'rectangle', a: [300, 300], b: [1200, 700] }], -40, 40],
+    ],
+    'a panel with a rib',
+  )
+  const rib = [
+    [300, 300, 0],
+    [1200, 300, 0],
+  ]
+  const rim = [
+    [0, 0, 1.5],
+    [1500, 0, 1.5],
+  ]
+  for (const lens of [false, true]) {
+    await perspective(lens)
+    for (const wanted of ['shaded_with_edges', 'hidden_lines_removed'])
+      for (const out of [1, 8]) {
+        await style(wanted)
+        await view('front')
+        await nav(`(v.zoom(${out}, v.target.clone()), true)`)
+        await pose()
+        const what = `${wanted}, ${(await nav('v.pixel')).toFixed(1)} mm a pixel, perspective ${lens}`
+        await shot(`panel-${wanted}-${out}${lens ? '-perspective' : ''}`)
+        none(await inked(...rib), `the rib behind the panel: ${what}`)
+        assert.ok((await uneven([300, 300, 0])) < 12, `nor its edges seen end-on: ${what}`)
+        all(await inked(...rim), `the panel's own edge: ${what}`)
+        await view('back')
+        await nav(`(v.zoom(${out}, v.target.clone()), true)`)
+        await pose()
+        all(await inked([300, 300, -40], [1200, 300, -40]), `the rib from behind: ${what}`)
+      }
+  }
+  await perspective(false)
+  await noErrors('covered lines')
+
+  // A small block inside a big one, each in its own style: as bodies, then
+  // as components. What is drawn is what can be picked.
+  const box = (a, b) => [{ op: 'rectangle', a: [a, a], b: [b, b] }]
+  const [outer, inner] = [
+    [box(0, 100), 0, 100],
+    [box(30, 70), 30, 40],
+  ]
+  const cases = [
+    // Outer and inner style; what is picked on the inner block's front edge,
+    // its rear edge, its face, and the outer block's rear edge.
+    ['shaded_with_edges', 'wireframe', 'outer', 'outer', 'outer', 'outer'],
+    ['shaded_with_edges', 'hidden_lines_visible', 'outer', 'outer', 'outer', 'outer'],
+    ['hidden_lines_removed', 'wireframe', 'outer', 'outer', 'outer', 'outer'],
+    ['hidden_lines_visible', 'shaded_with_edges', 'outer', 'outer', 'outer', 'outer edge'],
+    ['wireframe', 'shaded_with_edges', 'inner edge', 'inner', 'inner', 'outer edge'],
+    ['wireframe', 'hidden_lines_visible', 'inner edge', 'inner edge', 'inner', 'outer edge'],
+  ]
+  const check = async (pickAt, setStyles) => {
+    for (const [outside, inside, ...expected] of cases) {
+      await setStyles(outside, inside)
+      await frame()
+      const points = [
+        [50, 70, 70],
+        [50, 30, 30],
+        [50, 50, 70],
+        [50, 0, 0],
+      ]
+      for (const [i, p] of points.entries())
+        assert.equal(
+          await pickAt(p),
+          expected[i],
+          `${inside} inside ${outside}: ${['front edge', 'rear edge', 'face', 'outer rear edge'][i]}`,
+        )
+      assert.equal(
+        await covered([50, 50, 70]),
+        outside.startsWith('shaded') || (inside.startsWith('shaded') && outside === 'wireframe'),
+        `${inside} inside ${outside}: shading`,
+      )
+    }
+  }
+  // Slightly from above, so that front and rear edges are apart on screen.
+  const pose3 = { position: [50, 150, 550], target: [50, 50, 50], up: [0, 1, 0], height: 160 }
+  const look3 = async () => {
+    await nav(`(e.goToPose(${JSON.stringify(pose3)}), true)`)
+    await pose()
+  }
+  const answer = (pick, own) =>
+    pick && `${own ? 'inner' : 'outer'}${pick.kind === 'edge' ? ' edge' : ''}`
+
+  await part([outer, inner], 'nested bodies')
+  await look3()
+  const bodies = await store(
+    `s.scene.bodies.map((b) => ({ id: b.id, faces: b.faces, edges: b.edges }))`,
+  )
+  const small = await nav(`(() => {
+    const t = e.topology()
+    return [...t.vertices.slice(0, 3)].every((x) => x > 29 && x < 71) ? 0 : 1
+  })()`)
+  const innerBody = bodies.find((b) => b.edges.includes(0) === (small === 0))
+  const outerBody = bodies.find((b) => b !== innerBody)
+  await check(
+    async (p) => {
+      const pick = await nav(`e.pick(${(await onScreen(p)).join(',')}, ['edge', 'face'])`)
+      return answer(
+        pick,
+        innerBody[pick?.kind === 'edge' ? 'edges' : 'faces'].includes(pick?.index),
+      )
+    },
+    async (outside, inside) => {
+      for (const [body, style] of [
+        [outerBody, outside],
+        [innerBody, inside],
+      ])
+        await store(
+          `s.editDisplay('display.body_style.set', { bodies: ['${body.id}'], style: '${style}' }).then(() => true)`,
+        )
+    },
+  )
+
+  const paths = []
+  for (const [name, body] of [
+    ['outer', outer],
+    ['inner', inner],
+  ]) {
+    await part([body], name)
+    paths.push(join(temp, `visuals-${name}.ofp`))
+    await call('doc.save', { path: paths.at(-1) })
+  }
+  await store(`s.newAssembly().then(() => true)`)
+  await wait(() => store('!!s.assembly'), 'an assembly')
+  for (const path of paths)
+    await store(
+      `s.run('asm.insert', { path: ${JSON.stringify(path)}, transform: { translation: [0, 0, 0], rotation: [0, 0, 0, 1] } }).then(() => true)`,
+    )
+  await wait(() => store('s.asmScene?.instances.length === 2'), 'two components')
+  await look3()
+  const keys = await store('s.asmScene.instances.map((i) => i.key)')
+  await check(
+    async (p) => {
+      const pick = await nav(
+        `n.tools.assembly.pick(${(await onScreen(p)).join(',')}, ['edge', 'face'])`,
+      )
+      return answer(pick, pick?.component.join() === keys[1].join())
+    },
+    async (outside, inside) => {
+      for (const [i, style] of [outside, inside].entries())
+        await store(
+          `s.editDisplay('display.component_style.set', { component: ${JSON.stringify(keys[i])}, style: '${style}' }).then(() => true)`,
+        )
+    },
+  )
+  await shot('nested')
+  assert.ok(
+    await nav('[...n.tools.assembly.parts.values()].every((p) => p.passes.size === 1)'),
+    'lines of styles no longer used are freed',
+  )
+
+  // A drag the system takes away ends where it was, and no longer follows.
+  const place = () => store('s.asmPreview?.[1].transform ?? s.asmScene.instances[1].transform')
+  const alt = { button: 'left', clickCount: 1, modifiers: ['alt'] }
+  const held = { button: 'left', modifiers: ['alt', 'leftButtonDown'] }
+  const grab = await onScreen([50, 50, 70])
+  const start = await place()
+  input('mouseMove', ...grab)
+  input('mouseDown', ...grab, alt)
+  for (const x of [20, 40]) {
+    input('mouseMove', grab[0] + x, grab[1], held)
+    await frame()
+  }
+  await wait(async () => (await place())[12] > start[12] + 1, 'the inner component is dragged')
+  await nav(
+    `(e.canvas.dispatchEvent(new PointerEvent('pointercancel', { pointerId: 1, bubbles: true })), true)`,
+  )
+  await wait(() => store('s.asmPreview === null'), 'the drag ends')
+  const left = await place()
+  assert.ok(left[12] > start[12] + 1, 'it stays where it was dragged')
+  input('mouseMove', grab[0] + 90, grab[1], held)
+  await frame()
+  input('mouseUp', grab[0] + 90, grab[1], alt)
+  await frame()
+  assert.deepEqual(await place(), left, 'and lets go of the cursor')
+  await store(`s.undo().then(() => true)`)
+  nearVec(await place(), start, 1e-9, 'one step to undo')
+  await noErrors('mixed styles')
   await store(`s.newDoc().then(() => true)`)
   await pose()
 }

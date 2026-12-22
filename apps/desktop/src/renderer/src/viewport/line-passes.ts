@@ -10,6 +10,7 @@
  */
 import * as THREE from 'three'
 import { type LinePattern, TURN } from './edge-lines'
+import { LINE_MATH_GLSL } from './line-math'
 
 /** What the instances of a line geometry are. */
 export type LineKind =
@@ -56,6 +57,8 @@ const VERTEX = /* glsl */ `
 uniform vec2 viewport;
 uniform float width;
 flat varying vec3 vRun;
+flat varying float vMargin;
+varying float vAlong;
 #ifdef SEGMENT
 attribute vec3 a;
 attribute vec3 b;
@@ -78,13 +81,10 @@ attribute vec3 n2;
 vec3 toEye(vec3 p) {
   return isOrthographic ? vec3(0.0, 0.0, 1.0) : normalize(-p);
 }
-float facing(vec3 p, vec3 n) {
-  return dot(normalize(mat3(modelViewMatrix) * n), toEye(p)) - TURN;
+vec3 turned(vec3 n) {
+  return normalize(mat3(modelViewMatrix) * n);
 }
-vec3 crossing(vec3 p, float gp, vec3 q, float gq) {
-  return mix(p, q, gp / (gp - gq));
-}
-vec2 pixels(vec4 c) {
+${LINE_MATH_GLSL}vec2 pixels(vec4 c) {
   return c.xy / c.w * viewport * 0.5;
 }
 
@@ -92,17 +92,21 @@ void main() {
   // Off screen until there is a line to draw.
   gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
   vRun = vec3(0.0);
+  vMargin = -1.0;
+  vAlong = position.x;
   vec3 from = vec3(0.0);
   vec3 to = vec3(0.0);
-  float lift = 0.0;
   bool drawn = true;
 #ifdef SILHOUETTE
   vec3 q0 = (modelViewMatrix * vec4(p0, 1.0)).xyz;
   vec3 q1 = (modelViewMatrix * vec4(p1, 1.0)).xyz;
   vec3 q2 = (modelViewMatrix * vec4(p2, 1.0)).xyz;
-  float g0 = facing(q0, n0);
-  float g1 = facing(q1, n1);
-  float g2 = facing(q2, n2);
+  vec3 m0 = turned(n0);
+  vec3 m1 = turned(n1);
+  vec3 m2 = turned(n2);
+  float g0 = facing(m0, toEye(q0));
+  float g1 = facing(m1, toEye(q1));
+  float g2 = facing(m2, toEye(q2));
   bool s0 = g0 > 0.0;
   bool s1 = g1 > 0.0;
   bool s2 = g2 > 0.0;
@@ -117,30 +121,28 @@ void main() {
     from = crossing(q1, g1, q2, g2);
     to = crossing(q2, g2, q0, g0);
   }
-  // The smooth outline lies just inside the facets in front of it: raise it
-  // by as much as facets this size can stray from the true surface.
-  lift = 0.25 * max(max(distance(p0, p1) * distance(n0, n1), distance(p1, p2) * distance(n1, n2)),
-    distance(p2, p0) * distance(n2, n0));
+  if (drawn) {
+    // Out from under the next facet.
+    vec3 eye = toEye(from);
+    float raised = max(max(lift(q1 - q0, m1 - m0, eye), lift(q2 - q1, m2 - m1, eye)),
+      lift(q0 - q2, m0 - m2, eye));
+    from += eye * raised;
+    to += toEye(to) * raised;
+  }
 #else
   from = (modelViewMatrix * vec4(a, 1.0)).xyz;
   to = (modelViewMatrix * vec4(b, 1.0)).xyz;
 #endif
 #ifdef FACET
   // Creases and open edges come without a second normal and always show.
-  if (dot(nb, nb) > 0.0) drawn = facing(from, na) > 0.0 != facing(from, nb) > 0.0;
+  if (dot(nb, nb) > 0.0) drawn = facing(turned(na), toEye(from)) > 0.0 != facing(turned(nb), toEye(from)) > 0.0;
 #endif
-  if (drawn) {
-    // A pixel nearer, so that a face the line borders on never covers its width.
-    float pixel = 2.0 / (projectionMatrix[1][1] * viewport.y);
-    from += toEye(from) * (lift + pixel * (isOrthographic ? 1.0 : max(-from.z, 0.0)));
-    to += toEye(to) * (lift + pixel * (isOrthographic ? 1.0 : max(-to.z, 0.0)));
-    if (!isOrthographic) {
-      // Cut off what is behind the eye.
-      float near = projectionMatrix[3][2] / (projectionMatrix[2][2] - 1.0);
-      if (from.z > -near && to.z > -near) drawn = false;
-      else if (from.z > -near) from = mix(from, to, (from.z + near) / (from.z - to.z));
-      else if (to.z > -near) to = mix(to, from, (to.z + near) / (to.z - from.z));
-    }
+  if (drawn && !isOrthographic) {
+    // Cut off what is behind the eye.
+    float near = projectionMatrix[3][2] / (projectionMatrix[2][2] - 1.0);
+    if (from.z > -near && to.z > -near) drawn = false;
+    else if (from.z > -near) from = mix(from, to, (from.z + near) / (from.z - to.z));
+    else if (to.z > -near) to = mix(to, from, (to.z + near) / (to.z - from.z));
   }
   if (drawn) {
     vec4 cf = projectionMatrix * vec4(from, 1.0);
@@ -148,6 +150,17 @@ void main() {
     vec2 along = pixels(ct) - pixels(cf);
     float span = length(along);
     along = span > 1e-4 ? along / span : vec2(1.0, 0.0);
+    // Seen nearly end-on, a line gets nearer by so much in a pixel that the
+    // last one can come out through whatever is in front: leave out what is
+    // not well inside it, and make a dot as deep as its nearer end.
+    float pixel = 2.0 / (projectionMatrix[1][1] * viewport.y) * (isOrthographic ? 1.0 : -to.z);
+    if (abs(to.z - from.z) > pixel * span) vMargin = 0.6 / (span + 0.6 * width);
+    if (span < 1.0) {
+      float nearer = min(cf.z / cf.w, ct.z / ct.w);
+      cf.z = nearer * cf.w;
+      ct.z = nearer * ct.w;
+      vMargin = -1.0;
+    }
     vec4 mvPosition = vec4(position.x > 0.5 ? to : from, 1.0);
     #include <clipping_planes_vertex>
     gl_Position = position.x > 0.5 ? ct : cf;
@@ -170,9 +183,12 @@ const FRAGMENT = /* glsl */ `
 uniform vec3 ink;
 uniform float pixelRatio;
 flat varying vec3 vRun;
+flat varying float vMargin;
+varying float vAlong;
 void main() {
   vec4 diffuseColor = vec4(ink, 1.0);
   #include <clipping_planes_fragment>
+  if (vAlong < vMargin || vAlong > 1.0 - vMargin) discard;
 #ifdef PATTERN
   float at = mod(dot(gl_FragCoord.xy / pixelRatio, vRun.xy) - vRun.z, PERIOD);
   if (!(PATTERN)) discard;
@@ -251,6 +267,13 @@ export class LineMaterials {
         side: THREE.DoubleSide,
         depthFunc: look.hidden ? THREE.GreaterDepth : THREE.LessEqualDepth,
         depthWrite: !look.hidden,
+        // Win over the faces a line lies on, by a few steps of the depth buffer
+        // (0.2 mm in a parallel view). Those faces are set back by their slope,
+        // which clears the line's width; anything that grew with the size of a
+        // pixel would show lines through thin walls.
+        polygonOffset: true,
+        polygonOffsetFactor: 0,
+        polygonOffsetUnits: -16,
       })
       this.materials.set(key, material)
     }

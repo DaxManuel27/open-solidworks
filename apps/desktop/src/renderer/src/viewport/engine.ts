@@ -22,7 +22,14 @@ import { loadDraftingFont } from '../fonts'
 import { type Topology, entityPoints, faceFrame } from './entity-geometry'
 import { STANDARD_VIEWS, boxCorners } from './orientation'
 import { type Nearness, segmentNearness } from './segment'
-import { type TopologyStyles, bodyStyles, faceRuns, isLineStyle, seesThrough } from './edge-lines'
+import {
+  type TopologyStyles,
+  bodyStyles,
+  everDrawn,
+  faceRuns,
+  isLineStyle,
+  lineOfSight,
+} from './edge-lines'
 import { LineMaterials } from './line-passes'
 import {
   type PassGeometry,
@@ -575,7 +582,7 @@ export class Engine {
 
   setPreview(scene: Scene | null): void {
     this.disposeThreadLines(this.previewGroup)
-    this.previewGroup.traverse((o) => (o as THREE.Mesh).geometry?.dispose())
+    disposeUploaded(this.previewGroup)
     this.previewGroup.clear()
     if (scene?.body) this.uploadBody(scene.body, this.previewGroup, true, scene)
     this.previewShown = !!scene?.body
@@ -625,7 +632,7 @@ export class Engine {
   }
 
   private clearBody(): void {
-    this.bodyGroup.traverse((o) => (o as THREE.Mesh).geometry?.dispose())
+    disposeUploaded(this.bodyGroup)
     this.bodyGroup.clear()
     this.body = null
   }
@@ -975,14 +982,37 @@ export class Engine {
       )
   }
 
-  /** Nearest face hit under the cursor: face index and world point. */
+  /** The body's faces under the cursor, and what can be seen past them. */
+  private sightAt(clientX: number, clientY: number) {
+    const hits = this.body ? this.raycastFrom(clientX, clientY).intersectObject(this.body.mesh) : []
+    const faces = hits.map((h) => ({ index: this.faceOfTriangle(h.faceIndex!), point: h.point }))
+    const sight = lineOfSight(
+      faces.map((f) => ({
+        // An analysis's field is shaded whatever the style.
+        style: this.fieldShown ? 'shaded' : (this.body!.styles.face[f.index] ?? this.style),
+        depth: this.depthOf(f.point),
+      })),
+      this.depthTolerance,
+    )
+    return { face: sight.face === null ? null : faces[sight.face]!, see: sight.see }
+  }
+
+  /** How far in front of the camera a point is, mm. */
+  depthOf(p: THREE.Vector3): number {
+    return p
+      .clone()
+      .sub(this.camera.position)
+      .dot(this.camera.getWorldDirection(new THREE.Vector3()))
+  }
+
+  /** How much deeper than a face something on it may seem. */
+  get depthTolerance(): number {
+    return this.size * 2e-3 + this.pixel * 2
+  }
+
+  /** The face to pick under the cursor (drawn ones first): its index and the point. */
   hitFace(clientX: number, clientY: number): { index: number; point: THREE.Vector3 } | null {
-    if (!this.body) return null
-    this.raycaster.setFromCamera(this.ndc(clientX, clientY), this.camera)
-    const hits = this.raycaster.intersectObject(this.body.mesh)
-    const hit = hits[0]
-    if (!hit || hit.faceIndex == null) return null
-    return { index: this.faceOfTriangle(hit.faceIndex), point: hit.point }
+    return this.sightAt(clientX, clientY).face
   }
 
   /** Let navigation land on surfaces the engine doesn't draw itself. */
@@ -1047,16 +1077,15 @@ export class Engine {
     return lo
   }
 
-  /** Pick what's under the cursor, preferring vertices, then edges, then faces. */
-  pick(clientX: number, clientY: number, kinds: PickKind[]): Pick | null {
+  /**
+   * Pick what's under the cursor, preferring vertices, then edges, then
+   * faces. Edges that are never drawn, as seams, count only with `undrawn`.
+   */
+  pick(clientX: number, clientY: number, kinds: PickKind[], undrawn = false): Pick | null {
     const rect = this.canvas.getBoundingClientRect()
     const mx = clientX - rect.left
     const my = clientY - rect.top
-    const face = this.hitFace(clientX, clientY)
-    const camDir = this.camera.getWorldDirection(new THREE.Vector3())
-    const depth = (p: THREE.Vector3) => p.clone().sub(this.camera.position).dot(camDir)
-    const tol = this.size * 2e-3 + this.pixel * 2
-    const faceDepth = face ? depth(face.point) : Infinity
+    const { face, see } = this.sightAt(clientX, clientY)
     const b = this.body
     if (b && kinds.includes('vertex')) {
       let best = -1
@@ -1064,10 +1093,10 @@ export class Engine {
       for (let i = 0; i < b.vertices.length / 3; i++) {
         if (b.hidden.vertex.has(i)) continue
         const p = new THREE.Vector3(b.vertices[3 * i], b.vertices[3 * i + 1], b.vertices[3 * i + 2])
-        const behind = depth(p) > faceDepth + tol
-        if (behind && !seesThrough(b.styles.vertex[i] ?? this.style)) continue
+        const seen = see(b.styles.vertex[i] ?? this.style, this.depthOf(p))
+        if (!seen) continue
         const s = this.toScreen(p)
-        const d = Math.hypot(s.x - mx, s.y - my) + (behind ? BEHIND : 0)
+        const d = Math.hypot(s.x - mx, s.y - my) + (seen === 'through' ? BEHIND : 0)
         if (d < bestD) {
           bestD = d
           best = i
@@ -1078,8 +1107,10 @@ export class Engine {
     if (b && kinds.includes('edge')) {
       let best = -1
       let bestD = 6
+      const tangentEdges = this.display?.tangent_edges ?? 'visible'
       for (let e = 0; e + 1 < b.edgeRanges.length; e++) {
         if (b.hidden.edge.has(e)) continue
+        if (!undrawn && !everDrawn(b.edgeFlags[e] ?? 0, tangentEdges)) continue
         for (let i = b.edgeRanges[e]!; i + 1 < b.edgeRanges[e + 1]!; i++) {
           const p = new THREE.Vector3(
             b.edgePoints[3 * i],
@@ -1093,9 +1124,9 @@ export class Engine {
           )
           const near = this.nearSegment(mx, my, p, q)
           if (!near) continue
-          const behind = near.depth > faceDepth + tol
-          if (behind && !seesThrough(b.styles.edge[e] ?? this.style)) continue
-          const d = near.distance + (behind ? BEHIND : 0)
+          const seen = see(b.styles.edge[e] ?? this.style, near.depth)
+          if (!seen) continue
+          const d = near.distance + (seen === 'through' ? BEHIND : 0)
           if (d < bestD) {
             bestD = d
             best = e
@@ -1538,18 +1569,14 @@ export class Engine {
 }
 
 /** Chain lines along axes, a little longer than the faces they belong to. */
-export function axisLines(
-  axes: [Vec3, Vec3][],
-  size: number,
-  matrix = new THREE.Matrix4(),
-): THREE.LineSegments {
+export function axisLines(axes: [Vec3, Vec3][], size: number): THREE.LineSegments {
   const points = axes.flatMap(([a, b]) => {
     const [p, q] = [v3(a), v3(b)]
     const beyond = q
       .clone()
       .sub(p)
       .setLength(size * 0.05)
-    return [p.sub(beyond).applyMatrix4(matrix), q.add(beyond).applyMatrix4(matrix)]
+    return [p.sub(beyond), q.add(beyond)]
   })
   const lines = new THREE.LineSegments(
     new THREE.BufferGeometry().setFromPoints(points),
@@ -1563,6 +1590,15 @@ export function axisLines(
   lines.computeLineDistances()
   lines.renderOrder = 5
   return lines
+}
+
+/** Free what `uploadBody` made; passes share materials, bodies have their own. */
+function disposeUploaded(group: THREE.Group): void {
+  group.traverse((o) => {
+    const { geometry, material } = o as Partial<THREE.Mesh>
+    geometry?.dispose()
+    if (Array.isArray(material)) for (const m of material) m.dispose()
+  })
 }
 
 function setOpacity(o: THREE.Object3D, opacity: number): void {

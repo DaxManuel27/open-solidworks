@@ -362,6 +362,16 @@ export class Sketcher {
     await this.click(p, e)
   }
 
+  /** Let go of a press that will never be released; clicks already made stay. */
+  release(): void {
+    this.down = null
+    this.dragging = null
+    if (!this.boxStart) return
+    this.boxStart = null
+    this.rubber.clear()
+    this.engine.requestRender()
+  }
+
   async onDoubleClick(): Promise<void> {
     if (this.tool === 'line' || this.tool === 'centerline') this.cancel()
     if (this.tool === 'spline') await this.finishSpline()

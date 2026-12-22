@@ -10,7 +10,7 @@ import type { ModelDisplayStyle, ModelTangentEdges } from '../../../shared/tools
 /** `edge_flags` of a mesh: how the faces on either side of an edge meet. */
 export const SHARP = 0
 export const TANGENT = 1
-/** Where a closed face meets itself, or two pieces of one surface: never drawn. */
+/** Where a closed face meets itself smoothly: never drawn. */
 export const SEAM = 2
 
 export type LinePattern = 'solid' | 'dashed' | 'phantom'
@@ -35,9 +35,38 @@ export const STYLE_RULES: Record<ModelDisplayStyle, StyleRules> = {
 /** Drawn with lines alone, without shaded faces. */
 export const isLineStyle = (style: ModelDisplayStyle) => STYLE_RULES[style].faces !== 'shaded'
 
-/** What is behind a body in this style can be seen and picked. */
-export const seesThrough = (style: ModelDisplayStyle) =>
-  STYLE_RULES[style].faces === 'none' || STYLE_RULES[style].hiddenLines
+/** A face on the line of sight: its body's style and how deep it is. */
+export interface FaceHit {
+  style: ModelDisplayStyle
+  depth: number
+}
+
+/**
+ * What can be seen along a line of sight that meets `hits`, nearest first,
+ * by the order the passes draw in: wireframe faces cover nothing, shaded
+ * ones everything, and the rest all but dashed lines.
+ */
+export function lineOfSight(hits: FaceHit[], tolerance: number) {
+  const covers = (h: FaceHit) => STYLE_RULES[h.style].faces !== 'none'
+  const depthOf = (h: FaceHit | undefined) => (h ? h.depth + tolerance : Infinity)
+  const face = Math.max(0, hits.findIndex(covers))
+  const nearest = depthOf(hits[0])
+  const cover = depthOf(hits.find(covers))
+  const shaded = depthOf(hits.find((h) => STYLE_RULES[h.style].faces === 'shaded'))
+  return {
+    /** Which hit is the face to pick: the first that covers, or else the first. */
+    face: hits.length ? face : null,
+    /**
+     * Whether an edge or vertex this deep, of a body in `style`, is in plain
+     * `sight` or seen `through` faces; null when it is covered.
+     */
+    see(style: ModelDisplayStyle, depth: number): 'sight' | 'through' | null {
+      const rules = STYLE_RULES[style]
+      if (depth > (rules.hiddenLines ? shaded : cover)) return null
+      return depth > (rules.faces === 'none' ? nearest : cover) ? 'through' : 'sight'
+    },
+  }
+}
 
 export interface EdgeDrawing {
   /** Where nothing is in front. */
@@ -60,6 +89,10 @@ export function edgeDrawing(
     hidden: rules.hiddenLines ? 'dashed' : null,
   }
 }
+
+/** Seams, and tangent edges set to be removed, are drawn in no style. */
+export const everDrawn = (flag: number, tangentEdges: ModelTangentEdges) =>
+  edgeDrawing(flag, 'shaded_with_edges', tangentEdges).visible !== null
 
 /** A body with the faces, edges and vertices of the model it owns. */
 export interface OwnedTopology {
