@@ -100,7 +100,7 @@ async function save(video: Blob, seconds: number): Promise<void> {
   const s = useStore.getState()
   try {
     const bytes = withDuration(new Uint8Array(await video.arrayBuffer()), seconds)
-    const file = s.snapshot?.path?.split(/[\\/]/).pop() ?? 'Untitled'
+    const file = (s.assembly ?? s.snapshot)?.path?.split(/[\\/]/).pop() ?? 'Untitled'
     const path = await window.openforge.saveRecording(bytes, file.replace(/\.of[pad]$/i, ''))
     if (path) s.toast(`Saved ${path.split(/[\\/]/).pop()}`, 'info')
   } catch (e) {

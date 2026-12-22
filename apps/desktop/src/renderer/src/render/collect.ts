@@ -326,7 +326,10 @@ export async function collectJob(settings: RenderSettings): Promise<RenderJob> {
       : null
   if (!model?.objects.length) throw new Error('There is nothing to render')
   const job: RenderJob = {
-    name: (s.snapshot?.path?.split(/[\\/]/).pop() ?? 'Untitled').replace(/\.of[pad]$/i, ''),
+    name: ((s.assembly ?? s.snapshot)?.path?.split(/[\\/]/).pop() ?? 'Untitled').replace(
+      /\.of[pad]$/i,
+      '',
+    ),
     settings,
     camera: cameraOf(display, settings),
     shapes: model.shapes,
@@ -336,8 +339,6 @@ export async function collectJob(settings: RenderSettings): Promise<RenderJob> {
     lights: display.lights.filter((l) => l.render),
     backdrop: viewportBackdrop(),
     images: {},
-    toneMapping: engine.renderer.toneMapping,
-    exposure: engine.renderer.toneMappingExposure,
   }
   const shown = currentSection()
   const section = shown === undefined ? display.section : shown

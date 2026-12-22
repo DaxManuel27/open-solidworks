@@ -1,7 +1,7 @@
 /**
  * Path traces a job, a tile at a time, on a canvas the size of the picture.
  * `three-gpu-pathtracer` adds up the samples; the pass here gives them the
- * viewport's tone mapping, what is behind the model, and less noise.
+ * tone mapping of realistic display, what is behind the model, and less noise.
  */
 import * as THREE from 'three'
 import { FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js'
@@ -15,7 +15,7 @@ export interface Progress {
   state: RenderState
   /** Finished, of the job's `samples`. */
   samples: number
-  /** Seconds since the first sample started. */
+  /** Seconds of tracing, without the start-up before the first tile. */
   seconds: number
   triangles: number
   error?: string
@@ -81,7 +81,8 @@ void main() {
     if (c.a > 0.0) c.rgb /= c.a;
   }
   if (behind > 0) {
-    vec3 back = mix(bottom, top, vUv.y);
+    // Mixed as they look, not as light adds up.
+    vec3 back = decode(mix(encode(bottom), encode(top), vUv.y));
     if (behind > 1) back = decode(texture2D(picture, (vUv - 0.5) * pictureScale + 0.5).rgb);
     c = vec4(encode(mix(back, decode(c.rgb), c.a)), 1.0);
   }
@@ -117,6 +118,8 @@ export class Tracer {
       powerPreference: 'high-performance',
     })
     this.renderer.setPixelRatio(1)
+    // As the viewport's realistic display: colours stay, bright lights roll off.
+    this.renderer.toneMapping = THREE.NeutralToneMapping
     this.canvas.addEventListener('webglcontextlost', () => {
       this.lost = true
       this.run++
@@ -192,8 +195,6 @@ export class Tracer {
     if (width > largest || height > largest)
       throw new Error(`This graphics card renders at most ${largest} × ${largest} pixels`)
     this.renderer.setSize(width, height, false)
-    this.renderer.toneMapping = job.toneMapping as THREE.ToneMapping
-    this.renderer.toneMappingExposure = job.exposure
     const gl = this.renderer.getContext() as WebGL2RenderingContext
     if (gl.drawingBufferWidth !== width || gl.drawingBufferHeight !== height)
       throw new Error('The picture is too large for this graphics card')
@@ -233,12 +234,12 @@ export class Tracer {
         await pause(20)
         continue
       }
-      if (!started()) {
-        from = sampleFrom = performance.now()
-        this.report({ state: 'rendering' })
-      }
+      const first = !started()
+      if (first) this.report({ state: 'rendering' })
       await this.finished(gl)
       if (run !== this.run) return
+      // The first tile can wait long for the driver to build the shaders; that isn't tracing.
+      if (first) from = sampleFrom = performance.now()
       const now = performance.now()
       const seconds = (now - from) / 1000
       const done = Math.floor(t.samples + 1e-6)

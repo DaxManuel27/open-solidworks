@@ -14,6 +14,8 @@ import { type DecalLayer, type RenderJob, type RenderShape, imageKey } from './j
 const LIFT = 6e-4
 /** Rise of a height map from black to white, in tiles, at a bump scale of 1, as in the viewport. */
 const BUMP_RELIEF = 0.03
+/** three.js intensity of a light with intensity 1; the viewport's `scene-lights.ts` has the same. */
+const LIGHT_UNIT = 1.6
 /** The floor fades out between these radii. */
 const FLOOR = { solid: 2, end: 6 }
 
@@ -314,18 +316,19 @@ function addModel(job: RenderJob, images: Images, group: THREE.Group, radius: nu
 /** Lamps don't fade with distance, so an intensity means the same at any size. */
 function lamp(light: DisplayLight, toScene: (p: number[]) => THREE.Vector3): THREE.Light | null {
   const color = srgb(light.color)
+  const intensity = light.intensity * LIGHT_UNIT
   if (light.type === 'point' || light.type === 'spot') {
     const l =
       light.type === 'point'
-        ? new THREE.PointLight(color, light.intensity, 0, 0)
-        : new THREE.SpotLight(color, light.intensity, 0, light.angle, light.penumbra ?? 0, 0)
+        ? new THREE.PointLight(color, intensity, 0, 0)
+        : new THREE.SpotLight(color, intensity, 0, light.angle, light.penumbra ?? 0, 0)
     l.position.copy(toScene(light.position))
     if (light.type === 'spot') (l as THREE.SpotLight).target.position.copy(toScene(light.target))
     return l
   }
   // The sun may be down.
   if (light.type === 'ambient' || !light.direction) return null
-  const l = new THREE.DirectionalLight(color, light.intensity)
+  const l = new THREE.DirectionalLight(color, intensity)
   l.position.fromArray(light.direction).normalize()
   return l
 }
@@ -334,7 +337,8 @@ function lamp(light: DisplayLight, toScene: (p: number[]) => THREE.Vector3): THR
 function surroundings(source: THREE.DataTexture, strength: number, lights: DisplayLight[]) {
   const glow = new THREE.Color(0, 0, 0)
   for (const l of lights)
-    if (l.type === 'ambient') glow.add(srgb(l.color).multiplyScalar(l.intensity / Math.PI))
+    if (l.type === 'ambient')
+      glow.add(srgb(l.color).multiplyScalar((l.intensity * LIGHT_UNIT) / Math.PI))
   const add = [glow.r, glow.g, glow.b, 0]
   const from = source.image.data as ArrayLike<number>
   const half = source.type === THREE.HalfFloatType

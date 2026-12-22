@@ -63,9 +63,6 @@ export interface RenderJob {
   backdrop: { top: Vec3; bottom: Vec3 }
   /** By `imageKey`. */
   images: Record<string, RenderImage>
-  /** The viewport's, so both show the same colours. */
-  toneMapping: number
-  exposure: number
 }
 
 export type ImageUse = 'color' | 'normal' | 'bump'

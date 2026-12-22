@@ -85,6 +85,7 @@ export class SolarView {
       this.sun.shadow.normalBias = (radius * 3) / SHADOW_MAP
       this.sun.shadow.bias = -1e-4
     }
+    this.engine.renderer.shadowMap.needsUpdate = true
     this.engine.requestRender()
   }
 
@@ -94,6 +95,7 @@ export class SolarView {
     scene.environmentIntensity = this.before.intensity
     renderer.shadowMap.enabled = this.before.shadows
     renderer.shadowMap.type = this.before.type
+    renderer.shadowMap.needsUpdate = true
     for (const o of this.hidden) o.visible = true
     for (const [o, [cast, receive]] of this.shaded) {
       o.castShadow = cast

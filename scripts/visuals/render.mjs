@@ -51,16 +51,9 @@ async function rendered(state = 'done') {
   const win = find()
   const js = (code) => win.webContents.executeJavaScript(code, true)
   const progress = () => js('window.__openforgeTracer?.progress')
-  if (process.env.D8DEBUG) {
-    win.webContents.on('console-message', (e) => console.log('RW', e.message.slice(0, 1500)))
-    console.log('open', Date.now() % 1e7)
-  }
-  let last = ''
   await waitLong(
     async () => {
       const p = await progress()
-      if (process.env.D8DEBUG && JSON.stringify(p) !== last)
-        console.log(Date.now() % 1e7, (last = JSON.stringify(p)))
       if (p?.state === 'failed') throw new Error(`The render failed: ${p.error}`)
       return p?.state === state
     },
@@ -248,6 +241,49 @@ export async function renderWindow(context) {
   await rendered()
   const timed = await r.progress()
   assert.ok(timed.samples < 5000 && timed.seconds >= 1, JSON.stringify(timed))
+
+  // An assembly: components where they are, one in its own colour, cut by the section, on nothing.
+  const part = join(temp, 'render-part.ofp')
+  await call('doc.save', { path: part })
+  await store(`s.newAssembly().then(() => true)`)
+  await wait(() => store('!!s.assembly'), 'an assembly')
+  for (const x of [0, 100])
+    await store(
+      `s.run('asm.insert', { path: ${JSON.stringify(part)}, transform: { translation: [${x}, 0, 0], rotation: [0, 0, 0, 1] } }).then(() => true)`,
+    )
+  await wait(() => store('s.asmScene?.instances.length === 2'), 'two components')
+  await store(`(s.selectComponents([]), true)`)
+  const key = await store('s.asmScene.instances[1].key')
+  await edit('appearance.assign', { components: [key], appearance: paint([0.02, 0.6, 0.05]) })
+  await edit('display.scene.set', {
+    scene: { name: 'Clear', environment: 'studio', background: { type: 'none' }, floor: false },
+  })
+  await edit('display.section.set', {
+    section: { planes: [{ origin: [130, 0, 0], normal: [1, 0, 0] }], caps: true },
+  })
+  await edit('display.camera.add', {
+    name: 'Front',
+    pose: { position: [80, 20, 300], target: [80, 20, 10], up: [0, 1, 0], height: 80 },
+  })
+  const wide = { ...quick, camera: await store('s.assembly.display.cameras[0].id'), width: 192 }
+  await edit('display.render.set', wide)
+  await open()
+  await waitLong(
+    async () => (await r.js('window.__openforgeTracer.canvas.width')) === 192,
+    'the new job',
+  )
+  await rendered()
+  const assembly = await r.read()
+  await r.shot('render-assembly')
+  // As before, 0.8 pixels a mm.
+  const spot = (x, y) =>
+    mean(assembly, Math.round(96 + (x - 80) * 0.8), Math.round(32 - (y - 20) * 0.8))
+  const [first, second, away] = [spot(12, 20), spot(112, 20), spot(145, 12)]
+  assert.ok(first[0] > 80 && first[0] > 2 * first[1], `the part's red: ${first}`)
+  assert.ok(second[1] > 60 && second[1] > 2 * second[0], `the component's green: ${second}`)
+  assert.equal(first[3], 255)
+  assert.equal(away[3], 0, `cut off, and nothing behind: ${away}`)
+  assert.equal(spot(80, 20)[3], 0, 'clear between them')
   r.win.destroy()
   await noErrors('render')
 }
