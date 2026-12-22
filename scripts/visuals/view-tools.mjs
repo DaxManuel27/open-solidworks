@@ -157,6 +157,8 @@ export async function viewTools(context) {
   await click('Reset')
   await wait(() => store('s.snapshot.display.front === null'), 'front as it was')
   nearVec((await view('front')).back, [0, 0, 1], 1e-6, 'the original front')
+  // Unpinned again: later scenarios expect it to close once a view is picked.
+  await click('Keep open')
   await click('Close')
   assert.equal(await dialog(), false)
   await noErrors('orientation dialog')

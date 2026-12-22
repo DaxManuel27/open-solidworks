@@ -362,7 +362,7 @@ async function run(win) {
     await js(
       `[...document.querySelectorAll('.manager-tabs [role="tab"]')].map(b => b.textContent)`,
     ),
-    ['Features', 'PMI'],
+    ['Features', 'PMI', 'Display'],
   )
   await js(`document.querySelector('#tab-features').focus()`)
   for (const id of [
