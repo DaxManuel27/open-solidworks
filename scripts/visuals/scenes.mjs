@@ -3,7 +3,20 @@ import assert from 'node:assert/strict'
 import { join } from 'node:path'
 import { near, viewportKit } from './kit.mjs'
 
+/** Drawn small: software rendering takes seconds for a large picture with all effects. */
 export async function scenes(context) {
+  const { win } = context
+  const size = win.getContentSize()
+  win.setContentSize(820, 620)
+  try {
+    await context.js('new Promise((resolve) => setTimeout(resolve, 200))')
+    await inSmallWindow(context)
+  } finally {
+    win.setContentSize(...size)
+  }
+}
+
+async function inSmallWindow(context) {
   const { js, call, click, wait, temp } = context
   console.log('Visuals smoke: scenes, lights, realistic and cartoon displays')
   const kit = await viewportKit(context)
@@ -273,7 +286,13 @@ export async function scenes(context) {
     shadows: true,
   })
   await edit('display.light.add', {
-    kind: { type: 'spot', position: [-40, 90, 80], target: [30, 10, 20], angle: 0.4, penumbra: 0.4 },
+    kind: {
+      type: 'spot',
+      position: [-40, 90, 80],
+      target: [30, 10, 20],
+      angle: 0.4,
+      penumbra: 0.4,
+    },
     color: [0.4, 0.6, 1],
     shadows: true,
   })
@@ -346,7 +365,7 @@ export async function scenes(context) {
   await shot('scene-assembly')
   // The default key light comes from +X +Z: the wall shades the floor behind it.
   assert.ok(
-    (await grey([85, 0, 12])) < (await grey([-60, 0, 70])) - 20,
+    (await grey([-8, 0, 10])) < (await grey([-8, 0, 50])) - 20,
     'components cast shadows on the floor',
   )
   await options({ realistic: false, cartoon: true })
