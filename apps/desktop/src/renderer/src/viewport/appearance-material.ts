@@ -244,6 +244,10 @@ export class AppearanceMaterial extends MappedMaterial {
     this.solid()
   }
 
+  get appearance(): Appearance {
+    return this.look
+  }
+
   /** See through it, while a preview is shown. */
   dim(on: boolean): void {
     this.dimmed = on

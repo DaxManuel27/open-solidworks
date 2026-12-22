@@ -24,6 +24,8 @@ import { useMove } from './move-state'
 import { NavTools } from './nav-tools'
 import { attachNavigation, useNavigation } from './navigation'
 import { standardFrame } from './pose-math'
+import { CutFaceCard } from './CutFaceCard'
+import { SectionTools } from './section-tools'
 import { type Label, Sketcher } from './sketcher'
 import { useShownAssembly, useShownDisplay, useShownScene } from './snapshot-view'
 import { SpatialSketcher } from './spatial-sketcher'
@@ -97,6 +99,7 @@ export function Viewport() {
   const sketcherRef = useRef<Sketcher | null>(null)
   const spatialRef = useRef<SpatialSketcher | null>(null)
   const navRef = useRef<NavTools | null>(null)
+  const sectionRef = useRef<SectionTools | null>(null)
   const [labels, setLabels] = useState<Label[]>([])
   const [prompt, setPrompt] = useState<Prompt | null>(null)
   const [hover, setHover] = useState<Pick | null>(null)
@@ -168,6 +171,8 @@ export function Viewport() {
     asmRef.current = new AssemblyView(engine)
     const navTools = new NavTools(engine, asmRef.current, sketcher)
     navRef.current = navTools
+    const sections = new SectionTools(engine)
+    sectionRef.current = sections
     const detach = attachNavigation(engine.panes, navTools)
     let labelFrame = 0
     engine.onCamera = () => {
@@ -184,6 +189,7 @@ export function Viewport() {
       spatial.dispose()
       detach()
       navTools.dispose()
+      sections.dispose()
       setActiveEngine(null)
       engine.dispose()
     }
@@ -362,6 +368,7 @@ export function Viewport() {
     const sketcher = sketcherRef.current!
     const spatial = spatialRef.current!
     const navTools = navRef.current!
+    const sections = sectionRef.current!
     const canvas = engine.canvas
     let nav: { mode: 'rotate' | 'pan'; x: number; y: number; pivot?: THREE.Vector3 } | null = null
     let down: { x: number; y: number; button: number } | null = null
@@ -541,7 +548,7 @@ export function Viewport() {
       if (entered && e.button === 0 && (sketcher.active || spatial.active)) return
       down = { x: e.clientX, y: e.clientY, button: e.button }
       sketchOwns = false
-      if (navTools.onDown(e)) return
+      if (navTools.onDown(e) || sections.onDown(e)) return
       const st = useStore.getState()
       if (e.button === 0 && st.facets?.painting && engine.pickFacet(e.clientX, e.clientY)) {
         painting = true
@@ -580,7 +587,7 @@ export function Viewport() {
     }
 
     const onMove = (e: PointerEvent) => {
-      if (navTools.onMove(e)) return
+      if (navTools.onMove(e) || sections.onMove(e)) return
       if (noteDrag) {
         const at = engine.annotationDragPoint(noteDrag.id, e.clientX, e.clientY)
         if (at) {
@@ -648,11 +655,10 @@ export function Viewport() {
             'edge',
             'face',
           ]) as ('vertex' | 'edge' | 'face')[]
-          const p = engine.inPaneAt(
-            x,
-            y,
-            () => asmRef.current?.pick(x, y, kinds.length ? kinds : ['face'], !!target) ?? null,
-          )
+          const p = engine.inPaneAt(x, y, () => {
+            const at = asmRef.current?.pick(x, y, kinds.length ? kinds : ['face'], !!target) ?? null
+            return sections.takes(at, x, y, false) ? null : at
+          })
           setAsmHover((h) => (JSON.stringify(h) === JSON.stringify(p) ? h : p))
           return
         }
@@ -660,14 +666,17 @@ export function Viewport() {
           ? (['edge'] as PickKind[])
           : (useStore.getState().pickTarget?.kinds ?? DEFAULT_KINDS)
         const asked = sketcher.active || !!useStore.getState().pickTarget
-        const p = engine.inPaneAt(x, y, () => engine.pick(x, y, kinds, asked))
+        const p = engine.inPaneAt(x, y, () => {
+          const at = engine.pick(x, y, kinds, asked)
+          return sections.takes(at, x, y, false) ? null : at
+        })
         setHover((h) => (JSON.stringify(h) === JSON.stringify(p) ? h : p))
       })
     }
 
     const onUp = (e: PointerEvent) => {
       canvas.releasePointerCapture(e.pointerId)
-      if (navTools.onUp()) {
+      if (navTools.onUp() || sections.onUp()) {
         down = null
         return
       }
@@ -738,6 +747,7 @@ export function Viewport() {
           kinds.length ? kinds : ['face'],
           !!target,
         )
+        if (sections.takes(p ?? null, e.clientX, e.clientY, true)) return
         if (p) {
           void s.asmPick(p, additive)
           return
@@ -768,6 +778,7 @@ export function Viewport() {
       }
       const target = useStore.getState().pickTarget
       const p = engine.pick(e.clientX, e.clientY, target?.kinds ?? DEFAULT_KINDS, !!target)
+      if (sections.takes(p, e.clientX, e.clientY, true)) return
       if (p) void useStore.getState().pick(p, additive)
       else if (!useStore.getState().pickTarget) useStore.getState().clearSelection()
     }
@@ -776,6 +787,7 @@ export function Viewport() {
     // where it was last dragged to, as one step to undo.
     const onCancel = () => {
       navTools.endDrag()
+      sections.endDrag()
       if (noteDrag) engine.moveAnnotation(noteDrag.id, null)
       if (handle) void useStore.getState().preview(null)
       if (drag?.last) void useStore.getState().asmMove(drag.key, drag.last, 'end', collision())
@@ -911,6 +923,7 @@ export function Viewport() {
         </div>
       ))}
       {panes && <PaneFrames panes={panes} />}
+      <CutFaceCard />
       {prompt && <ValuePrompt prompt={prompt} onDone={() => setPrompt(null)} sketch={sketch} />}
     </div>
   )

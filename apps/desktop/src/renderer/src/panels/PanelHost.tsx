@@ -76,6 +76,7 @@ import { EquationsPanel } from './equations'
 import { BodiesPanel } from './bodies'
 import { AppearancePanel } from '../display/AppearancePanel'
 import { DecalPanel } from '../display/DecalPanel'
+import { ModelBreakPanel, ModelSectionPanel } from './section'
 import type { Panel } from '../store'
 import { CamerasPanel } from '../views/Cameras'
 import { SnapshotsPanel } from '../views/Snapshots'
@@ -333,6 +334,10 @@ export function PanelHost({ panel }: { panel: Panel }) {
       return <SymmetryPanel key={key} />
     case 'section_properties':
       return <SectionPropertiesPanel key={key} />
+    case 'model_section':
+      return <ModelSectionPanel key={key} />
+    case 'model_break':
+      return <ModelBreakPanel key={key} />
     case 'sensors':
       return <SensorsPanel key={key} />
     case 'performance':

@@ -8,7 +8,10 @@ import { call } from '../core'
 import type { Ref, SensorKind, SensorLimit, SensorView, Units } from '../protocol'
 import { useStore } from '../store'
 import { formatAngle, formatArea, formatLength } from '../units'
+import type { SectionView } from '../../../shared/tools.gen'
+import { cutsAnything, shownSection } from '../viewport/section-state'
 import { AngleField, Choice, LengthField, NumberField, PanelShell, RefBox, Section } from './fields'
+import { cutPlaneNames, sectionViewProperties } from './section'
 
 function useClose() {
   const close = useStore((s) => s.closePanel)
@@ -31,7 +34,7 @@ const MM4: Record<Units['length'], number> = {
 
 // ---- Section properties ----
 
-type SectionMode = 'faces' | 'sketch' | 'plane'
+type SectionMode = 'faces' | 'sketch' | 'plane' | 'view'
 
 interface SectionResult {
   area: number
@@ -54,6 +57,8 @@ export function SectionPropertiesPanel() {
   const [faces, setFaces] = useState<Ref[]>([])
   const [plane, setPlane] = useState<Ref[]>([{ type: 'front_plane' }])
   const [sketch, setSketch] = useState(sketches[0]?.id ?? 0)
+  const [cutPlane, setCutPlane] = useState(0)
+  const viewSection = useMemo(() => shownSection(), [])
   const [frame, setFrame] = useState(0)
   const [result, setResult] = useState<SectionResult | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -66,18 +71,25 @@ export function SectionPropertiesPanel() {
         ? sketch
           ? { type: 'sketch', sketch }
           : null
-        : plane[0]
-          ? { type: 'plane', plane: plane[0] }
-          : null
-  const key = JSON.stringify({ target, frame })
+        : mode === 'view'
+          ? { type: 'view', plane: cutPlane }
+          : plane[0]
+            ? { type: 'plane', plane: plane[0] }
+            : null
+  const key = JSON.stringify({ target, frame, section: mode === 'view' && viewSection })
   useEffect(() => {
-    const { target, frame } = JSON.parse(key) as { target: object | null; frame: number }
+    const { target, frame, section } = JSON.parse(key) as {
+      target: { type: string; plane?: number } | null
+      frame: number
+      section: SectionView
+    }
     if (!target) return
     let live = true
-    call<SectionResult>('section_properties', {
-      target,
-      frame: frame ? { type: 'feature', id: frame } : null,
-    })
+    const relative = frame ? { type: 'feature', id: frame } : null
+    ;(target.type === 'view'
+      ? sectionViewProperties(section, target.plane!, relative)
+      : call<SectionResult>('section_properties', { target, frame: relative })
+    )
       .then((r) => live && (setResult(r), setError(null)))
       .catch((e: Error) => live && (setResult(null), setError(e.message)))
     return () => {
@@ -95,6 +107,9 @@ export function SectionPropertiesPanel() {
             { value: 'faces', label: 'Planar faces' },
             { value: 'sketch', label: 'Sketch regions' },
             { value: 'plane', label: 'Cut through the solids' },
+            ...(cutsAnything(viewSection)
+              ? [{ value: 'view' as const, label: 'Section view' }]
+              : []),
           ]}
           onChange={setMode}
         />
@@ -125,6 +140,14 @@ export function SectionPropertiesPanel() {
             single
             active
             onActivate={() => {}}
+          />
+        )}
+        {mode === 'view' && (
+          <Choice
+            label="Cut faces on"
+            value={cutPlane}
+            options={cutPlaneNames(viewSection!).map((label, value) => ({ value, label }))}
+            onChange={setCutPlane}
           />
         )}
         <Choice

@@ -35,7 +35,7 @@ const controls: Control[] = [
       'viewportLinked',
     ],
   },
-  { command: 'section' },
+  { command: 'section', menu: ['section', 'removeSection', 'modelBreak', 'removeBreak'] },
   {
     label: 'Display Style',
     icon: 'styleShaded',

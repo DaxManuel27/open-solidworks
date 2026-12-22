@@ -16,7 +16,7 @@ import {
   showStyle,
   useViewStyle,
 } from './display-state'
-import { applySection, currentSection } from './view-section'
+import { applySection, currentSection, leaveSection } from './view-section'
 
 interface Shown {
   id: number
@@ -109,7 +109,7 @@ export function leaveSnapshot(): void {
   if (!useShownSnapshot.getState().shown) return
   useShownSnapshot.setState({ shown: null })
   showStyle(documentDisplay(useStore.getState())?.style ?? DEFAULT_STYLE)
-  applySection(null)
+  leaveSection()
 }
 
 // Hiding or showing something in the document, showing a 3D view or opening

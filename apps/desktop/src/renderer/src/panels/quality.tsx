@@ -234,6 +234,7 @@ export function ZebraPanel() {
         positions: decodeF32(result.mesh.positions),
         normals: decodeF32(result.mesh.normals),
         indices: decodeU32(result.mesh.indices),
+        faceRanges: decodeU32(result.mesh.face_ranges),
       },
     [result],
   )

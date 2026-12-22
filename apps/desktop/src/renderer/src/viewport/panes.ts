@@ -387,17 +387,27 @@ export class Panes {
     return more
   }
 
-  /** Draw every pane with `one`, which renders a view to the canvas as it is set up. */
+  /**
+   * Draw every pane with `one`, which renders a view to the canvas as it is set
+   * up. Meanwhile each pane in turn stands in for the active one, so the
+   * engine's camera and size are those of the pane that is drawn.
+   */
   draw(renderer: THREE.WebGLRenderer, one: (view: ViewCamera, rect: PaneRect) => void): void {
     if (!this.several) return one(this.view, this.rect)
+    const active = this.current
     renderer.setScissorTest(true)
-    for (const { view, rect } of this.list) {
-      const bottom = this.height - rect.y - rect.height
-      renderer.setViewport(rect.x, bottom, rect.width, rect.height)
-      renderer.setScissor(rect.x, bottom, rect.width, rect.height)
-      one(view, rect)
+    try {
+      for (const pane of this.list) {
+        const { view, rect } = (this.current = pane)
+        const bottom = this.height - rect.y - rect.height
+        renderer.setViewport(rect.x, bottom, rect.width, rect.height)
+        renderer.setScissor(rect.x, bottom, rect.width, rect.height)
+        one(view, rect)
+      }
+    } finally {
+      this.current = active
+      renderer.setScissorTest(false)
+      renderer.setViewport(0, 0, this.width, this.height)
     }
-    renderer.setScissorTest(false)
-    renderer.setViewport(0, 0, this.width, this.height)
   }
 }

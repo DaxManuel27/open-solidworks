@@ -117,7 +117,7 @@ export function inkOf({ nav }) {
       return ${JSON.stringify(points)}.map((p) => {
         const s = e.toScreen(v.target.clone().set(...p))
         const b = new Uint8Array(36)
-        gl.readPixels(Math.floor(s.x * r) - 1, Math.floor((e.viewSize.height - s.y) * r) - 1, 3, 3, gl.RGBA, gl.UNSIGNED_BYTE, b)
+        gl.readPixels(Math.floor(s.x * r) - 1, Math.floor((e.canvas.clientHeight - s.y) * r) - 1, 3, 3, gl.RGBA, gl.UNSIGNED_BYTE, b)
         let ink = false
         for (let i = 0; i < 36; i += 4) ink ||= b[i + 3] > 110 && b[i] + b[i + 1] + b[i + 2] < 330
         return { ink, at: [...b.slice(16, 20)] }

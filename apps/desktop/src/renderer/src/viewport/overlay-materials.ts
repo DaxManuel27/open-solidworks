@@ -102,7 +102,8 @@ export function sharedGeometry(mesh: THREE.BufferGeometry): THREE.BufferGeometry
  */
 export function freeShared(g: THREE.BufferGeometry): void {
   if (g.userData.shared) {
-    for (const name of ['position', 'normal']) g.deleteAttribute(name)
+    // Not only those it was made with: which planes cut it may be shared too.
+    for (const name of Object.keys(g.attributes)) g.deleteAttribute(name)
     g.setIndex(null)
   }
   g.dispose()

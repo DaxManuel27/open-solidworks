@@ -12,8 +12,11 @@ import type {
 } from '../protocol'
 import { decodeF32, decodeU32 } from '../protocol'
 import type { AsmMarks, AsmPick } from '../store'
+import { type CapSource, capGeometry, disposeCapGeometry } from './caps'
+import { SKIP_SECTION, skipPlanes, wholeCopy } from './clip-shader'
+import { closedFaces } from './cut-math'
 import { DEFAULT_STYLE, typeShown } from './display-state'
-import { componentStyle, everDrawn, isLineStyle, lineOfSight } from './edge-lines'
+import { componentStyle, everDrawn, faceRuns, isLineStyle, lineOfSight } from './edge-lines'
 import { BEHIND, COLORS, type Engine, axisLines } from './engine'
 import type { Topology } from './entity-geometry'
 import { ComponentLooks } from './looks'
@@ -35,6 +38,9 @@ interface PartGeometry {
   /** What each display style in use draws besides the shaded faces. */
   passes: Map<ModelDisplayStyle, PassGeometry>
   axes?: ReturnType<typeof temporaryAxes>
+  /** Which faces belong to solids, and those faces to cap; found when first cut. */
+  closed?: boolean[]
+  cap?: THREE.BufferGeometry
   faceRanges: Uint32Array
   edgePoints: Float32Array
   edgeRanges: Uint32Array
@@ -75,6 +81,15 @@ export interface AsmHighlights {
 
 export type TriadHandle = { type: 'move' | 'rotate'; axis: 0 | 1 | 2 }
 
+/** Drawings that sections leave whole. */
+const wholePasses = (g: PassGeometry): PassGeometry => ({
+  hiding: g.hiding && wholeCopy(g.hiding),
+  lines: g.lines.map((l) => ({
+    ...l,
+    geometry: wholeCopy(l.geometry) as THREE.InstancedBufferGeometry,
+  })),
+})
+
 const AXIS_COLORS = [0xdc2626, 0x16a34a, 0x2563eb]
 const keyOf = (k: string[]) => k.join('/')
 
@@ -109,6 +124,18 @@ function partGeometry(p: MeshPayload): PartGeometry {
   }
 }
 
+/** The face a triangle belongs to. */
+function faceAt({ faceRanges: r }: PartGeometry, triangle: number): number {
+  let lo = 0
+  let hi = r.length - 2
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1
+    if (r[mid]! <= triangle) lo = mid
+    else hi = mid - 1
+  }
+  return lo
+}
+
 function disposeStyles(p: PartGeometry): void {
   for (const g of p.passes.values()) disposePasses(g)
   p.passes.clear()
@@ -116,6 +143,7 @@ function disposeStyles(p: PartGeometry): void {
 
 function disposePart(p: PartGeometry): void {
   disposeStyles(p)
+  if (p.cap) disposeCapGeometry(p.cap)
   p.mesh.dispose()
 }
 
@@ -148,6 +176,12 @@ export class AssemblyView {
     this.looks = new ComponentLooks(engine.textures)
     engine.scene.add(this.group, this.lines, this.overlay, this.triad, this.axes)
     engine.addSurfaces(() => this.placed.map((p) => p.mesh))
+    engine.cutting.addModel(() => [this.group, this.overlay])
+    engine.cutting.addSolids(() => this.listSolids())
+    engine.cutting.onWhole(() => {
+      for (const p of this.placed) this.drawLines(p)
+      this.applyHighlights()
+    })
   }
 
   get active(): boolean {
@@ -160,10 +194,39 @@ export class AssemblyView {
     this.parts.clear()
     this.group.clear()
     this.placed = []
+    this.engine.cutting.solidsChanged()
     this.disposeGroup(this.lines)
     this.disposeGroup(this.overlay)
     this.disposeGroup(this.axes)
     this.engine.requestRender()
+  }
+
+  private isWhole(p: Placed): boolean {
+    return this.engine.cutting.wholeComponent(p.key)
+  }
+
+  private closedOf(part: PartGeometry): boolean[] {
+    return (part.closed ??= closedFaces(part.source))
+  }
+
+  /** The components' solids, to cap where they are cut. */
+  private listSolids(): CapSource[] {
+    return this.placed.flatMap((p) => {
+      if (p.style === 'wireframe') return []
+      const closed = this.closedOf(p.part)
+      if (!closed.includes(true)) return []
+      p.part.cap ??= capGeometry(
+        p.part.mesh,
+        faceRuns(p.part.faceRanges, (f) => (closed[f] ? 0 : null)),
+      )
+      return {
+        owner: p.id,
+        geometry: p.part.cap,
+        matrix: p.matrix,
+        look: this.looks.look(p.id, p.partKey, p.derived),
+        whole: this.isWhole(p),
+      }
+    })
   }
 
   private disposeGroup(g: THREE.Group): void {
@@ -281,6 +344,7 @@ export class AssemblyView {
   /** Show other appearances on the components: only materials change. */
   setLook(look: AssemblyLook | undefined): void {
     this.looks.setOverrides(look)
+    this.engine.cutting.solidsChanged()
     this.applyHighlights()
   }
 
@@ -297,7 +361,8 @@ export class AssemblyView {
       passes.set(p.style, g)
     }
     p.lines.clear()
-    p.lines.add(...passObjects(g, this.engine.lineMaterials))
+    p.lines.add(...passObjects(this.isWhole(p) ? wholePasses(g) : g, this.engine.lineMaterials))
+    this.engine.cutting.solidsChanged()
   }
 
   /** Free the lines of styles no component is shown in any more. */
@@ -361,6 +426,8 @@ export class AssemblyView {
     for (const p of this.placed) {
       const inSelection = [...chosen].some((c) => p.id === c || p.id.startsWith(`${c}/`))
       const unshaded = isLineStyle(p.style)
+      const whole = this.isWhole(p)
+      p.mesh.geometry = whole ? wholeCopy(p.part.mesh) : p.part.mesh
       p.mesh.material = this.looks.material(p.id, p.partKey, {
         selected: inSelection,
         unshaded,
@@ -368,6 +435,8 @@ export class AssemblyView {
       })
       p.decals.clear()
       if (this.showDecals && !unshaded) p.decals.add(...this.looks.decals(p.partKey, inSelection))
+      if (whole)
+        for (const o of p.decals.children as THREE.Mesh[]) o.geometry = wholeCopy(o.geometry)
     }
     this.drawOverlay()
   }
@@ -380,6 +449,10 @@ export class AssemblyView {
     const faceOverlay = (pick: AsmPick, color: number, opacity = 1) => {
       const p = this.placed.find((x) => x.id === keyOf(pick.component))
       if (!p) return
+      const add = (o: THREE.Mesh | THREE.Points) => {
+        if (this.isWhole(p)) skipPlanes(o.geometry, SKIP_SECTION)
+        this.overlay.add(o)
+      }
       if (pick.kind === 'face') {
         const strength = isLineStyle(p.style) ? opacity * 0.35 : opacity
         if (pick.index >= p.part.faceCount) return
@@ -391,7 +464,7 @@ export class AssemblyView {
         m.matrixAutoUpdate = false
         m.matrix.copy(p.matrix)
         m.renderOrder = 5
-        this.overlay.add(m)
+        add(m)
       } else if (pick.kind === 'edge') {
         const r = p.part.edgeRanges
         if (pick.index + 1 >= r.length) return
@@ -413,7 +486,7 @@ export class AssemblyView {
           overlayMaterials.line(color),
         )
         line.renderOrder = 10
-        this.overlay.add(line)
+        add(line)
       } else {
         const vs = p.part.vertices
         if (3 * pick.index + 2 >= vs.length) return
@@ -428,7 +501,7 @@ export class AssemblyView {
           overlayMaterials.point(color),
         )
         pts.renderOrder = 11
-        this.overlay.add(pts)
+        add(pts)
       }
     }
     for (const mark of h.marks.faces) {
@@ -467,6 +540,7 @@ export class AssemblyView {
           const v = new THREE.Vector3(vs[3 * i], vs[3 * i + 1], vs[3 * i + 2]).applyMatrix4(
             p.matrix,
           )
+          if (this.engine.cutting.hides(v, this.isWhole(p))) continue
           const seen = see(p.style, this.engine.depthOf(v))
           if (!seen) continue
           const s = this.engine.toScreen(v)
@@ -487,12 +561,13 @@ export class AssemblyView {
       for (const p of candidates) {
         const r = p.part.edgeRanges
         const pts = p.part.edgePoints
+        const whole = this.isWhole(p)
         for (let e = 0; e + 1 < r.length; e++) {
           if (!undrawn && !everDrawn(p.part.source.edgeFlags[e] ?? 0, this.tangentEdges)) continue
           for (let i = r[e]!; i + 1 < r[e + 1]!; i++) {
             a.set(pts[3 * i]!, pts[3 * i + 1]!, pts[3 * i + 2]!).applyMatrix4(p.matrix)
             b.set(pts[3 * i + 3]!, pts[3 * i + 4]!, pts[3 * i + 5]!).applyMatrix4(p.matrix)
-            const near = this.engine.nearSegment(mx, my, a, b)
+            const near = this.engine.nearSegment(mx, my, a, b, whole)
             if (!near) continue
             const seen = see(p.style, near.depth)
             if (!seen) continue
@@ -520,11 +595,16 @@ export class AssemblyView {
   private sightAt(clientX: number, clientY: number) {
     const ray = this.engine.raycastFrom(clientX, clientY)
     for (const p of this.placed) p.mesh.updateMatrixWorld()
-    const hits = ray.intersectObjects(
-      this.placed.map((p) => p.mesh),
-      false,
-    )
     const owner = new Map<THREE.Object3D, Placed>(this.placed.map((p) => [p.mesh, p]))
+    const { hits, cap } = this.engine.cutting.cast(ray, [...owner.keys()], {
+      whole: (h) => this.isWhole(owner.get(h.object)!),
+      solid: (h) => {
+        const p = owner.get(h.object)!
+        return p.style !== 'wireframe' && this.closedOf(p.part)[faceAt(p.part, h.faceIndex!)]
+          ? p.id
+          : null
+      },
+    })
     const sight = lineOfSight(
       hits.map((h) => ({
         style: owner.get(h.object)!.style,
@@ -533,21 +613,17 @@ export class AssemblyView {
       this.engine.depthTolerance,
     )
     const h = sight.face === null ? null : hits[sight.face]!
-    return { hit: h && this.surfaceHit(owner.get(h.object)!, h), see: sight.see }
+    const covered = this.engine.capDepth(cap)
+    return {
+      hit: h && this.surfaceHit(owner.get(h.object)!, h),
+      see: (style: ModelDisplayStyle, depth: number) =>
+        depth > covered ? null : sight.see(style, depth),
+    }
   }
 
   private surfaceHit(placed: Placed, h: THREE.Intersection): SurfaceHit {
-    const triangle = h.faceIndex!
-    const r = placed.part.faceRanges
-    let lo = 0
-    let hi = r.length - 2
-    while (lo < hi) {
-      const mid = (lo + hi + 1) >> 1
-      if (r[mid]! <= triangle) lo = mid
-      else hi = mid - 1
-    }
     const local = h.point.clone().applyMatrix4(placed.matrix.clone().invert())
-    return { placed, face: lo, point: h.point.clone(), local }
+    return { placed, face: faceAt(placed.part, h.faceIndex!), point: h.point.clone(), local }
   }
 
   /** The parts placed under `key` (a component, or a subassembly's children). */

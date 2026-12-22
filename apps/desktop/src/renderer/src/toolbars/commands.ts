@@ -11,8 +11,10 @@ import {
 import { type NavTool, toggleNavTool, useNavigation } from '../viewport/navigation'
 import { activeEngine } from '../viewport/active'
 import { useViewStyle } from '../viewport/display-state'
+import { useSection } from '../viewport/section-state'
 import { displayCommands } from './display'
 import { viewToolCommands } from './view-tools'
+import { sectionCommands } from './section'
 import type { IconId } from './icons'
 import { viewportCommands } from './viewports'
 import { FORM_FEATURES, type Needs } from './phase6'
@@ -634,7 +636,7 @@ export const commands = {
     active: () => useNavigation.getState().perspective,
     unavailable: noModel,
   },
-  section: placeholder('Section View', 'section'),
+  ...sectionCommands,
   ...displayCommands,
   ...viewportCommands,
   appearance: {
@@ -817,6 +819,7 @@ export function useCommands() {
   // Some commands also depend on the view.
   useNavigation()
   useViewStyle()
+  useSection()
   const pending = useOperation((s) => s.pending)
   return (id: CommandId) => {
     const c: Definition = commands[id]

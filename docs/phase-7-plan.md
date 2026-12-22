@@ -397,10 +397,9 @@ whose direction matches their annotation view.
   PRC: the U3D writer (`of-drawing/src/u3d.rs`) is checked against the reference decoder in
   tests, and every Acrobat-family reader shows it. The rest of the decision stands: named
   views, PMI as markup linked to views, pages from the drawing layout engine and a poster.
-- A 3D view stores its section (`View3d.section`). Showing it in the viewport waits for the
-  section view of P7.8, which registers with `apps/desktop/src/renderer/src/viewport/view-section.ts`
-  (`registerViewSection`): the 3D Views tab then captures and applies sections with no other
-  change. 3D PDF reports a view's section as not included.
+- A 3D view stores its section (`View3d.section`), and showing the view cuts the model that way
+  (`apps/desktop/src/renderer/src/viewport/view-section.ts`). 3D PDF reports a view's section as
+  not included.
 - Acceptance tests: `of-model/tests/pmi.rs` (views survive save and reopen; AP242 round trip
   with the same datums, frames and dimensions on the same faces; NIST CTC 01–03 with
   `OPENFORGE_NIST_DIR`; PMI compare reports one changed tolerance),

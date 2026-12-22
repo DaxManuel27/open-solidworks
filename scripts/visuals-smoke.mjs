@@ -5,6 +5,7 @@ import { displayTab, displayTabAssembly } from './visuals/display-tab.mjs'
 import { appearanceExport } from './visuals/export.mjs'
 import { materialLifetime } from './visuals/lifetime.mjs'
 import { navigation } from './visuals/navigation.mjs'
+import { assemblySection, modelBreak, sectionView } from './visuals/section.mjs'
 import { coveredLines, displayStyles } from './visuals/styles.mjs'
 import { viewports } from './visuals/viewports.mjs'
 import { viewTools } from './visuals/view-tools.mjs'
@@ -22,6 +23,9 @@ const SCENARIOS = {
   materialLifetime,
   displayTab,
   displayTabAssembly,
+  sectionView,
+  modelBreak,
+  assemblySection,
 }
 
 export async function visualsSmoke(context) {

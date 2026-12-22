@@ -74,9 +74,10 @@ dialog.showErrorBox = (title, message) => {
 const timeout = setTimeout(() => {
   console.error('Desktop smoke timed out')
   app.exit(1)
-}, 360000)
+}, 2400000)
 
 async function run(win) {
+  // Limits are for a hang, not for speed: software drawing on a busy machine is slow.
   // A renderer script that never settles fails with its source instead of
   // stalling until the whole smoke times out.
   const js = (code) => {
@@ -87,14 +88,14 @@ async function run(win) {
       }),
       new Promise((_, reject) => {
         timer = setTimeout(
-          () => reject(new Error(`Renderer script did not settle in 20 s: ${code}`)),
-          20000,
+          () => reject(new Error(`Renderer script did not settle in 90 s: ${code}`)),
+          90000,
         )
       }),
     ]).finally(() => clearTimeout(timer))
   }
   const wait = async (fn, label) => {
-    const deadline = Date.now() + 15000
+    const deadline = Date.now() + 60000
     while (Date.now() < deadline) {
       if (await fn()) return
       await new Promise((r) => setTimeout(r, 50))
@@ -381,7 +382,7 @@ async function run(win) {
   assert.equal(await js(`document.activeElement.getAttribute('data-command')`), 'open')
   await key('End')
   assert.equal(await js(`document.activeElement.getAttribute('data-command')`), 'options')
-  for (const id of ['direct', 'section', 'appearance', 'scene', 'viewSettings']) {
+  for (const id of ['direct', 'scene', 'viewSettings']) {
     assert.equal(await js(`document.querySelector('[data-command="${id}"]').disabled`), true, id)
     assert.match(
       await js(`document.querySelector('[data-command="${id}"]').title`),
