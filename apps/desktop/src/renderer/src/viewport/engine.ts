@@ -15,9 +15,13 @@ import type {
   Vec3,
 } from '../protocol'
 import { decodeF32, decodeU32 } from '../protocol'
-import { AppearanceMaterial } from './appearance-material'
+import { AppearanceMaterial, DEFAULT_LOOK } from './appearance-material'
 import { studioEnvironment } from './environment'
-import { DecalSet, LookMaterials, faceTable, tableSlot } from './looks'
+import { type CapSource, capGeometry, disposeCapGeometry } from './caps'
+import { SKIP, SKIP_SECTION, skipPlanes } from './clip-shader'
+import { type WholeTopology, wholeTopology } from './cut-math'
+import { type CastResult, Cutting } from './cutting'
+import { DecalSet, LookMaterials, faceTable, mainLook, tableSlot } from './looks'
 import { TextureStore } from './textures'
 import type { AnalysisOverlay, FacetSelection, Pick, PickKind, ViewName } from '../store'
 import { type FieldOverlay, fieldMesh, lineMesh, recolor, updateZebra, zebraMesh } from './fields'
@@ -77,7 +81,7 @@ const SLOT = {
 
 /** Lines and hiding faces of a body, in its display styles. */
 interface Passes {
-  geometry: PassGeometry
+  geometry: PassGeometry[]
   group: THREE.Group
 }
 
@@ -97,6 +101,8 @@ interface MeshBody {
 /** A body uploaded to the GPU, with lookups for picking. */
 interface BodyMesh {
   hidden: Record<Kind, Set<number>>
+  /** What a section leaves whole, if anything. */
+  whole: WholeTopology | null
   mesh: THREE.Mesh
   passes: Passes | null
   styles: TopologyStyles
@@ -184,8 +190,10 @@ export class Engine {
     new THREE.Vector3(-50, -50, -50),
     new THREE.Vector3(50, 50, 50),
   )
+  /** The model box as it is drawn, which a model break shortens. */
+  private readonly shownBounds = this.bounds.clone()
   /** This viewport's camera: every view change goes through it. */
-  readonly viewCamera = new ViewCamera(this.bounds)
+  readonly viewCamera = new ViewCamera(this.shownBounds)
   /** Lights that stay with the viewer. */
   private readonly headlight = new THREE.Group()
   /** Surfaces drawn by others (assembly components) that navigation can land on. */
@@ -215,6 +223,9 @@ export class Engine {
   private faceLooks: Uint32Array = new Uint32Array()
   private decalGroup = new THREE.Group()
   private environment: THREE.WebGLRenderTarget | null = null
+  /** Section views and model breaks. */
+  readonly cutting: Cutting
+  private capSources: CapSource[] = []
   private readonly darkTheme = window.matchMedia('(prefers-color-scheme: dark)')
   private originGroup = new THREE.Group()
   private temporaryGroup = new THREE.Group()
@@ -247,7 +258,7 @@ export class Engine {
   onCamera: () => void = () => {}
 
   constructor(private readonly container: HTMLElement) {
-    this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true })
+    this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, stencil: true })
     this.renderer.setPixelRatio(window.devicePixelRatio)
     container.appendChild(this.renderer.domElement)
     this.textures = new TextureStore(
@@ -255,6 +266,15 @@ export class Engine {
       () => this.requestRender(),
     )
     this.looks = new LookMaterials(this.textures)
+    this.cutting = new Cutting(this)
+    this.cutting.addModel(() => this.cutObjects())
+    this.cutting.addSolids(() => this.listSolids())
+    this.cutting.onWhole(() => {
+      if (this.body) this.styleBody(this.body)
+      for (const m of this.meshBodies) this.styleMeshBody(m)
+      this.keepFieldWhole()
+      this.applyHighlights()
+    })
     // Most light comes from the surroundings; the headlight shapes what faces the viewer.
     this.lightStudio()
     // Drawn on the GPU, so it goes with a lost context, unlike what is uploaded.
@@ -311,6 +331,7 @@ export class Engine {
     this.darkTheme.removeEventListener('change', this.themeChanged)
     this.lineMaterials.dispose()
     this.annotations.dispose()
+    this.cutting.dispose()
     this.looks.free()
     this.textures.dispose()
     this.environment?.dispose()
@@ -329,6 +350,11 @@ export class Engine {
     else this.bounds.set(new THREE.Vector3(-50, -50, -50), new THREE.Vector3(50, 50, 50))
     this.buildStdPlanes()
     this.showTypes()
+  }
+
+  /** The box around the model, before any break. */
+  get modelBounds(): THREE.Box3 {
+    return this.bounds
   }
 
   /** The three.js camera of the current view. */
@@ -387,10 +413,55 @@ export class Engine {
 
   private draw(): void {
     // The model box may have changed since the camera last moved.
+    this.cutting.shownBox(this.bounds, this.shownBounds)
     this.viewCamera.place()
     this.headlight.quaternion.copy(this.viewCamera.quaternion)
     this.headlight.position.set(0, 0, 1000).applyQuaternion(this.viewCamera.quaternion)
-    this.renderer.render(this.scene, this.camera)
+    this.cutting.draw(() => this.renderer.render(this.scene, this.camera))
+  }
+
+  /** What section views cut; the rest stays, as planes, sketches and annotations. */
+  private cutObjects(): THREE.Object3D[] {
+    return [
+      this.bodyGroup,
+      this.decalGroup,
+      this.previewGroup,
+      this.meshGroup,
+      this.facetGroup,
+      this.highlightGroup,
+      this.fieldGroup,
+      this.analysisLines,
+      ...this.datumGroup.children.filter((o) => o.userData.cosmeticThread),
+    ]
+  }
+
+  /** The part's solids, to cap where they are cut. */
+  private listSolids(): CapSource[] {
+    for (const s of this.capSources) disposeCapGeometry(s.geometry)
+    const b = this.body
+    const cut = this.bodies.filter(
+      (v) =>
+        (v.kind ?? 'solid') === 'solid' &&
+        !v.hidden &&
+        v.faces.length > 0 &&
+        (this.display?.body_styles?.[v.id] ?? this.style) !== 'wireframe',
+    )
+    this.capSources = !b
+      ? []
+      : cut.map((v) => {
+          const faces = new Set(v.faces)
+          return {
+            owner: v.id,
+            geometry: capGeometry(
+              b.mesh.geometry,
+              faceRuns(b.faceRanges, (f) => (faces.has(f) ? 0 : null)),
+            ),
+            matrix: null,
+            look: mainLook(this.look, this.faceLooks, v.faces) ?? DEFAULT_LOOK,
+            whole: this.cutting.exclude.includes(v.id),
+          }
+        })
+    return this.capSources
   }
 
   // ---- Scene content ----
@@ -522,9 +593,11 @@ export class Engine {
     this.analysisMaterials.clear()
     b.materials.splice(SLOT.look, Infinity, ...this.looks.table)
     b.decals ??= new DecalSet(this.textures, b.mesh.geometry, b.faceRanges)
+    this.cutting.solidsChanged()
     if (b.decals.set(this.look?.decals ?? [])) {
       this.decalGroup.clear()
       this.decalGroup.add(...b.decals.objects())
+      this.keepWhole(b)
     }
   }
 
@@ -584,32 +657,84 @@ export class Engine {
     )
   }
 
-  private replacePasses(owner: { passes: Passes | null }, g: PassGeometry, into: THREE.Group) {
+  /** `whole` is what a section doesn't cut. */
+  private replacePasses(
+    owner: { passes: Passes | null },
+    cut: PassGeometry | null,
+    whole: PassGeometry | null,
+    into: THREE.Group,
+  ) {
     if (owner.passes) {
       owner.passes.group.removeFromParent()
-      disposePasses(owner.passes.geometry)
+      owner.passes.geometry.forEach(disposePasses)
     }
+    if (whole)
+      for (const g of [whole.hiding ?? [], whole.lines.map((l) => l.geometry)].flat())
+        skipPlanes(g, SKIP_SECTION)
+    const geometry = [cut, whole].filter((g) => g !== null)
     const group = new THREE.Group()
-    group.add(...passObjects(g, this.lineMaterials))
+    group.add(...geometry.flatMap((g) => passObjects(g, this.lineMaterials)))
     into.add(group)
-    owner.passes = { geometry: g, group }
+    owner.passes = { geometry, group }
+  }
+
+  /** Mark the faces of whole bodies for the shaders. */
+  private keepWhole(b: BodyMesh): void {
+    const g = b.mesh.geometry
+    const decals = this.decalGroup.children.map((o) => (o as THREE.Mesh).geometry)
+    if (!b.whole) {
+      for (const x of [g, ...decals]) x.deleteAttribute(SKIP)
+      return
+    }
+    const skip = wholeVertices(g, b.faceRanges, b.whole)
+    for (const x of [g, ...decals]) x.setAttribute(SKIP, skip)
+  }
+
+  /** The same for an analysis's mesh, whose faces are the body's. */
+  private keepFieldWhole(): void {
+    const g = this.fieldShown?.mesh.geometry
+    const field = this.analysis?.field ?? this.analysis?.zebra
+    if (!g) return
+    g.deleteAttribute(SKIP)
+    const { whole = null, faceCount = 0 } = this.body ?? {}
+    if (whole && field?.faceRanges?.length === faceCount + 1)
+      g.setAttribute(SKIP, wholeVertices(g, field.faceRanges, whole))
   }
 
   private styleBody(b: BodyMesh): void {
     b.styles = this.stylesOf(this.bodies, b)
+    b.whole = wholeTopology(this.bodies, this.cutting.exclude)
+    const passes = (test: ((kind: 'face' | 'edge', i: number) => boolean) | null) =>
+      passGeometry(
+        passMesh(b),
+        !test
+          ? b.styles
+          : {
+              face: b.styles.face.map((s, i) => (test('face', i) ? s : null)),
+              edge: b.styles.edge.map((s, i) => (test('edge', i) ? s : null)),
+            },
+        this.display?.tangent_edges ?? 'visible',
+        (e) => (this.surfaceEdges.has(e) ? 'surface' : undefined),
+      )
+    const { whole } = b
     this.replacePasses(
       b,
-      passGeometry(passMesh(b), b.styles, this.display?.tangent_edges ?? 'visible', (e) =>
-        this.surfaceEdges.has(e) ? 'surface' : undefined,
-      ),
+      passes(whole && ((kind, i) => !whole[kind].has(i))),
+      whole && passes((kind, i) => whole[kind].has(i)),
       this.bodyGroup,
     )
+    this.keepWhole(b)
+    this.cutting.solidsChanged()
     this.showFaces()
   }
 
   private styleMeshBody(m: MeshBody): void {
     const style = this.display?.body_styles?.[m.id] ?? this.style
-    this.replacePasses(m, facetGeometry(m.mesh.geometry, style), this.meshGroup)
+    const g = facetGeometry(m.mesh.geometry, style)
+    const whole = this.cutting.exclude.includes(m.id)
+    if (whole) skipPlanes(m.mesh.geometry, SKIP_SECTION)
+    else m.mesh.geometry.deleteAttribute(SKIP)
+    this.replacePasses(m, whole ? null : g, whole ? g : null, this.meshGroup)
     this.shadeMeshBody(m)
   }
 
@@ -714,6 +839,7 @@ export class Engine {
     this.decalGroup.clear()
     this.body?.decals?.free()
     this.body = null
+    this.cutting.solidsChanged()
   }
 
   private uploadBody(
@@ -762,6 +888,7 @@ export class Engine {
     const vertices = decodeF32(p.vertices)
     const body: BodyMesh = {
       hidden,
+      whole: null,
       mesh,
       passes: null,
       styles: this.stylesOf(scene.bodies, { faceRanges, edgeRanges, vertices }, preview),
@@ -776,7 +903,7 @@ export class Engine {
     }
     if (preview) {
       const lines = passGeometry(passMesh(body), body.styles, 'visible', () => 'preview')
-      this.replacePasses(body, lines, group)
+      this.replacePasses(body, lines, null, group)
     } else this.styleBody(body)
     this.requestRender()
     return body
@@ -987,6 +1114,14 @@ export class Engine {
         }
       }
       const lg = new LineSegmentsGeometry().setPositions(pos)
+      if (b.whole) {
+        const skip = ids.flatMap((e) =>
+          Array<number>(Math.max(0, b.edgeRanges[e + 1]! - b.edgeRanges[e]! - 1)).fill(
+            b.whole!.edge.has(e) ? SKIP_SECTION : 0,
+          ),
+        )
+        lg.setAttribute(SKIP, new THREE.InstancedBufferAttribute(new Float32Array(skip), 1))
+      }
       const lm = new LineMaterial({ color, linewidth: 3, depthTest: false })
       lm.resolution.set(w, h)
       const line = new LineSegments2(lg, lm)
@@ -999,6 +1134,8 @@ export class Engine {
         (i) => new THREE.Vector3(b.vertices[3 * i], b.vertices[3 * i + 1], b.vertices[3 * i + 2]),
       )
       const pg = new THREE.BufferGeometry().setFromPoints(pts)
+      const skip = ids.map((i) => (b.whole?.vertex.has(i) ? SKIP_SECTION : 0))
+      pg.setAttribute(SKIP, new THREE.Float32BufferAttribute(skip, 1))
       const pm = new THREE.Points(
         pg,
         new THREE.PointsMaterial({ color, size: 9, sizeAttenuation: false, depthTest: false }),
@@ -1026,7 +1163,8 @@ export class Engine {
   }
 
   /** Screen position of a point; not finite when it is behind the eye. */
-  toScreen(p: THREE.Vector3): { x: number; y: number } {
+  toScreen(at: THREE.Vector3): { x: number; y: number } {
+    const p = this.cutting.shown(at)
     if (this.viewCamera.perspective) {
       const ahead = this.camera.getWorldDirection(new THREE.Vector3())
       if (p.clone().sub(this.camera.position).dot(ahead) <= 0) return { x: Infinity, y: Infinity }
@@ -1037,10 +1175,21 @@ export class Engine {
     return { x: ((v.x + 1) / 2) * w, y: ((1 - v.y) / 2) * h }
   }
 
-  /** How near a line passes to a point of the canvas. */
-  nearSegment(x: number, y: number, p: THREE.Vector3, q: THREE.Vector3): Nearness | null {
+  /** How near what is drawn of a line passes to a point of the canvas; sections leave `whole` ones. */
+  nearSegment(
+    x: number,
+    y: number,
+    p: THREE.Vector3,
+    q: THREE.Vector3,
+    whole = false,
+  ): Nearness | null {
     const { width, height } = this.viewSize
-    return segmentNearness(this.camera, width, height, x, y, p, q)
+    let best: Nearness | null = null
+    for (const [a, b] of this.cutting.pieces(p, q, whole)) {
+      const near = segmentNearness(this.camera, width, height, x, y, a, b)
+      if (near && (!best || near.distance < best.distance)) best = near
+    }
+    return best
   }
 
   /** Objects under the cursor; thin ones count within `slack` pixels of it. */
@@ -1057,18 +1206,21 @@ export class Engine {
       Math.max(this.pixel, ...boxCorners(this.bounds).map((p) => this.viewCamera.pixelAt(p)))
     caster.params.Line = { threshold }
     caster.params.Points = { threshold }
-    return caster
-      .intersectObjects(objects, true)
-      .filter(
-        (h) =>
-          h.object instanceof THREE.Mesh ||
-          caster.ray.distanceToPoint(h.point) <= slack * this.viewCamera.pixelAt(h.point),
-      )
+    return this.cutting
+      .cast(caster, objects, { recursive: true, whole: () => true })
+      .hits.filter((h) => {
+        if (h.object instanceof THREE.Mesh) return true
+        const at = this.cutting.shown(h.point)
+        return caster.ray.distanceToPoint(at) <= slack * this.viewCamera.pixelAt(at)
+      })
   }
 
   /** The body's faces under the cursor, and what can be seen past them. */
   private sightAt(clientX: number, clientY: number) {
-    const hits = this.body ? this.raycastFrom(clientX, clientY).intersectObject(this.body.mesh) : []
+    const b = this.body
+    const { hits, cap } = b
+      ? this.castBody(this.raycastFrom(clientX, clientY), b)
+      : { hits: [], cap: Infinity }
     const faces = hits.map((h) => ({ index: this.faceOfTriangle(h.faceIndex!), point: h.point }))
     const sight = lineOfSight(
       faces.map((f) => ({
@@ -1078,12 +1230,52 @@ export class Engine {
       })),
       this.depthTolerance,
     )
-    return { face: sight.face === null ? null : faces[sight.face]!, see: sight.see }
+    return {
+      face: sight.face === null ? null : faces[sight.face]!,
+      /** A cap covers what is behind it. */
+      capped: cap < Infinity,
+      see: (style: ModelDisplayStyle, depth: number) =>
+        depth > this.capDepth(cap) ? null : sight.see(style, depth),
+    }
+  }
+
+  private castBody(caster: THREE.Raycaster, b: BodyMesh): CastResult {
+    const face = (h: THREE.Intersection) => this.faceOfTriangle(h.faceIndex!)
+    const solids = this.cutting.sectioned || this.cutting.modelBreak ? this.solidOfFace() : null
+    return this.cutting.cast(caster, [b.mesh], {
+      whole: (h) => !!b.whole?.face.has(face(h)),
+      solid: (h) => solids?.get(face(h)) ?? null,
+    })
+  }
+
+  /** The capped solid each face belongs to. */
+  private solidOfFace(): Map<number, string> {
+    const solids = new Map<number, string>()
+    for (const v of this.bodies)
+      if (
+        (v.kind ?? 'solid') === 'solid' &&
+        (this.display?.body_styles?.[v.id] ?? this.style) !== 'wireframe'
+      )
+        for (const f of v.faces) solids.set(f, v.id)
+    return solids
+  }
+
+  /** The depth past which a cap this far along the line of sight covers everything. */
+  capDepth(distance: number): number {
+    if (distance === Infinity) return Infinity
+    const { ray } = this.raycaster
+    const ahead = ray.direction.dot(this.camera.getWorldDirection(new THREE.Vector3()))
+    const from = ray.origin
+      .clone()
+      .sub(this.camera.position)
+      .dot(this.camera.getWorldDirection(new THREE.Vector3()))
+    return from + distance * ahead + this.depthTolerance
   }
 
   /** How far in front of the camera a point is, mm. */
   depthOf(p: THREE.Vector3): number {
-    return p
+    return this.cutting
+      .shown(p)
       .clone()
       .sub(this.camera.position)
       .dot(this.camera.getWorldDirection(new THREE.Vector3()))
@@ -1115,12 +1307,35 @@ export class Engine {
   /** The nearest surface of any kind under a screen point. */
   surfaceAt(clientX: number, clientY: number): THREE.Vector3 | null {
     const caster = this.raycastFrom(clientX, clientY)
-    return caster.intersectObjects(this.allSurfaces(), false)[0]?.point ?? null
+    const hit = this.castSurfaces(caster)[0]
+    return hit ? this.cutting.shown(hit.point) : null
+  }
+
+  /** How far along a ray the first surface of any kind is drawn, or infinity. */
+  surfaceDistance(caster: THREE.Raycaster): number {
+    return this.castSurfaces(caster)[0]?.distance ?? Infinity
+  }
+
+  private castSurfaces(caster: THREE.Raycaster): THREE.Intersection[] {
+    const { hits } = this.cutting.cast(caster, this.allSurfaces(), {
+      whole: (h) => this.isWhole(h),
+    })
+    return hits
+  }
+
+  /** Whether a section leaves alone what a ray met. */
+  private isWhole(h: THREE.Intersection): boolean {
+    const { key, meshBody } = h.object.userData as { key?: string[]; meshBody?: string }
+    if (key) return this.cutting.wholeComponent(key)
+    if (meshBody) return this.cutting.exclude.includes(meshBody)
+    return (
+      h.object === this.body?.mesh && !!this.body.whole?.face.has(this.faceOfTriangle(h.faceIndex!))
+    )
   }
 
   /** How far from `target` toward the viewer the last surface is, with a little to spare. */
   clearance(target: THREE.Vector3, back: THREE.Vector3): number {
-    const hits = new THREE.Raycaster(target, back).intersectObjects(this.allSurfaces(), false)
+    const hits = this.castSurfaces(new THREE.Raycaster(target, back))
     const last = hits.at(-1)
     return last ? last.distance + this.size * 0.05 : 0
   }
@@ -1169,7 +1384,7 @@ export class Engine {
     const rect = this.canvas.getBoundingClientRect()
     const mx = clientX - rect.left
     const my = clientY - rect.top
-    const { face, see } = this.sightAt(clientX, clientY)
+    const { face, capped, see } = this.sightAt(clientX, clientY)
     const b = this.body
     if (b && kinds.includes('vertex')) {
       let best = -1
@@ -1177,6 +1392,7 @@ export class Engine {
       for (let i = 0; i < b.vertices.length / 3; i++) {
         if (b.hidden.vertex.has(i)) continue
         const p = new THREE.Vector3(b.vertices[3 * i], b.vertices[3 * i + 1], b.vertices[3 * i + 2])
+        if (this.cutting.hides(p, !!b.whole?.vertex.has(i))) continue
         const seen = see(b.styles.vertex[i] ?? this.style, this.depthOf(p))
         if (!seen) continue
         const s = this.toScreen(p)
@@ -1206,7 +1422,7 @@ export class Engine {
             b.edgePoints[3 * i + 4],
             b.edgePoints[3 * i + 5],
           )
-          const near = this.nearSegment(mx, my, p, q)
+          const near = this.nearSegment(mx, my, p, q, !!b.whole?.edge.has(e))
           if (!near) continue
           const seen = see(b.styles.edge[e] ?? this.style, near.depth)
           if (!seen) continue
@@ -1220,6 +1436,7 @@ export class Engine {
       if (best >= 0) return { kind: 'edge', index: best }
     }
     if (face && kinds.includes('face')) return { kind: 'face', index: face.index }
+    if (capped && kinds.includes('face')) return null
     const datums = this.datumMeshes.filter((d) => d.object.visible)
     if (kinds.includes('datum') && datums.length) {
       const objects = datums.map((d) => d.object)
@@ -1293,6 +1510,7 @@ export class Engine {
         this.fieldShown = { data: zebra.positions, mesh }
       }
     }
+    this.keepFieldWhole()
     this.showFaces()
     this.analysisLines.traverse((o) => {
       ;(o as THREE.Line).geometry?.dispose()
@@ -1334,7 +1552,7 @@ export class Engine {
       m.mesh.geometry.dispose()
       m.plain.dispose()
       m.look?.free()
-      if (m.passes) disposePasses(m.passes.geometry)
+      m.passes?.geometry.forEach(disposePasses)
     }
     this.meshGroup.clear()
     this.meshBodies = []
@@ -1390,8 +1608,11 @@ export class Engine {
     clientY: number,
   ): { body: string; triangle: number; point: THREE.Vector3 } | null {
     if (!this.meshBodies.length) return null
-    this.raycaster.setFromCamera(this.ndc(clientX, clientY), this.camera)
-    const hit = this.raycaster.intersectObjects(this.meshBodies.map((m) => m.mesh))[0]
+    const hit = this.cutting.cast(
+      this.raycastFrom(clientX, clientY),
+      this.meshBodies.map((m) => m.mesh),
+      { whole: (h) => this.isWhole(h) },
+    ).hits[0]
     if (!hit || hit.faceIndex == null) return null
     return {
       body: hit.object.userData.meshBody as string,
@@ -1546,8 +1767,11 @@ export class Engine {
 
   /** The annotation under the cursor, if any. */
   pickAnnotation(clientX: number, clientY: number): number | null {
-    this.raycaster.setFromCamera(this.ndc(clientX, clientY), this.camera)
-    return this.annotations.pick(this.raycaster)
+    for (const { caster } of this.cutting.casters(this.raycastFrom(clientX, clientY))) {
+      const id = this.annotations.pick(caster)
+      if (id !== null) return id
+    }
+    return null
   }
 
   // ---- Camera ----
@@ -1652,6 +1876,7 @@ export class Engine {
   }
 
   view(name: ViewName, plane?: PlaneData): void {
+    this.cutting.shownBox(this.bounds, this.shownBounds)
     if (name === 'normal' || name === 'normal_to') {
       if (!plane) return
       const n = v3(plane.normal)
@@ -1660,6 +1885,20 @@ export class Engine {
     } else if (name === 'fit') this.viewCamera.fit()
     else this.viewCamera.orient(STANDARD_VIEWS[name])
   }
+}
+
+/** The planes each vertex ignores, for the faces of whole bodies. */
+function wholeVertices(
+  g: THREE.BufferGeometry,
+  faceRanges: Uint32Array,
+  whole: WholeTopology,
+): THREE.BufferAttribute {
+  const skip = new Float32Array(g.getAttribute('position').count)
+  const index = g.getIndex()!
+  for (const f of whole.face)
+    for (let i = 3 * faceRanges[f]!; i < 3 * faceRanges[f + 1]!; i++)
+      skip[index.getX(i)] = SKIP_SECTION
+  return new THREE.BufferAttribute(skip, 1)
 }
 
 /** Chain lines along axes, a little longer than the faces they belong to. */

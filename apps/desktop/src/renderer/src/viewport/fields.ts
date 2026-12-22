@@ -29,6 +29,8 @@ export interface FieldOverlay {
   positions: Float32Array
   normals: Float32Array
   indices: Uint32Array
+  /** As the drawn body's. */
+  faceRanges?: Uint32Array
   values: Float32Array
   min: number
   max: number
@@ -44,6 +46,7 @@ export interface ZebraOverlay {
   positions: Float32Array
   normals: Float32Array
   indices: Uint32Array
+  faceRanges?: Uint32Array
   stripes: number
   /** Share of each period that is black, 0–1. */
   width: number
@@ -64,6 +67,7 @@ export function decodeField(f: FieldData, ramp: Ramp): FieldOverlay {
     positions: decodeF32(f.positions),
     normals: decodeF32(f.normals),
     indices: decodeU32(f.indices),
+    faceRanges: decodeU32(f.face_ranges),
     values: decodeF32(f.values),
     min: f.min,
     max: f.max,
@@ -182,11 +186,13 @@ export function recolor(mesh: THREE.Mesh, f: FieldOverlay): void {
 const ZEBRA_VERTEX = /* glsl */ `
 varying vec3 vNormal;
 varying vec3 vView;
+#include <clipping_planes_pars_vertex>
 void main() {
-  vec4 mv = modelViewMatrix * vec4(position, 1.0);
+  vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+  #include <clipping_planes_vertex>
   vNormal = normalize(normalMatrix * normal);
-  vView = -mv.xyz;
-  gl_Position = projectionMatrix * mv;
+  vView = -mvPosition.xyz;
+  gl_Position = projectionMatrix * mvPosition;
 }
 `
 
@@ -200,7 +206,10 @@ uniform float sharpness;
 uniform int direction;
 varying vec3 vNormal;
 varying vec3 vView;
+#include <clipping_planes_pars_fragment>
 void main() {
+  vec4 diffuseColor = vec4(1.0);
+  #include <clipping_planes_fragment>
   vec3 n = normalize(vNormal);
   if (!gl_FrontFacing) n = -n;
   vec3 v = isOrthographic ? vec3(0.0, 0.0, 1.0) : normalize(vView);
@@ -224,6 +233,7 @@ export function zebraMesh(z: ZebraOverlay): THREE.Mesh {
   const m = new THREE.ShaderMaterial({
     vertexShader: ZEBRA_VERTEX,
     fragmentShader: ZEBRA_FRAGMENT,
+    clipping: true,
     side: THREE.DoubleSide,
     polygonOffset: true,
     polygonOffsetFactor: 1,

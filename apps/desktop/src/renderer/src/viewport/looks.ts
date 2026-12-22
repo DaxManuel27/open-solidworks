@@ -52,6 +52,21 @@ export class LookMaterials {
 export const faceTable = (look: PartLook | undefined): Uint32Array =>
   look ? decodeU32(look.face_appearance) : new Uint32Array()
 
+/** The entry most of `faces` have, for cuts through what they belong to. */
+export function mainLook(
+  look: PartLook | undefined,
+  table: Uint32Array,
+  faces: Iterable<number>,
+): Appearance | null {
+  const votes = new Map<number, number>()
+  for (const f of faces) {
+    const entry = table[f] ?? DEFAULT_APPEARANCE
+    votes.set(entry, (votes.get(entry) ?? 0) + 1)
+  }
+  const [most] = [...votes].sort((a, b) => b[1] - a[1])
+  return look?.appearance_table[most?.[0] ?? DEFAULT_APPEARANCE] ?? null
+}
+
 /** The material slot of a face when `[base, ...table]` are its mesh's materials. */
 export const tableSlot = (faces: Uint32Array, face: number): number =>
   (faces[face] ?? DEFAULT_APPEARANCE) === DEFAULT_APPEARANCE ? 0 : faces[face]! + 1
@@ -134,7 +149,7 @@ export class DecalSet {
 
   private drop(d: DecalMesh): void {
     // Its buffers belong to the part's mesh.
-    for (const name of ['position', 'normal']) d.geometry.deleteAttribute(name)
+    for (const name of Object.keys(d.geometry.attributes)) d.geometry.deleteAttribute(name)
     d.geometry.setIndex(null)
     d.geometry.dispose()
     for (const m of d.materials) m.free()
@@ -148,6 +163,8 @@ export class DecalSet {
 /** One part's look in an assembly, shared by its instances. */
 class ComponentPart {
   readonly materials: LookMaterials
+  /** Null for the default. */
+  main: Appearance | null = null
   readonly decals: DecalSet
 
   constructor(
@@ -163,6 +180,7 @@ class ComponentPart {
     this.materials.set(look?.appearance_table ?? [])
     this.decals.set(look?.decals ?? [])
     const faces = faceTable(look)
+    this.main = mainLook(look, faces, Array(this.faceRanges.length - 1).keys())
     this.mesh.clearGroups()
     for (const r of faceRuns(this.faceRanges, (f) => tableSlot(faces, f)))
       this.mesh.addGroup(r.start, r.count, r.slot)
@@ -232,6 +250,14 @@ export class ComponentLooks {
     if (override) return override
     const { base, table } = this.parts.get(part)!.materials
     return [how.derived ? this.overrides.base : base, ...table]
+  }
+
+  /** What a cut through the component looks like. */
+  look(id: string, part: string, derived: boolean): Appearance {
+    const override = this.overrides.table[this.table[id] ?? -1]
+    if (override) return override.appearance
+    const { main, materials } = this.parts.get(part)!
+    return main ?? (derived ? this.overrides.base : materials.base).appearance
   }
 
   /** The part's decals, which stay on over an override. */
