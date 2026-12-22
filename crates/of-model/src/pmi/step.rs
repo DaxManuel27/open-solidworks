@@ -56,6 +56,7 @@ fn default_size(kind: &PmiFeatureKind) -> &'static str {
         PmiFeatureKind::Width | PmiFeatureKind::Notch | PmiFeatureKind::Chamfer => "width",
         PmiFeatureKind::Pocket { .. } => "depth",
         PmiFeatureKind::Slot { .. } => "width",
+        PmiFeatureKind::Cone => "angle",
         _ => "diameter",
     }
 }

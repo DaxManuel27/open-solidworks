@@ -14,7 +14,7 @@ use super::model::{
 use super::symbols::{GtolRow, Modifier};
 use super::tolerance::{FitDisplay, Tolerance};
 use crate::resolve::{Resolved, resolve};
-use crate::{State, Units};
+use crate::{FaceLookup, State, Units};
 
 /// A feature measured on the model.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -118,9 +118,8 @@ fn info(shape: &Shape, f: u32) -> Option<FaceInfo> {
     shape.face_info(f).ok()
 }
 
-/// The axial extent of a face, from its edges.
-fn axial(shape: &Shape, f: u32, origin: DVec3, axis: DVec3) -> (f64, f64) {
-    let edges = shape.face_edges();
+/// The axial extent of a face, from its edges (`edges` lists every face's).
+fn axial(shape: &Shape, edges: &[Vec<u32>], f: u32, origin: DVec3, axis: DVec3) -> (f64, f64) {
     let mut lo = f64::INFINITY;
     let mut hi = f64::NEG_INFINITY;
     for e in edges.get(f as usize).into_iter().flatten() {
@@ -148,9 +147,11 @@ fn facing(d: DVec3) -> f64 {
     }
 }
 
-/// Sizes and anchor of a feature from its faces.
+/// Sizes and anchor of a feature from its faces. `edges` is the shape's
+/// [`Shape::face_edges`], which costs too much to ask for again per feature.
 fn measure_feature(
     shape: &Shape,
+    edges: &[Vec<u32>],
     f: &PmiFeature,
     faces: &[u32],
 ) -> (BTreeMap<String, f64>, DVec3, DVec3) {
@@ -187,12 +188,12 @@ fn measure_feature(
                 // hole opens to (where its counterbore or the top is).
                 let (lo, hi) = infos
                     .iter()
-                    .map(|(g, _)| axial(shape, *g, c.axis_origin, axis))
+                    .map(|(g, _)| axial(shape, edges, *g, c.axis_origin, axis))
                     .fold((f64::INFINITY, f64::NEG_INFINITY), |a, b| {
                         (a.0.min(b.0), a.1.max(b.1))
                     });
                 sizes.insert("diameter".into(), 2.0 * c.radius);
-                let (mlo, mhi) = axial(shape, *face, c.axis_origin, axis);
+                let (mlo, mhi) = axial(shape, edges, *face, c.axis_origin, axis);
                 sizes.insert("depth".into(), hi - lo);
                 if let Some((_, big)) = cylinders
                     .iter()
@@ -203,6 +204,7 @@ fn measure_feature(
                     sizes.insert("counterbore_diameter".into(), 2.0 * big.radius);
                     let (blo, bhi) = axial(
                         shape,
+                        edges,
                         cylinders
                             .iter()
                             .find(|x| x.1.radius == big.radius)
@@ -217,8 +219,7 @@ fn measure_feature(
                     // The cone's widest circle and its angle.
                     if let Some((cone, _)) = infos.iter().find(|(_, i)| i.kind == SurfaceKind::Cone)
                     {
-                        let circles: Vec<(f64, f64)> = shape
-                            .face_edges()
+                        let circles: Vec<(f64, f64)> = edges
                             .get(*cone as usize)
                             .into_iter()
                             .flatten()
@@ -260,7 +261,7 @@ fn measure_feature(
         PmiFeatureKind::Boss | PmiFeatureKind::Cylinder => {
             if let Some((face, c)) = cylinders.first().copied() {
                 sizes.insert("diameter".into(), 2.0 * c.radius);
-                let (lo, hi) = axial(shape, *face, c.axis_origin, c.axis_dir);
+                let (lo, hi) = axial(shape, edges, *face, c.axis_origin, c.axis_dir);
                 sizes.insert("length".into(), hi - lo);
                 return (sizes, c.axis_origin + c.axis_dir * hi, c.axis_dir);
             }
@@ -272,7 +273,7 @@ fn measure_feature(
                 let d = d - a.axis_dir * d.dot(a.axis_dir);
                 sizes.insert("width".into(), 2.0 * a.radius);
                 sizes.insert("length".into(), d.length() + 2.0 * a.radius);
-                let (lo, hi) = axial(shape, cylinders[0].0, a.axis_origin, a.axis_dir);
+                let (lo, hi) = axial(shape, edges, cylinders[0].0, a.axis_origin, a.axis_dir);
                 sizes.insert("depth".into(), hi - lo);
                 let mid = a.axis_origin + d * 0.5;
                 return (sizes, mid + a.axis_dir * hi, a.axis_dir);
@@ -306,7 +307,7 @@ fn measure_feature(
                 let (lo, hi) = planes
                     .iter()
                     .filter(|p| p.1.normal.dot(axis).abs() < 1e-6)
-                    .map(|p| axial(shape, p.0, centroid, axis))
+                    .map(|p| axial(shape, edges, p.0, centroid, axis))
                     .fold((f64::INFINITY, f64::NEG_INFINITY), |a, b| {
                         (a.0.min(b.0), a.1.max(b.1))
                     });
@@ -317,7 +318,9 @@ fn measure_feature(
             }
         }
         PmiFeatureKind::Cone => {
-            sizes.insert("angle".into(), 0.0);
+            // The included angle: the surface leans by half of it.
+            let lean = first.normal.dot(first.axis_dir).abs().min(1.0).asin();
+            sizes.insert("angle".into(), 2.0 * lean);
             return (sizes, first.axis_origin, first.axis_dir);
         }
         PmiFeatureKind::Sphere => {
@@ -328,16 +331,22 @@ fn measure_feature(
             sizes.insert("radius".into(), first.radius);
         }
         PmiFeatureKind::Chamfer => {
-            let longest = shape
-                .face_edges()
+            let longest = edges
                 .get(*faces.first().unwrap_or(&0) as usize)
                 .into_iter()
                 .flatten()
                 .filter_map(|e| shape.edge_info(*e).ok())
                 .map(|e| e.length)
                 .fold(0.0, f64::max);
-            if longest > 0.0 {
-                sizes.insert("width".into(), first.area / longest);
+            let width = if first.kind == SurfaceKind::Cone {
+                faces
+                    .first()
+                    .and_then(|f| super::recognize::slant_width(shape, *f, &edges[*f as usize]))
+            } else {
+                (longest > 0.0).then(|| first.area / longest)
+            };
+            if let Some(width) = width {
+                sizes.insert("width".into(), width);
             }
         }
         _ => {}
@@ -639,10 +648,15 @@ pub fn evaluate(pmi: &Pmi, state: &State, units: Units) -> PmiState {
             })
             .unwrap_or_default(),
     };
+    let edges = match shape {
+        Some(s) if !pmi.features.is_empty() => s.face_edges(),
+        _ => Vec::new(),
+    };
+    let mut lookup = FaceLookup::new(state);
     for f in &pmi.features {
-        let faces = super::recognize::resolve_faces(state, f);
+        let faces = super::recognize::resolve_faces(&mut lookup, f);
         let (sizes, anchor, dir) = match (&faces, ctx.shape) {
-            (Some(faces), Some(s)) if !faces.is_empty() => measure_feature(s, f, faces),
+            (Some(faces), Some(s)) if !faces.is_empty() => measure_feature(s, &edges, f, faces),
             _ => (BTreeMap::new(), DVec3::ZERO, DVec3::Z),
         };
         ctx.features.insert(
@@ -786,6 +800,7 @@ fn annotation(
                         }
                         PmiFeatureKind::Pocket { .. } => "depth",
                         PmiFeatureKind::Slot { .. } => "width",
+                        PmiFeatureKind::Cone => "angle",
                         _ => "diameter",
                     }
                 } else {

@@ -1,16 +1,19 @@
-// Checks Phase 1 to 6 behaviour against the feature specs in docs/features,
+// Checks Phase 1 to 7 behaviour against the feature specs in docs/features,
 // driving `openforge serve` over JSON-RPC the way the desktop and MCP clients do.
 //
 //   cargo build && pnpm conformance [filter]
 //
 // Each check names the spec section it comes from. Exit status is nonzero when a
-// check fails; the report lists every result.
+// check fails; the report lists every result. Areas 16 to 18 must have a check or
+// a named desktop smoke scenario for every row of the catalog (SMOKE lines); rows
+// nothing covers yet are listed as OPEN.
 import { spawn } from 'node:child_process'
-import { mkdtempSync, existsSync, statSync } from 'node:fs'
+import { mkdtempSync, existsSync, readFileSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import readline from 'node:readline'
+import { DESKTOP, phase7Checks } from './conformance/phase-7.mjs'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const exe = join(root, 'target/debug', process.platform === 'win32' ? 'openforge.exe' : 'openforge')
@@ -3861,10 +3864,14 @@ check(
   },
 )
 
+// 16 to 19: the rest of Phase 7
+phase7Checks({ check, call, fails, expect, near, tmp, topology, face, edge, facing })
+
 // ---- run ----
 const results = []
+const wanted = (c) => !filter || `${c.spec} ${c.name}`.toLowerCase().includes(filter)
 for (const c of checks) {
-  if (filter && !`${c.spec} ${c.name}`.toLowerCase().includes(filter)) continue
+  if (!wanted(c)) continue
   try {
     await c.fn()
     results.push({ ...c, ok: true })
@@ -3879,6 +3886,34 @@ for (const c of checks) {
 core.kill()
 for (const r of results)
   console.log(`${r.ok ? 'PASS' : 'FAIL'}  ${r.spec} — ${r.name}${r.ok ? '' : `\n      ${r.error}`}`)
-const failed = results.filter((r) => !r.ok).length
-console.log(`\n${results.length - failed} of ${results.length} checks passed`)
+
+// What only the desktop can prove is left to its smoke scenarios.
+const smoke = readFileSync(join(root, 'scripts/visuals-smoke.mjs'), 'utf8')
+const scenarios = smoke.match(/const SCENARIOS = \{([^}]*)\}/)[1].match(/\w+/g)
+let failed = results.filter((r) => !r.ok).length
+const open = []
+for (const d of DESKTOP.filter(wanted)) {
+  const { spec, name, scenario } = d
+  if (!scenario) open.push(d)
+  if (!scenario) console.log(`OPEN  ${spec} — ${name}\n      no smoke scenario yet`)
+  else if (scenarios.includes(scenario)) console.log(`SMOKE ${spec} — ${name} (${scenario})`)
+  else {
+    failed++
+    console.log(`FAIL  ${spec} — ${name}\n      no smoke scenario ${scenario}`)
+  }
+}
+// Every row of areas 16 to 18 has a check or a scenario.
+const catalog = readFileSync(join(root, 'docs/solidworks-feature-catalog.md'), 'utf8')
+for (const area of ['16', '17', '18']) {
+  const section = catalog.split(`\n## ${area}. `)[1].split('\n## ')[0]
+  const rows = section.match(/^\| .*/gm).slice(2)
+  for (const row of rows.map((r) => `${area} ${r.split(' | ')[0].slice(2)}`)) {
+    if ([...checks, ...DESKTOP].some((c) => c.spec === row)) continue
+    failed++
+    console.log(`FAIL  ${row}\n      no check covers this catalog row`)
+  }
+}
+const passed = results.filter((r) => r.ok).length
+console.log(`\n${passed} of ${results.length} checks passed`)
+if (open.length) console.log(`${open.length} desktop rows still open`)
 process.exit(failed ? 1 : 0)

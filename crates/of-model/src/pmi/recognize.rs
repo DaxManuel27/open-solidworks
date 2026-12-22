@@ -7,12 +7,12 @@
 //! edges) and their axes. Results are keyed by the faces' stable names, so
 //! [`merge`] keeps IDs and names when the model is rebuilt.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use of_geom::{CurveKind, DVec3, FaceInfo, Kind, Shape, SurfaceKind};
 
 use super::model::{HoleForm, PatternKind, Pmi, PmiFeature, PmiFeatureKind, Recognition};
-use crate::{Ref, State};
+use crate::{FaceLookup, Ref, State};
 
 /// A feature found in the geometry, by face index.
 #[derive(Debug, Clone, PartialEq)]
@@ -105,6 +105,11 @@ impl Topo<'_> {
         i.area / (i.radius * len)
     }
 
+    /// The length of a conical face along its slope.
+    fn cone_width(&self, f: u32) -> Option<f64> {
+        slant_width(self.shape, f, &self.face_edges[f as usize])
+    }
+
     /// Whether every boundary edge of a face is a full circle or a seam.
     fn closed_round(&self, f: u32) -> bool {
         self.face_edges[f as usize].iter().all(|e| {
@@ -115,6 +120,21 @@ impl Topo<'_> {
             })
         })
     }
+}
+
+/// The length along its slope of a conical face cut square to its axis at
+/// both ends: its area over the mean length of those two circles.
+pub(super) fn slant_width(shape: &Shape, face: u32, edges: &[u32]) -> Option<f64> {
+    let mut around: BTreeMap<i64, f64> = BTreeMap::new();
+    let info = shape.face_info(face).ok()?;
+    for e in edges {
+        let e = shape.edge_info(*e).ok()?;
+        if e.kind == CurveKind::Circle {
+            let at = (e.start - info.axis_origin).dot(info.axis_dir);
+            *around.entry((at * 1e6).round() as i64).or_default() += e.length;
+        }
+    }
+    (around.len() == 2).then(|| 2.0 * info.area / around.values().sum::<f64>())
 }
 
 /// The part of `p - origin` square to the axis.
@@ -229,6 +249,30 @@ pub fn recognize(state: &State, opts: &Recognition) -> Result<Vec<Found>, String
                 });
             }
         }
+        // On a turned part or a boss the bevel is a cone between a
+        // cylinder and the end face it leads to.
+        if opts.chamfers && i.kind == SurfaceKind::Cone && !topo.hollow(f) {
+            let convex: Vec<&FaceInfo> = neighbours
+                .iter()
+                .filter(|g| topo.meet(f, **g) == Some(1))
+                .filter_map(|g| topo.info(*g))
+                .collect();
+            let end = convex
+                .iter()
+                .any(|o| o.kind == SurfaceKind::Plane && parallel(o.normal, i.axis_dir));
+            let side = convex
+                .iter()
+                .any(|o| o.kind == SurfaceKind::Cylinder && coaxial(o, i, tol));
+            if end && side && topo.cone_width(f).is_some_and(|w| w <= opts.chamfer_max) {
+                used[f as usize] = true;
+                out.push(Found {
+                    kind: PmiFeatureKind::Chamfer,
+                    faces: vec![f],
+                    members: vec![],
+                    pattern: None,
+                });
+            }
+        }
     }
 
     // Round groups: coaxial cylinders and cones of the same hand, joined
@@ -279,10 +323,14 @@ pub fn recognize(state: &State, opts: &Recognition) -> Result<Vec<Found>, String
         groups.entry(r).or_default().push(*f);
     }
     let full = |faces: &[u32]| -> bool {
-        // The cylinders of each radius together go all the way round.
+        // The cylinders of each radius together go all the way round, or a
+        // cone does.
         let mut by_radius: BTreeMap<i64, f64> = BTreeMap::new();
         for f in faces {
             let i = topo.info(*f).unwrap();
+            if i.kind == SurfaceKind::Cone && !topo.hollow(*f) && topo.closed_round(*f) {
+                return true;
+            }
             if i.kind == SurfaceKind::Cylinder {
                 *by_radius
                     .entry((i.radius * 1e4).round() as i64)
@@ -383,16 +431,22 @@ pub fn recognize(state: &State, opts: &Recognition) -> Result<Vec<Found>, String
             PmiFeatureKind::Cone
         } else {
             // A convex cylinder standing on a plane is a boss; one making
-            // up the outside of a turned part is a cylinder.
-            let boss = faces.iter().any(|f| {
-                topo.neighbours(*f).iter().any(|g| {
-                    topo.info(*g).is_some_and(|gi| {
-                        gi.kind == SurfaceKind::Plane
-                            && parallel(gi.normal, axis)
-                            && topo.meet(*f, *g) == Some(-1)
-                    })
+            // up the outside of a turned part is a cylinder, and so is the
+            // bottom of a groove, with a shoulder at each end.
+            let shoulders: Vec<f64> = faces
+                .iter()
+                .flat_map(|f| {
+                    let topo = &topo;
+                    topo.neighbours(*f)
+                        .into_iter()
+                        .filter(move |g| topo.meet(*f, *g) == Some(-1))
                 })
-            });
+                .filter_map(|g| topo.info(g))
+                .filter(|gi| gi.kind == SurfaceKind::Plane && parallel(gi.normal, axis))
+                .map(|gi| gi.normal.dot(axis))
+                .collect();
+            let boss = !shoulders.is_empty()
+                && (shoulders.iter().all(|d| *d > 0.0) || shoulders.iter().all(|d| *d < 0.0));
             if boss && opts.bosses {
                 PmiFeatureKind::Boss
             } else if opts.cylinders {
@@ -863,15 +917,21 @@ pub fn merge(pmi: &mut Pmi, state: &State, found: &[Found]) -> Vec<u32> {
         .flat_map(|a| a.kind.features())
         .collect();
     let old: Vec<PmiFeature> = pmi.features.iter().filter(|f| !f.manual).cloned().collect();
+    // The old features by faces, and the last number each base name has used.
+    let mut by_faces: HashMap<BTreeSet<String>, Vec<&PmiFeature>> = HashMap::new();
+    for o in &old {
+        by_faces.entry(key(&o.faces)).or_default().push(o);
+    }
+    let mut numbers: HashMap<&'static str, u32> = HashMap::new();
     let mut matched = BTreeSet::new();
     for f in found {
         let faces = names(&f.faces);
-        let k = key(&faces);
-        let same = old.iter().find(|o| {
-            !matched.contains(&o.id)
-                && std::mem::discriminant(&o.kind) == std::mem::discriminant(&f.kind)
-                && o.pattern == f.pattern
-                && key(&o.faces) == k
+        let same = by_faces.get(&key(&faces)).and_then(|same| {
+            same.iter().find(|o| {
+                !matched.contains(&o.id)
+                    && std::mem::discriminant(&o.kind) == std::mem::discriminant(&f.kind)
+                    && o.pattern == f.pattern
+            })
         });
         let (id, name) = match same {
             Some(o) => {
@@ -880,14 +940,17 @@ pub fn merge(pmi: &mut Pmi, state: &State, found: &[Found]) -> Vec<u32> {
             }
             None => {
                 let id = pmi.take_id();
-                let mut probe = Pmi {
-                    features: kept.clone(),
-                    ..Default::default()
-                };
-                probe.features.extend(old.iter().cloned());
+                let base = f.kind.base_name();
                 let name = match &f.pattern {
-                    Some(_) => format!("{} Pattern{}", f.kind.base_name(), id),
-                    None => probe.next_name(&f.kind),
+                    Some(_) => format!("{base} Pattern{id}"),
+                    None => {
+                        // `pmi` still holds every feature from before.
+                        let n = numbers
+                            .entry(base)
+                            .or_insert_with(|| pmi.last_number(&f.kind));
+                        *n += 1;
+                        format!("{base}{n}")
+                    }
                 };
                 new_ids.push(id);
                 (id, name)
@@ -911,9 +974,9 @@ pub fn merge(pmi: &mut Pmi, state: &State, found: &[Found]) -> Vec<u32> {
     }
     // Features annotations still use stay, so their annotations can show
     // as dangling rather than vanish.
-    for o in old {
+    for o in &old {
         if !matched.contains(&o.id) && referenced.contains(&o.id) {
-            kept.push(o);
+            kept.push(o.clone());
         }
     }
     pmi.features = kept;
@@ -922,13 +985,6 @@ pub fn merge(pmi: &mut Pmi, state: &State, found: &[Found]) -> Vec<u32> {
 
 /// Face indices of a feature's faces in the model as it is now; `None`
 /// when any of them is gone.
-pub fn resolve_faces(state: &State, feature: &PmiFeature) -> Option<Vec<u32>> {
-    feature
-        .faces
-        .iter()
-        .map(|r| match crate::resolve(state, r) {
-            Ok(crate::Resolved::Face { index, .. }) => Some(index),
-            _ => None,
-        })
-        .collect()
+pub fn resolve_faces(lookup: &mut FaceLookup, feature: &PmiFeature) -> Option<Vec<u32>> {
+    feature.faces.iter().map(|r| lookup.index(r)).collect()
 }
