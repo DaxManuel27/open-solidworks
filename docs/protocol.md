@@ -239,7 +239,7 @@ Snapshots carry the settings as `display`, with defaults filled in:
 | `views3d` | 3D views for model-based definition |
 | `snapshots` | `{id, name, pose, style, hidden?, section?, thumbnail?}` |
 | `walks` | `{name, keys: [{time, pose}]}`, times in seconds and increasing |
-| `section` | `{planes, zonal?, caps, cap_color?, by_geometry, exclude?}` or null |
+| `section` | `{planes, zonal?, caps, cap_color?, by_geometry, exclude?, exclude_components?}` or null. See [Section views](#section-views) |
 | `hidden_types` | One boolean per type, true when hidden, and `all` |
 | `tangent_edges` | `visible`, `phantom` or `removed` |
 | `body_styles` | Display style by body ID (parts) |
@@ -262,6 +262,8 @@ Snapshots carry the settings as `display`, with defaults filled in:
 | `display.snapshot.add`, `.update`, `.delete` | `{pose, name?, style?, hidden?, section?, thumbnail?}`; the same with `id`; `{ids}` |
 | `display.walk.add`, `.update`, `.delete` | `{keys, name?}`; `{name, new_name?, keys?}`; `{names}` |
 | `display.section.set`, `.clear` | `{section}`; `{}` |
+| `display.section.planes` | `{section?}`; returns `{planes}`, the world planes to clip with |
+| `display.section.geometry` | `{section?, frame?}`; returns `{planes, faces, mesh, uncapped}`, the measured cut faces |
 | `display.options.set` | `{hidden_types?, tangent_edges?, realistic?, cartoon?, perspective?, viewports?}`; `hidden_types` may list only the types that change |
 | `display.model_break.set` | `{model_break}` or null |
 | `display.front.set` | `{pose}` or null |
@@ -272,6 +274,42 @@ Snapshots carry the settings as `display`, with defaults filled in:
 | `display.sun.path` | `{latitude, longitude, date, utc_offset?, from?, to?, step?}`; returns `{samples: [{time, elevation, azimuth, direction}], sunrise, sunset, daylight_minutes}`. Sunrise and sunset are for the sun's centre without refraction, null if there is none that day |
 
 `.add` returns the new ID as `created`, except for named views and walks, which go by name.
+
+### Section views
+
+A section plane is `{reference?, component?, origin?, normal?, offset, rotation, flip}`. It starts at
+its `reference` (a plane or flat face; in an assembly inside `component`, a list of instance keys, or
+the assembly's own plane without one) or at `origin` and `normal`. It turns by `rotation[0]` about the
+starting plane's X axis, then by `rotation[1]` about the starting plane's Y axis, then moves `offset`
+along its turned normal. Rotations turn about the starting plane's origin; for a face that is its
+centroid. An explicit plane's X axis is world Y × normal, or world X for a normal along Y.
+
+The side the normal points at is hidden, and `flip` hides the other one without moving the plane. What
+is behind every plane, and inside `zonal` when it is given, stays.
+
+A `section` in any `display.*` edit is refused when a reference, `exclude` body or
+`exclude_components` component doesn't exist or a reference isn't flat. `exclude` is for parts,
+`exclude_components` (lists of instance keys; a subassembly covers its components) for assemblies.
+References can still break when the model changes: the two methods below then return the same error.
+
+`display.section.planes` and `display.section.geometry` use the document's section when `section` is
+omitted, whatever its `by_geometry` says, and change nothing. An assembly is cut where it is drawn,
+exploded or not. Ask again after an edit that moves geometry.
+
+- `planes`: `{source, index, origin, x_dir, normal, clip}`. `source` is `plane` with the index in
+  `section.planes`, or `zone` with 0 to 5 for min x, max x, min y, max y, min z and max z. `normal`
+  points at the hidden side. `clip` is `[a, b, c, d]` with `ax + by + cz + d ≥ 0` for what stays.
+  `display.section.geometry` adds `properties`, the area properties of all faces on the plane, or
+  null when there are none.
+- `faces`: `{body, component?, plane, area, perimeter, centroid, normal, u, v, ixx, iyy, ixy, polar,
+  principal, angle}`, as `section_properties` returns them; `plane` indexes `planes`.
+- `mesh`: a mesh like `scene.body` with one face per entry of `faces`, in order, whose edges are the
+  outlines, or null. MCP results leave it out.
+- `uncapped`: `{body, component?, reason}` for surface and mesh bodies the cut crosses, and solids the
+  kernel failed on.
+
+Hidden bodies and components aren't cut. Where a plane only touches a body's own flat face there is no
+cut face, so a plane on an outside face cuts nothing (`section_properties` counts that face).
 
 Meshes (`scene.body` and an assembly's `scene.parts`) carry `edge_flags`, one uint32 per edge as
 base64: 0 a sharp or free edge, 1 a tangent edge (its faces are G1 along it, within 0.1°), 2 the
@@ -546,6 +584,8 @@ run `cargo run -p openforge -- generate` instead. -->
 | `update_walk` | `display.walk.update` | edit (draft) | `name`, `detail?`, `keys?`, `new_name?` |
 | `delete_walks` | `display.walk.delete` | edit (draft) | `names`, `detail?` |
 | `set_section_view` | `display.section.set` | edit (draft) | `section`, `detail?` |
+| `section_planes` | `display.section.planes` | read | `detail?`, `section?` |
+| `section_geometry` | `display.section.geometry` | read | `detail?`, `frame?`, `section?` |
 | `clear_section_view` | `display.section.clear` | edit (draft) | `detail?` |
 | `set_display_options` | `display.options.set` | edit (draft) | `cartoon?`, `detail?`, `hidden_types?`, `perspective?`, `realistic?`, `tangent_edges?`, `viewports?` |
 | `set_model_break` | `display.model_break.set` | edit (draft) | `detail?`, `model_break?` |

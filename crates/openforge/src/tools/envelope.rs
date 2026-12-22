@@ -316,6 +316,10 @@ fn trim(value: &mut Value, full: bool, mutating: bool) {
             i.remove("mesh");
         }
     }
+    // Cut faces carry their measures; the mesh is for drawing.
+    if o.contains_key("uncapped") {
+        o.remove("mesh");
+    }
     // Display settings are long and rarely needed; get_display has them all.
     if o.contains_key("features")
         && let Some(Value::Object(display)) = o.get_mut("display")

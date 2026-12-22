@@ -1329,19 +1329,22 @@ impl AsmSession {
         ))
     }
 
+    /// Where the shown explode steps put each instance; empty when none are.
+    pub(crate) fn shown_poses(&mut self) -> HashMap<Vec<String>, Pose> {
+        let Some(n) = self.explode else {
+            return HashMap::new();
+        };
+        let instances = self.asm.instances();
+        of_assembly::explode::explode(&instances, &self.asm.doc.active().explode, Some(n)).poses
+    }
+
     fn instances_json(&mut self) -> Vec<Value> {
         let instances = self.asm.instances();
-        let exploded = self.explode.map(|n| {
-            of_assembly::explode::explode(&instances, &self.asm.doc.active().explode, Some(n))
-        });
+        let shown_poses = self.shown_poses();
         instances
             .iter()
             .map(|i| {
-                let shown = exploded
-                    .as_ref()
-                    .and_then(|e| e.poses.get(&i.key))
-                    .copied()
-                    .unwrap_or(i.pose);
+                let shown = shown_poses.get(&i.key).copied().unwrap_or(i.pose);
                 json!({
                     "key": i.key,
                     "name": i.name,

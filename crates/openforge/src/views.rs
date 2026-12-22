@@ -7,13 +7,16 @@ use of_protocol::{MeshPayload, b64_f32, b64_u32};
 use serde_json::{Value, json};
 
 /// Display quality: chord deviation relative to model size, and angle.
-const ANGULAR: f64 = 0.35;
+pub(crate) const ANGULAR: f64 = 0.35;
+
+/// Chord deviation a shape is drawn with, mm.
+pub(crate) fn deflection(shape: &Shape) -> f64 {
+    let size = shape.bbox().map(|b| b.diagonal()).unwrap_or(100.0);
+    (size * 0.0008).clamp(0.002, 0.5)
+}
 
 pub fn mesh(shape: &Shape) -> Result<MeshPayload, String> {
-    let size = shape.bbox().map(|b| b.diagonal()).unwrap_or(100.0);
-    let m = shape
-        .mesh((size * 0.0008).clamp(0.002, 0.5), ANGULAR)
-        .map_err(|e| e.0)?;
+    let m = shape.mesh(deflection(shape), ANGULAR).map_err(|e| e.0)?;
     let vertices: Vec<f32> = (0..shape.count(Kind::Vertex))
         .filter_map(|i| shape.vertex_point(i).ok())
         .flat_map(|p| [p.x as f32, p.y as f32, p.z as f32])

@@ -508,6 +508,16 @@ pub fn section_properties(
             (cut, plane)
         }
     };
+    planar_properties(&shape, &plane, &frame)
+}
+
+/// Area properties of faces that lie in `plane`, with the centroid in
+/// `frame`.
+pub fn planar_properties(
+    shape: &Shape,
+    plane: &Plane,
+    frame: &Frame,
+) -> Result<SectionProperties, String> {
     let p = shape.surface_props().map_err(|e| e.0)?;
     let n = plane.normal.normalize();
     // In-plane axes: the frame's X and Y when the section lies in its XY

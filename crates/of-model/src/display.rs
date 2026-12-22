@@ -516,6 +516,10 @@ pub struct SectionPlane {
     /// A plane or planar face to section on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reference: Option<crate::Ref>,
+    /// In an assembly, the component `reference` is in: instance keys from
+    /// the top. Empty for the assembly's own planes, and in parts.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub component: Vec<String>,
     /// Explicit plane when there's no reference: origin and normal.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<[f64; 3]>,
@@ -538,7 +542,8 @@ pub struct SectionView {
     #[schemars(length(max = 3))]
     #[serde(default)]
     pub planes: Vec<SectionPlane>,
-    /// A box region to keep instead of planes: min and max corners.
+    /// A box region to keep: min and max corners. With planes, what is
+    /// behind them and inside the box stays.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub zonal: Option<[[f64; 3]; 2]>,
     /// Draw caps over cut faces.
@@ -549,9 +554,13 @@ pub struct SectionView {
     /// Make real cut faces that can be picked and measured.
     #[serde(default)]
     pub by_geometry: bool,
-    /// Bodies left uncut.
+    /// Bodies left uncut (parts).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub exclude: Vec<BodyId>,
+    /// Components left uncut (assemblies): instance keys from the top. A
+    /// subassembly stands for everything in it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub exclude_components: Vec<Vec<String>>,
 }
 
 impl SectionView {
