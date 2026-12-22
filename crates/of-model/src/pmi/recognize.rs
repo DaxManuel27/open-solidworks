@@ -105,6 +105,11 @@ impl Topo<'_> {
         i.area / (i.radius * len)
     }
 
+    /// The length of a conical face along its slope.
+    fn cone_width(&self, f: u32) -> Option<f64> {
+        slant_width(self.shape, f, &self.face_edges[f as usize])
+    }
+
     /// Whether every boundary edge of a face is a full circle or a seam.
     fn closed_round(&self, f: u32) -> bool {
         self.face_edges[f as usize].iter().all(|e| {
@@ -115,6 +120,21 @@ impl Topo<'_> {
             })
         })
     }
+}
+
+/// The length along its slope of a conical face cut square to its axis at
+/// both ends: its area over the mean length of those two circles.
+pub(super) fn slant_width(shape: &Shape, face: u32, edges: &[u32]) -> Option<f64> {
+    let mut around: BTreeMap<i64, f64> = BTreeMap::new();
+    let info = shape.face_info(face).ok()?;
+    for e in edges {
+        let e = shape.edge_info(*e).ok()?;
+        if e.kind == CurveKind::Circle {
+            let at = (e.start - info.axis_origin).dot(info.axis_dir);
+            *around.entry((at * 1e6).round() as i64).or_default() += e.length;
+        }
+    }
+    (around.len() == 2).then(|| 2.0 * info.area / around.values().sum::<f64>())
 }
 
 /// The part of `p - origin` square to the axis.
@@ -229,6 +249,30 @@ pub fn recognize(state: &State, opts: &Recognition) -> Result<Vec<Found>, String
                 });
             }
         }
+        // On a turned part or a boss the bevel is a cone between a
+        // cylinder and the end face it leads to.
+        if opts.chamfers && i.kind == SurfaceKind::Cone && !topo.hollow(f) {
+            let convex: Vec<&FaceInfo> = neighbours
+                .iter()
+                .filter(|g| topo.meet(f, **g) == Some(1))
+                .filter_map(|g| topo.info(*g))
+                .collect();
+            let end = convex
+                .iter()
+                .any(|o| o.kind == SurfaceKind::Plane && parallel(o.normal, i.axis_dir));
+            let side = convex
+                .iter()
+                .any(|o| o.kind == SurfaceKind::Cylinder && coaxial(o, i, tol));
+            if end && side && topo.cone_width(f).is_some_and(|w| w <= opts.chamfer_max) {
+                used[f as usize] = true;
+                out.push(Found {
+                    kind: PmiFeatureKind::Chamfer,
+                    faces: vec![f],
+                    members: vec![],
+                    pattern: None,
+                });
+            }
+        }
     }
 
     // Round groups: coaxial cylinders and cones of the same hand, joined
@@ -279,10 +323,14 @@ pub fn recognize(state: &State, opts: &Recognition) -> Result<Vec<Found>, String
         groups.entry(r).or_default().push(*f);
     }
     let full = |faces: &[u32]| -> bool {
-        // The cylinders of each radius together go all the way round.
+        // The cylinders of each radius together go all the way round, or a
+        // cone does.
         let mut by_radius: BTreeMap<i64, f64> = BTreeMap::new();
         for f in faces {
             let i = topo.info(*f).unwrap();
+            if i.kind == SurfaceKind::Cone && !topo.hollow(*f) && topo.closed_round(*f) {
+                return true;
+            }
             if i.kind == SurfaceKind::Cylinder {
                 *by_radius
                     .entry((i.radius * 1e4).round() as i64)
@@ -383,16 +431,22 @@ pub fn recognize(state: &State, opts: &Recognition) -> Result<Vec<Found>, String
             PmiFeatureKind::Cone
         } else {
             // A convex cylinder standing on a plane is a boss; one making
-            // up the outside of a turned part is a cylinder.
-            let boss = faces.iter().any(|f| {
-                topo.neighbours(*f).iter().any(|g| {
-                    topo.info(*g).is_some_and(|gi| {
-                        gi.kind == SurfaceKind::Plane
-                            && parallel(gi.normal, axis)
-                            && topo.meet(*f, *g) == Some(-1)
-                    })
+            // up the outside of a turned part is a cylinder, and so is the
+            // bottom of a groove, with a shoulder at each end.
+            let shoulders: Vec<f64> = faces
+                .iter()
+                .flat_map(|f| {
+                    let topo = &topo;
+                    topo.neighbours(*f)
+                        .into_iter()
+                        .filter(move |g| topo.meet(*f, *g) == Some(-1))
                 })
-            });
+                .filter_map(|g| topo.info(g))
+                .filter(|gi| gi.kind == SurfaceKind::Plane && parallel(gi.normal, axis))
+                .map(|gi| gi.normal.dot(axis))
+                .collect();
+            let boss = !shoulders.is_empty()
+                && (shoulders.iter().all(|d| *d > 0.0) || shoulders.iter().all(|d| *d < 0.0));
             if boss && opts.bosses {
                 PmiFeatureKind::Boss
             } else if opts.cylinders {

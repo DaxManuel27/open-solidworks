@@ -611,12 +611,17 @@ pub fn auto_scheme(
                             );
                         }
                     }
-                    PmiFeatureKind::Plane => {
+                    PmiFeatureKind::Plane
+                    | PmiFeatureKind::Surface
+                    | PmiFeatureKind::Cone
+                    | PmiFeatureKind::Sphere => {
                         if f.faces.iter().any(|r| datum_faces.contains(r)) {
                             continue;
                         }
+                        let plane = matches!(f.kind, PmiFeatureKind::Plane);
                         match (&end, opts.tolerance_type) {
-                            (Some(e), ToleranceType::PlusMinus) => b.add(
+                            // Only planes have a distance to the end face.
+                            (Some(e), ToleranceType::PlusMinus) if plane => b.add(
                                 view,
                                 AnnotationKind3d::Location {
                                     from: e.clone(),

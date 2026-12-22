@@ -317,7 +317,9 @@ fn measure_feature(
             }
         }
         PmiFeatureKind::Cone => {
-            sizes.insert("angle".into(), 0.0);
+            // The included angle: the surface leans by half of it.
+            let lean = first.normal.dot(first.axis_dir).abs().min(1.0).asin();
+            sizes.insert("angle".into(), 2.0 * lean);
             return (sizes, first.axis_origin, first.axis_dir);
         }
         PmiFeatureKind::Sphere => {
@@ -336,8 +338,16 @@ fn measure_feature(
                 .filter_map(|e| shape.edge_info(*e).ok())
                 .map(|e| e.length)
                 .fold(0.0, f64::max);
-            if longest > 0.0 {
-                sizes.insert("width".into(), first.area / longest);
+            let width = if first.kind == SurfaceKind::Cone {
+                let edges = shape.face_edges();
+                faces
+                    .first()
+                    .and_then(|f| super::recognize::slant_width(shape, *f, &edges[*f as usize]))
+            } else {
+                (longest > 0.0).then(|| first.area / longest)
+            };
+            if let Some(width) = width {
+                sizes.insert("width".into(), width);
             }
         }
         _ => {}
@@ -786,6 +796,7 @@ fn annotation(
                         }
                         PmiFeatureKind::Pocket { .. } => "depth",
                         PmiFeatureKind::Slot { .. } => "width",
+                        PmiFeatureKind::Cone => "angle",
                         _ => "diameter",
                     }
                 } else {
