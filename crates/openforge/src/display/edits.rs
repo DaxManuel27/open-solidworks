@@ -147,9 +147,12 @@ pub struct AddSnapshot {
     pub pose: Pose,
     #[serde(default)]
     pub style: DisplayStyle,
-    /// Bodies hidden in it.
+    /// Bodies hidden in it, in a part.
     #[serde(default)]
     pub hidden: Vec<BodyId>,
+    /// Components hidden in it, in an assembly: instance keys from the top.
+    #[serde(default)]
+    pub hidden_components: Vec<Vec<String>>,
     #[serde(default)]
     pub section: Option<SectionView>,
     /// PNG thumbnail, base64.
@@ -169,6 +172,8 @@ pub struct UpdateSnapshot {
     pub style: Option<DisplayStyle>,
     #[serde(default)]
     pub hidden: Option<Vec<BodyId>>,
+    #[serde(default)]
+    pub hidden_components: Option<Vec<Vec<String>>>,
     /// null removes the section.
     #[serde(default, deserialize_with = "some")]
     pub section: Option<Option<SectionView>>,
@@ -252,6 +257,10 @@ pub struct SetOptions {
     pub hidden_types: Option<HiddenTypesPatch>,
     #[serde(default)]
     pub tangent_edges: Option<TangentEdges>,
+    /// How the model is drawn; bodies and components with a style of their own
+    /// keep it. null leaves it to the client again.
+    #[serde(default, deserialize_with = "some")]
+    pub style: Option<Option<DisplayStyle>>,
     /// Shadows and ambient occlusion. Turning it on turns cartoon off.
     #[serde(default)]
     pub realistic: Option<bool>,
@@ -266,6 +275,7 @@ pub struct SetOptions {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[schemars(extend("required" = ["model_break"]))]
 pub struct SetModelBreak {
     /// The break, or null to remove it.
     #[serde(deserialize_with = "nullable")]
@@ -273,6 +283,7 @@ pub struct SetModelBreak {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[schemars(extend("required" = ["pose"]))]
 pub struct SetFront {
     /// The orientation that becomes the front view, or null for the model's
     /// own axes.
@@ -281,6 +292,7 @@ pub struct SetFront {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[schemars(extend("required" = ["bodies", "style"]))]
 pub struct SetBodyStyle {
     #[schemars(length(min = 1))]
     pub bodies: Vec<BodyId>,
@@ -321,6 +333,17 @@ pub struct SetRender {
 
 fn given(name: Option<String>) -> Option<String> {
     name.map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+}
+
+/// `prefix` and a number no item has: one past their count, or the next free.
+pub(super) fn unused_name<'a>(
+    prefix: &str,
+    names: impl Iterator<Item = &'a String> + Clone,
+) -> String {
+    (names.clone().count() + 1..)
+        .map(|n| format!("{prefix} {n}"))
+        .find(|n| names.clone().all(|x| x != n))
+        .unwrap()
 }
 
 fn missing(what: &str, id: impl std::fmt::Display) -> RpcError {
@@ -378,10 +401,10 @@ pub fn edit(d: &mut Display, method: &str, params: Value) -> Result<Option<Optio
             // The defaults become the document's first, so IDs don't clash.
             d.lights_mut();
             let id = d.take_id();
-            let n = d.lights.len() + 1;
+            let name = unused_name(light_name(&p.kind), d.lights.iter().map(|l| &l.name));
             d.lights.push(Light {
                 id,
-                name: given(p.name).unwrap_or_else(|| format!("{} {n}", light_name(&p.kind))),
+                name: given(p.name).unwrap_or(name),
                 kind: p.kind,
                 color: p.color.unwrap_or([1.0; 3]),
                 intensity: p.intensity.unwrap_or(1.0),
@@ -394,24 +417,32 @@ pub fn edit(d: &mut Display, method: &str, params: Value) -> Result<Option<Optio
         "display.light.update" => {
             let mut p: UpdateLight = args(params)?;
             p.name = given(p.name);
+            let (before, edited) = (d.lights.clone(), d.lights_edited);
+            let was = d.effective_lights();
             let l = d
                 .lights_mut()
                 .iter_mut()
                 .find(|l| l.id == p.id)
                 .ok_or_else(|| missing("light", p.id))?;
             patch!(l, p, name, kind, color, intensity, shadows, display, render);
+            // Setting what a light already has keeps the defaults as they were.
+            if d.lights == was {
+                (d.lights, d.lights_edited) = (before, edited);
+            }
         }
         "display.light.delete" => {
             let p: DisplayIds = args(params)?;
-            remove(d.lights_mut(), &p.ids, |l| &l.id, "light")?;
+            if !p.ids.is_empty() {
+                remove(d.lights_mut(), &p.ids, |l| &l.id, "light")?;
+            }
         }
         "display.camera.add" => {
             let p: AddCamera = args(params)?;
             let id = d.take_id();
-            let n = d.cameras.len() + 1;
+            let name = unused_name("Camera", d.cameras.iter().map(|c| &c.name));
             d.cameras.push(Camera {
                 id,
-                name: given(p.name).unwrap_or_else(|| format!("Camera {n}")),
+                name: given(p.name).unwrap_or(name),
                 pose: p.pose,
                 roll: p.roll,
                 locked: p.locked,
@@ -468,13 +499,14 @@ pub fn edit(d: &mut Display, method: &str, params: Value) -> Result<Option<Optio
         "display.snapshot.add" => {
             let p: AddSnapshot = args(params)?;
             let id = d.take_id();
-            let n = d.snapshots.len() + 1;
+            let name = unused_name("Snapshot", d.snapshots.iter().map(|s| &s.name));
             d.snapshots.push(Snapshot {
                 id,
-                name: given(p.name).unwrap_or_else(|| format!("Snapshot {n}")),
+                name: given(p.name).unwrap_or(name),
                 pose: p.pose,
                 style: p.style,
                 hidden: p.hidden,
+                hidden_components: p.hidden_components,
                 section: p.section,
                 thumbnail: p.thumbnail,
             });
@@ -488,7 +520,7 @@ pub fn edit(d: &mut Display, method: &str, params: Value) -> Result<Option<Optio
                 .iter_mut()
                 .find(|s| s.id == p.id)
                 .ok_or_else(|| missing("snapshot", p.id))?;
-            patch!(s, p, name, pose, style, hidden, section);
+            patch!(s, p, name, pose, style, hidden, hidden_components, section);
             if p.thumbnail.is_some() {
                 s.thumbnail = p.thumbnail;
             }
@@ -499,12 +531,8 @@ pub fn edit(d: &mut Display, method: &str, params: Value) -> Result<Option<Optio
         }
         "display.walk.add" => {
             let p: AddWalk = args(params)?;
-            let name = given(p.name).unwrap_or_else(|| {
-                (1..)
-                    .map(|n| format!("Walk {n}"))
-                    .find(|n| d.walks.iter().all(|w| w.name != *n))
-                    .unwrap()
-            });
+            let name = given(p.name)
+                .unwrap_or_else(|| unused_name("Walk", d.walks.iter().map(|w| &w.name)));
             d.walks.push(WalkPath {
                 name,
                 keys: keys(p.keys),
@@ -565,6 +593,7 @@ pub fn edit(d: &mut Display, method: &str, params: Value) -> Result<Option<Optio
                 d,
                 p,
                 tangent_edges,
+                style,
                 realistic,
                 cartoon,
                 perspective,

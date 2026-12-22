@@ -31,7 +31,17 @@ fn refused(s: &mut Session, method: &str, params: Value) -> String {
 }
 
 /// Each edit, and a JSON pointer into `display` with the value it leaves.
-fn edits() -> Vec<(&'static str, Value, &'static str, Value)> {
+/// Parts hide bodies in a snapshot, assemblies components.
+fn edits(assembly: bool) -> Vec<(&'static str, Value, &'static str, Value)> {
+    let snapshot = |bodies: Value, components: Value| {
+        if assembly {
+            ("hidden_components", components)
+        } else {
+            ("hidden", bodies)
+        }
+    };
+    let (hidden, some) = snapshot(json!([EXAMPLE_BODY]), json!([["2"]]));
+    let none = json!([]);
     vec![
         (
             "display.scene.set",
@@ -108,13 +118,13 @@ fn edits() -> Vec<(&'static str, Value, &'static str, Value)> {
         ("display.section.clear", json!({}), "/section", Value::Null),
         (
             "display.snapshot.add",
-            json!({ "pose": pose(2.0), "style": "wireframe", "hidden": [EXAMPLE_BODY], "thumbnail": "aGk=" }),
+            json!({ "pose": pose(2.0), "style": "wireframe", (hidden): some, "thumbnail": "aGk=" }),
             "/snapshots/0/style",
             json!("wireframe"),
         ),
         (
             "display.snapshot.update",
-            json!({ "id": 6, "name": "Bare", "hidden": [] }),
+            json!({ "id": 6, "name": "Bare", (hidden): none }),
             "/snapshots/0/name",
             json!("Bare"),
         ),
@@ -155,6 +165,18 @@ fn edits() -> Vec<(&'static str, Value, &'static str, Value)> {
             json!(false),
         ),
         (
+            "display.options.set",
+            json!({ "style": "hidden_lines_removed" }),
+            "/style",
+            json!("hidden_lines_removed"),
+        ),
+        (
+            "display.options.set",
+            json!({ "style": null }),
+            "/style",
+            Value::Null,
+        ),
+        (
             "display.model_break.set",
             json!({ "model_break": { "normal": [1, 0, 0], "start": 10, "end": 50, "gap": 5 } }),
             "/model_break/line",
@@ -176,10 +198,12 @@ fn edits() -> Vec<(&'static str, Value, &'static str, Value)> {
 }
 
 /// Run every edit, then undo and redo them all, comparing each state.
-fn check_edits(s: &mut Session, built: impl Fn(&Session) -> u64) {
-    let count = built(s);
+fn check_edits(s: &mut Session) {
+    let assembly = s.assembly().is_some();
+    // Assemblies have no build count: there a missing scene is the proof.
+    let count = s.model().build_count();
     let mut states = vec![ok(s, "display.get", json!({}))["display"].clone()];
-    for (method, params, at, want) in edits() {
+    for (method, params, at, want) in edits(assembly) {
         let r = ok(s, method, params.clone());
         let got = r["display"].pointer(at).unwrap_or(&Value::Null);
         assert_eq!(*got, want, "{method} {params}");
@@ -187,22 +211,27 @@ fn check_edits(s: &mut Session, built: impl Fn(&Session) -> u64) {
         states.push(ok(s, "display.get", json!({ "thumbnails": true }))["display"].clone());
     }
     let all = json!({ "thumbnails": true });
-    for want in states[1..states.len() - 1].iter().rev() {
+    for want in states[..states.len() - 1].iter().rev() {
         let r = ok(s, "doc.undo", json!({}));
         assert!(r.get("scene").is_none(), "undo sent the scene");
         assert_eq!(ok(s, "display.get", all.clone())["display"], *want);
     }
-    for want in &states[2..] {
-        ok(s, "doc.redo", json!({}));
+    for want in &states[1..] {
+        let r = ok(s, "doc.redo", json!({}));
+        assert!(r.get("scene").is_none(), "redo sent the scene");
         assert_eq!(ok(s, "display.get", all.clone())["display"], *want);
     }
-    assert_eq!(built(s), count, "a display edit rebuilt the model");
+    assert_eq!(
+        s.model().build_count(),
+        count,
+        "a display edit rebuilt the model"
+    );
 }
 
 #[test]
 fn part_edits_undo_and_never_rebuild() {
     let mut s = example_part();
-    check_edits(&mut s, |s| s.model().build_count() as u64);
+    check_edits(&mut s);
     let style = json!({ "bodies": [EXAMPLE_BODY], "style": "hidden_lines_visible" });
     let r = ok(&mut s, "display.body_style.set", style);
     assert_eq!(
@@ -242,7 +271,7 @@ fn assembly_edits_undo_and_style_components() {
     let dir = std::env::temp_dir().join(format!("openforge-display-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let mut s = example_assembly(&dir);
-    check_edits(&mut s, |_| 0);
+    check_edits(&mut s);
     let r = ok(
         &mut s,
         "display.component_style.set",
@@ -360,6 +389,26 @@ fn bad_edits_change_nothing() {
         ),
         ("display.render.set", json!({ "format": "gif" }), "format"),
         (
+            "display.render.set",
+            json!({ "samples": 4_000_000_000u32 }),
+            "samples",
+        ),
+        (
+            "display.section.set",
+            json!({ "section": { "planes": [{ "reference": { "type": "origin" } }] } }),
+            "flat face",
+        ),
+        (
+            "display.section.set",
+            json!({ "section": { "zonal": [[0, 0, 0], [1, 1, 1]], "exclude_components": [["1"]] } }),
+            "no components",
+        ),
+        (
+            "display.front.set",
+            json!({ "pose": { "position": [0, 0, 200], "target": [0, 0, 0], "up": [0, 0, 1] } }),
+            "line of sight",
+        ),
+        (
             "display.body_style.set",
             json!({ "bodies": ["b9:0"], "style": "shaded" }),
             "no body",
@@ -378,6 +427,11 @@ fn bad_edits_change_nothing() {
         (
             "display.sun.path",
             json!({ "latitude": 0, "longitude": 0, "date": "2026-02-30" }),
+            "not YYYY",
+        ),
+        (
+            "display.sun.path",
+            json!({ "latitude": 0, "longitude": 0, "date": "2026-6-1" }),
             "not YYYY",
         ),
         (
@@ -634,5 +688,198 @@ fn component_appearance_and_style_clear_separately() {
     ok(&mut s, "doc.undo", json!({}));
     let v = ok(&mut s, "doc.undo", json!({}));
     assert!(v["scene"].is_object(), "undoing the mate redraws");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn unused_default_names_and_unchanged_lights() {
+    let mut s = example_part();
+    let add = |s: &mut Session, method: &str| ok(s, method, json!({ "pose": pose(0.0) }));
+    for (kind, list) in [
+        ("camera", "cameras"),
+        ("snapshot", "snapshots"),
+        ("view3d", "views3d"),
+    ] {
+        let first = add(&mut s, &format!("display.{kind}.add"))["created"].clone();
+        add(&mut s, &format!("display.{kind}.add"));
+        let gone = json!({ "ids": [first] });
+        ok(&mut s, &format!("display.{kind}.delete"), gone);
+        let r = add(&mut s, &format!("display.{kind}.add"));
+        let name = |i: usize| r["display"][list][i]["name"].as_str().unwrap().to_owned();
+        assert!(name(0).ends_with(" 2") && name(1).ends_with(" 3"), "{r}");
+    }
+    let before = ok(&mut s, "display.get", json!({}));
+    let same = json!({ "id": 2, "intensity": 1.0, "name": "Key" });
+    let r = ok(&mut s, "display.light.update", same);
+    assert_eq!(r["revision"], before["revision"]);
+    assert_eq!(r["display"]["lights_edited"], false);
+}
+
+#[test]
+fn assemblies_hide_and_leave_out_components_not_bodies() {
+    let dir = std::env::temp_dir().join(format!("openforge-hidden-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut s = example_assembly(&dir);
+    let section = json!({ "planes": [{ "reference": { "type": "front_plane" } }], "exclude_components": [["1"]] });
+    let r = ok(
+        &mut s,
+        "display.view3d.add",
+        json!({ "pose": pose(0.0), "hidden_components": [["2"]], "section": section }),
+    );
+    let view = &r["display"]["views3d"][0];
+    assert_eq!(view["hidden_components"], json!([["2"]]));
+    assert_eq!(view["section"]["exclude_components"], json!([["1"]]));
+    let id = view["id"].clone();
+    for (method, params, want) in [
+        (
+            "display.view3d.update",
+            json!({ "id": id, "hidden_components": [["2"], ["9"]] }),
+            "no component 9",
+        ),
+        (
+            "display.snapshot.add",
+            json!({ "pose": pose(0.0), "hidden": [EXAMPLE_BODY] }),
+            "hidden_components",
+        ),
+        (
+            "display.section.set",
+            json!({ "section": { "zonal": [[0, 0, 0], [1, 1, 1]], "exclude": [EXAMPLE_BODY] } }),
+            "exclude_components",
+        ),
+    ] {
+        let message = refused(&mut s, method, params);
+        assert!(message.contains(want), "{method}: {message}");
+    }
+    // A component deleted since doesn't block editing the view it was in.
+    ok(&mut s, "asm.component.delete", json!({ "keys": ["2"] }));
+    let rename = json!({ "id": id, "name": "Base" });
+    ok(&mut s, "display.view3d.update", rename);
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn replaced_backgrounds_leave_and_missing_ones_block_nothing() {
+    let dir = std::env::temp_dir().join(format!("openforge-scenes-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut part = example_part();
+    ok(
+        &mut part,
+        "display.scene.set",
+        json!({ "library": "Outdoor" }),
+    );
+    for mut s in [part, example_assembly(&dir)] {
+        let stored = |s: &Session| match s.assembly() {
+            Some(a) => a.doc().textures.len(),
+            None => s.model().doc.appearances.textures.len(),
+        };
+        let id = add_image(&mut s);
+        ok(&mut s, "display.scene.set", image_scene(&id));
+        ok(&mut s, "display.scene.set", json!({ "library": "Outdoor" }));
+        assert_eq!(stored(&s), 0);
+        ok(&mut s, "doc.undo", json!({}));
+        assert_eq!(stored(&s), 1);
+    }
+    let mut s = example_part();
+    let id = add_image(&mut s);
+    ok(&mut s, "display.scene.set", image_scene(&id));
+    s.model_mut().doc.appearances.textures.clear();
+    ok(&mut s, "display.camera.add", json!({ "pose": pose(0.0) }));
+    refused(&mut s, "display.scene.set", {
+        let mut scene = image_scene(&id);
+        scene["scene"]["floor"] = json!(false);
+        scene
+    });
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn a_draft_that_only_changes_looks_commits_without_a_scene() {
+    let mut s = example_part();
+    let built = s.model().build_count();
+    let begin = |s: &mut Session| {
+        let at = ok(s, "display.get", json!({}));
+        let params = json!({ "generation": at["generation"], "revision": at["revision"] });
+        ok(s, "draft.begin", params)["id"].clone()
+    };
+    let apply = |s: &mut Session, id: &Value, method: &str, params: Value| {
+        let params = json!({ "id": id, "method": method, "params": params });
+        s.handle("draft.apply", params)
+    };
+    let id = begin(&mut s);
+    let perspective = json!({ "perspective": true });
+    apply(&mut s, &id, "display.options.set", perspective.clone()).unwrap();
+    let gold = json!({ "targets": [whole()], "library": "Gold" });
+    apply(&mut s, &id, "appearance.assign", gold).unwrap();
+    // Components need an assembly, which has no drafts.
+    let style = json!({ "component": ["1"], "style": "shaded" });
+    assert!(apply(&mut s, &id, "display.component_style.set", style).is_err());
+    let r = ok(&mut s, "draft.commit", json!({ "id": id }));
+    assert!(r.get("scene").is_none(), "sent the scene");
+    assert_eq!(r["display"]["perspective"], true);
+    assert_eq!(r["look"]["appearance_table"][0]["name"], "Gold");
+    assert_eq!(s.model().build_count(), built);
+    let again = ok(&mut s, "draft.commit", json!({ "id": id }));
+    assert_eq!(again["already_committed"], true);
+    // One undo step for the whole draft.
+    let r = ok(&mut s, "doc.undo", json!({}));
+    assert!(r.get("scene").is_none());
+    assert_eq!(r["display"]["perspective"], false);
+    assert_eq!(r["look"]["appearance_table"], json!([]));
+
+    // Geometry in the draft still rebuilds and redraws.
+    let id = begin(&mut s);
+    apply(&mut s, &id, "display.options.set", perspective).unwrap();
+    let deeper = json!({ "key": "f2.end1.depth", "value": 8 });
+    apply(&mut s, &id, "parameter.set", deeper).unwrap();
+    let r = ok(&mut s, "draft.commit", json!({ "id": id }));
+    assert!(r["scene"].is_object());
+}
+
+#[test]
+fn every_display_setting_is_saved() {
+    let dir = std::env::temp_dir().join(format!("openforge-saved-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    for (mut s, file) in [
+        (example_part(), "views.ofp"),
+        (example_assembly(&dir), "views.ofa"),
+    ] {
+        let assembly = s.assembly().is_some();
+        for (method, params, ..) in edits(assembly) {
+            if !method.ends_with(".delete") && !method.ends_with(".clear") {
+                // Renames and later IDs differ when nothing is deleted.
+                if method == "display.snapshot.update" || params["camera"] == 5 {
+                    continue;
+                }
+                ok(&mut s, method, params);
+            }
+        }
+        let break_at = json!({ "normal": [0, 1, 0], "start": 1, "end": 9 });
+        ok(
+            &mut s,
+            "display.model_break.set",
+            json!({ "model_break": break_at }),
+        );
+        ok(
+            &mut s,
+            "display.options.set",
+            json!({ "style": "wireframe" }),
+        );
+        ok(
+            &mut s,
+            "display.view3d.add",
+            json!({ "pose": pose(4.0), "name": "MBD" }),
+        );
+        let all = json!({ "thumbnails": true });
+        let want = ok(&mut s, "display.get", all.clone())["display"].clone();
+        for list in ["cameras", "named_views", "views3d", "snapshots", "walks"] {
+            assert_eq!(want[list].as_array().unwrap().len(), 1, "{list}");
+        }
+        assert!(want["section"].is_object() && want["front"].is_object());
+        let path = dir.join(file);
+        ok(&mut s, "doc.save", json!({ "path": path }));
+        let mut s = Session::new();
+        ok(&mut s, "doc.open", json!({ "path": path }));
+        assert_eq!(ok(&mut s, "display.get", all)["display"], want);
+    }
     std::fs::remove_dir_all(&dir).ok();
 }

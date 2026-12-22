@@ -4949,10 +4949,18 @@ export type SectionView = {
   cap_color?: [number, number, number] | null
   /** Draw caps over cut faces. */
   caps?: boolean
-  /** Bodies left uncut. */
+  /** Bodies of a part left uncut. */
   exclude?: string[]
+  /**
+   * Components of an assembly left uncut, with everything in them: instance
+   * keys from the top.
+   */
+  exclude_components?: string[][]
   planes?: SectionPlane[]
-  /** A box region to keep instead of planes: min and max corners. */
+  /**
+   * A box region to keep instead of planes, which must then be empty: min
+   * and max corners.
+   */
   zonal?: [[number, number, number], [number, number, number]] | null
 }
 
@@ -5283,17 +5291,28 @@ export type TextureMapping = {
   /** Projection direction, or the cylinder or sphere axis. */
   axis?: [number, number, number]
   kind?: MappingKind
+  /** Flips the image left to right, in place. */
   mirror_u?: boolean
+  /** Flips the image upside down, in place. */
   mirror_v?: boolean
-  /** Moves the texture right and up, in tiles. */
+  /**
+   * Moves the texture along its own turned right and up directions, in
+   * tiles. Mirroring doesn't change which way it moves.
+   */
   offset?: [number, number]
   /** Frame origin. */
   origin?: [number, number, number]
-  /** Counter-clockwise turn, radians. */
+  /**
+   * Counter-clockwise turn about the origin, radians, seen against the axis
+   * or from outside the cylinder or sphere.
+   */
   rotation?: number
   /** Size of one texture tile, mm (width, height). */
   size?: [number, number]
-  /** Texture up direction (V) in the frame. */
+  /**
+   * Texture up direction (V) in the frame. World Y, or else X, when it runs
+   * along the axis.
+   */
   up?: [number, number, number]
 }
 
@@ -5789,7 +5808,10 @@ export interface ToolArgs {
     configuration?: number | null
     /** `full` returns the untrimmed result; the default `summary` omits bulky snapshot fields. */
     detail?: 'summary' | 'full'
+    /** Bodies hidden in it, in a part. */
     hidden?: string[]
+    /** Components hidden in it, in an assembly: instance keys from the top. */
+    hidden_components?: string[][]
     /** Defaults to "3D View N". */
     name?: string | null
     /** Offered when publishing a 3D PDF. */
@@ -5808,6 +5830,7 @@ export interface ToolArgs {
     /** `full` returns the untrimmed result; the default `summary` omits bulky snapshot fields. */
     detail?: 'summary' | 'full'
     hidden?: string[] | null
+    hidden_components?: string[][] | null
     name?: string | null
     pose?: CameraPose | null
     publish?: boolean | null
@@ -5872,7 +5895,7 @@ export interface ToolArgs {
     detail?: 'summary' | 'full'
     /** Defaults to the file's name. */
     name?: string | null
-    /** A PNG or JPEG file, 8 MB at most. */
+    /** A PNG or JPEG file, 8 MB and 67 million pixels at most. */
     path?: string | null
   }
   /** An image file (mime, and base64 data with detail: full): a stored texture, or a built-in one's color, normal or bump map. */
@@ -5883,16 +5906,17 @@ export interface ToolArgs {
     /** Which image of a built-in texture. Stored textures have only one. */
     map?: TextureMap
   }
-  /** Put an image on faces, over their appearance, once. Without a mapping it is centred on the first face, sized to fit and wrapped around cylinders. The mask hides the image's transparent pixels or a colour. Returns created, the decal's ID. */
+  /** Put an image on faces, over their appearance, once. Without a mapping it is centred on the first face, sized to fit and wrapped around cylinders; a mapping's kind is projection (shown only on the side facing it), cylindrical or spherical. The mask hides the image's transparent pixels or a colour. Returns created, the decal's ID. */
   add_decal: {
     image: TextureRef
     faces: Ref[]
     /** `full` returns the untrimmed result; the default `summary` omits bulky snapshot fields. */
     detail?: 'summary' | 'full'
     /**
-     * Placement: the image is centred on `origin` and `size` is its width
-     * and height, mm. When omitted it is centred on the first face, sized to
-     * fit and wrapped around cylinders.
+     * Placement: `kind` projection, cylindrical or spherical; the image is
+     * centred on `origin` and `size` is its width and height, mm. When
+     * omitted it is centred on the first face, sized to fit and wrapped
+     * around cylinders.
      */
     mapping?: TextureMapping | null
     mask?: DecalMask
@@ -6043,8 +6067,10 @@ export interface ToolArgs {
     pose: CameraPose
     /** `full` returns the untrimmed result; the default `summary` omits bulky snapshot fields. */
     detail?: 'summary' | 'full'
-    /** Bodies hidden in it. */
+    /** Bodies hidden in it, in a part. */
     hidden?: string[]
+    /** Components hidden in it, in an assembly: instance keys from the top. */
+    hidden_components?: string[][]
     /** Defaults to "Snapshot N". */
     name?: string | null
     section?: SectionView | null
@@ -6058,6 +6084,7 @@ export interface ToolArgs {
     /** `full` returns the untrimmed result; the default `summary` omits bulky snapshot fields. */
     detail?: 'summary' | 'full'
     hidden?: string[] | null
+    hidden_components?: string[][] | null
     name?: string | null
     pose?: CameraPose | null
     /** null removes the section. */
@@ -6095,7 +6122,7 @@ export interface ToolArgs {
     /** `full` returns the untrimmed result; the default `summary` omits bulky snapshot fields. */
     detail?: 'summary' | 'full'
   }
-  /** Cut the displayed model open with up to three planes (a plane or planar face reference, or an origin and normal, each with offset, rotations and flip) or a box zone. Display only: the model keeps its geometry. `exclude` leaves bodies uncut. */
+  /** Cut the displayed model open with up to three planes (a plane or planar face reference, or an origin and normal, each with offset, rotations and flip) or a box zone, not both. Display only: the model keeps its geometry. `exclude` leaves bodies uncut, `exclude_components` components of an assembly. */
   set_section_view: {
     section: SectionView
     /** `full` returns the untrimmed result; the default `summary` omits bulky snapshot fields. */
@@ -6106,7 +6133,7 @@ export interface ToolArgs {
     /** `full` returns the untrimmed result; the default `summary` omits bulky snapshot fields. */
     detail?: 'summary' | 'full'
   }
-  /** Change display options: which entity types are hidden (or `all`), tangent edges (visible, phantom, removed), realistic or cartoon display, perspective, and the viewport layout. Omitted options stay. */
+  /** Change display options: which entity types are hidden (or `all`), tangent edges (visible, phantom, removed), the display style (shaded, with edges, hidden lines removed or visible, wireframe), realistic or cartoon display, perspective, and the viewport layout. Omitted options stay. */
   set_display_options: {
     /** Banded shading with outlines. Turning it on turns realistic off. */
     cartoon?: boolean | null
@@ -6117,42 +6144,47 @@ export interface ToolArgs {
     perspective?: boolean | null
     /** Shadows and ambient occlusion. Turning it on turns cartoon off. */
     realistic?: boolean | null
+    /**
+     * How the model is drawn; bodies and components with a style of their own
+     * keep it. null leaves it to the client again.
+     */
+    style?: ModelDisplayStyle | null
     tangent_edges?: ModelTangentEdges | null
     viewports?: Viewports | null
   }
   /** Show a long model with the band between two parallel planes hidden and the rest closed up to a gap. `start` and `end` are mm along `normal` from the origin. null removes it. Display only. */
   set_model_break: {
+    /** The break, or null to remove it. */
+    model_break: ModelBreak | null
     /** `full` returns the untrimmed result; the default `summary` omits bulky snapshot fields. */
     detail?: 'summary' | 'full'
-    /** The break, or null to remove it. */
-    model_break?: ModelBreak | null
   }
   /** Redefine the front view; the other standard views follow it. null goes back to the model's own axes. */
   set_front_view: {
-    /** `full` returns the untrimmed result; the default `summary` omits bulky snapshot fields. */
-    detail?: 'summary' | 'full'
     /**
      * The orientation that becomes the front view, or null for the model's
      * own axes.
      */
-    pose?: CameraPose | null
+    pose: CameraPose | null
+    /** `full` returns the untrimmed result; the default `summary` omits bulky snapshot fields. */
+    detail?: 'summary' | 'full'
   }
   /** Give bodies of a part their own display style, over the view's; null follows the view again. */
   set_body_style: {
     bodies: string[]
+    /** null follows the view's style again. */
+    style: ModelDisplayStyle | null
     /** `full` returns the untrimmed result; the default `summary` omits bulky snapshot fields. */
     detail?: 'summary' | 'full'
-    /** null follows the view's style again. */
-    style?: ModelDisplayStyle | null
   }
   /** Give a component of an assembly its own display style, over the view's; null follows the view again. A subassembly's style applies to its components without one. */
   set_component_style: {
     /** Instance keys from the top, as in the component tree's `key`. */
     component: string[]
+    /** null follows the view's style again. */
+    style: ModelDisplayStyle | null
     /** `full` returns the untrimmed result; the default `summary` omits bulky snapshot fields. */
     detail?: 'summary' | 'full'
-    /** null follows the view's style again. */
-    style?: ModelDisplayStyle | null
   }
   /** Change the render settings the desktop renders with: size, samples, time limit, denoise, bounces, DPI, camera and format (png, jpeg, tiff, bmp). Omitted settings stay. The core stores them; only the desktop produces images. */
   set_render: {
@@ -7422,7 +7454,7 @@ export const TOOL_EXAMPLES: { [K in ToolName]: ToolArgs[K][] } = {
   delete_walks: [{"names":["Walk 1"]}],
   set_section_view: [{"section":{"planes":[{"offset":2,"reference":{"type":"front_plane"}}]}}, {"section":{"cap_color":[0.8,0.2,0.2],"zonal":[[0,0,0],[30,20,5]]}}],
   clear_section_view: [{}],
-  set_display_options: [{"hidden_types":{"planes":true,"sketches":true},"tangent_edges":"phantom"}, {"perspective":true,"realistic":true,"viewports":{"layout":"four","linked":true}}],
+  set_display_options: [{"hidden_types":{"planes":true,"sketches":true},"style":"hidden_lines_removed","tangent_edges":"phantom"}, {"perspective":true,"realistic":true,"viewports":{"layout":"four","linked":true}}],
   set_model_break: [{"model_break":{"end":45,"gap":4,"line":"zigzag","normal":[1,0,0],"start":15}}, {"model_break":null}],
   set_front_view: [{"pose":{"position":[200,0,0],"target":[0,0,0],"up":[0,1,0]}}, {"pose":null}],
   set_body_style: [{"bodies":["b2:17a163b7910805aa"],"style":"wireframe"}],

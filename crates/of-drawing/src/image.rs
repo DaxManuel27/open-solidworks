@@ -47,9 +47,48 @@ pub fn encode_base64(data: &[u8]) -> String {
     base64::engine::general_purpose::STANDARD.encode(data)
 }
 
+/// Largest image side taken, pixels.
+pub const MAX_SIDE: u32 = 16_384;
+/// Most pixels in an image taken: 8192 × 8192. A small file can claim any
+/// size, so this is what bounds the memory decoding needs.
+pub const MAX_PIXELS: u64 = 1 << 26;
+
+fn check_size(width: u32, height: u32) -> Result<(), String> {
+    if width > MAX_SIDE || height > MAX_SIDE || u64::from(width) * u64::from(height) > MAX_PIXELS {
+        return Err(format!(
+            "the image is {width} × {height} pixels; the most is {} million, {MAX_SIDE} on a side",
+            MAX_PIXELS / 1_000_000
+        ));
+    }
+    Ok(())
+}
+
+const PNG_MAGIC: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+
+/// The width and height of a PNG or JPEG file, from its header alone.
+pub fn size(data: &[u8]) -> Result<(u32, u32), String> {
+    let (width, height) = if data.starts_with(&PNG_MAGIC) {
+        // IHDR always comes first.
+        match data.get(12..24) {
+            Some(b) if b.starts_with(b"IHDR") => (be32(&b[4..]), be32(&b[8..])),
+            _ => return Err("the PNG file is damaged".into()),
+        }
+    } else if data.starts_with(&[0xFF, 0xD8]) {
+        let (width, height, _) = jpeg_frame(data)?;
+        (width, height)
+    } else {
+        return Err("images must be PNG or JPEG".into());
+    };
+    if width == 0 || height == 0 {
+        return Err("the image is empty".into());
+    }
+    check_size(width, height)?;
+    Ok((width, height))
+}
+
 /// Decode a PNG or JPEG file.
 pub fn decode(data: &[u8]) -> Result<Image, String> {
-    if data.starts_with(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]) {
+    if data.starts_with(&PNG_MAGIC) {
         png(data)
     } else if data.starts_with(&[0xFF, 0xD8]) {
         jpeg(data)
@@ -95,6 +134,7 @@ fn png(data: &[u8]) -> Result<Image, String> {
     if width == 0 || height == 0 {
         return Err(bad());
     }
+    check_size(width, height)?;
     if interlace != 0 {
         return Err("interlaced PNG images aren't supported; save it without interlacing".into());
     }
@@ -109,19 +149,27 @@ fn png(data: &[u8]) -> Result<Image, String> {
     if !(depth == 8 || depth == 16 || (color == 3 && matches!(depth, 1 | 2 | 4))) {
         return Err(format!("{depth}-bit PNG images aren't supported"));
     }
-    let raw = miniz_oxide::inflate::decompress_to_vec_zlib(&idat).map_err(|_| bad())?;
     let bits = channels * usize::from(depth);
     let stride = (width as usize * bits).div_ceil(8);
     let bpp = (bits / 8).max(1);
     let (w, h) = (width as usize, height as usize);
-    if raw.len() < h * (stride + 1) {
+    // At most 8 bytes a pixel, so this can't overflow.
+    let size = h * (stride + 1);
+    use miniz_oxide::inflate::{TINFLStatus, decompress_to_vec_zlib_with_limit};
+    let mut rows = match decompress_to_vec_zlib_with_limit(&idat, size) {
+        Ok(raw) => raw,
+        // Data after the last row is ignored.
+        Err(e) if e.status == TINFLStatus::HasMoreOutput => e.output,
+        Err(_) => return Err(bad()),
+    };
+    if rows.len() < size {
         return Err(bad());
     }
-    // Undo the row filters.
-    let mut rows = vec![0u8; h * stride];
+    // Undo the row filters in place: each row moves down over the filter
+    // bytes before it.
     for y in 0..h {
-        let filter = raw[y * (stride + 1)];
-        let src = &raw[y * (stride + 1) + 1..(y + 1) * (stride + 1)];
+        let src = y * (stride + 1) + 1;
+        let filter = rows[src - 1];
         for x in 0..stride {
             let a = if x >= bpp {
                 rows[y * stride + x - bpp]
@@ -156,7 +204,7 @@ fn png(data: &[u8]) -> Result<Image, String> {
                 }
                 _ => return Err(bad()),
             };
-            rows[y * stride + x] = src[x].wrapping_add(pred);
+            rows[y * stride + x] = rows[src + x].wrapping_add(pred);
         }
     }
     // Samples as 8 bits, channel by channel.
@@ -204,6 +252,20 @@ fn png(data: &[u8]) -> Result<Image, String> {
 }
 
 fn jpeg(data: &[u8]) -> Result<Image, String> {
+    let (width, height, components) = jpeg_frame(data)?;
+    check_size(width, height)?;
+    Ok(Image {
+        width,
+        height,
+        pixels: Pixels::Jpeg {
+            data: data.to_vec(),
+            components,
+        },
+    })
+}
+
+/// Width, height and number of components from a JPEG's frame header.
+fn jpeg_frame(data: &[u8]) -> Result<(u32, u32, u8), String> {
     let mut pos = 2;
     while pos + 4 <= data.len() {
         if data[pos] != 0xFF {
@@ -230,14 +292,7 @@ fn jpeg(data: &[u8]) -> Result<Image, String> {
             if !matches!(components, 1 | 3 | 4) || width == 0 || height == 0 {
                 return Err("the JPEG file is damaged".into());
             }
-            return Ok(Image {
-                width,
-                height,
-                pixels: Pixels::Jpeg {
-                    data: data.to_vec(),
-                    components,
-                },
-            });
+            return Ok((width, height, components));
         }
         pos += 2 + len;
     }
@@ -282,5 +337,55 @@ mod tests {
         let img = decode(&jpeg).unwrap();
         assert_eq!((img.width, img.height), (640, 480));
         assert!(decode(b"GIF89a").is_err());
+        assert_eq!(size(&jpeg), Ok((640, 480)));
+        assert_eq!(size(&encode_png(3, 2, &rgba)), Ok((3, 2)));
+        // The largest a JPEG header can claim.
+        let mut huge = jpeg;
+        huge[7..11].fill(0xFF);
+        assert!(decode(&huge).unwrap_err().contains("65535"));
+        assert!(size(&huge).is_err());
+    }
+
+    /// A PNG of the given header with `data` as its compressed rows.
+    fn png_file(width: u32, height: u32, depth: u8, color: u8, data: &[u8]) -> Vec<u8> {
+        let mut out = PNG_MAGIC.to_vec();
+        let mut header = [width.to_be_bytes(), height.to_be_bytes()].concat();
+        header.extend([depth, color, 0, 0, 0]);
+        for (kind, body) in [(b"IHDR", &header[..]), (b"IDAT", data), (b"IEND", &[])] {
+            out.extend((body.len() as u32).to_be_bytes());
+            out.extend(kind);
+            out.extend(body);
+            out.extend([0; 4]);
+        }
+        out
+    }
+
+    #[test]
+    fn damaged_and_oversized_pngs_are_refused_before_decoding() {
+        let zip = |raw: &[u8]| miniz_oxide::deflate::compress_to_vec_zlib(raw, 6);
+        // Sizes whose row bytes overflow, or need gigabytes.
+        for (w, h) in [
+            (u32::MAX, u32::MAX),
+            (30_000, 30_000),
+            (MAX_SIDE + 1, 1),
+            (MAX_SIDE, MAX_SIDE),
+        ] {
+            let file = png_file(w, h, 16, 6, &zip(&[0; 100]));
+            let e = decode(&file).unwrap_err();
+            assert!(e.contains("pixels"), "{e}");
+            assert_eq!(size(&file).unwrap_err(), e);
+        }
+        // Rows that say less than the header promises, or were cut off.
+        let whole = zip(&[0, 1, 2, 0, 3, 4]);
+        assert!(decode(&png_file(2, 2, 8, 0, &whole)).is_ok());
+        assert!(decode(&png_file(2, 3, 8, 0, &whole)).is_err());
+        assert!(decode(&png_file(2, 2, 8, 0, &whole[..whole.len() / 2])).is_err());
+        assert!(decode(&png_file(2, 2, 8, 0, &whole)[..40]).is_err());
+        assert!(size(&PNG_MAGIC).is_err());
+        assert!(size(&png_file(0, 2, 8, 0, &whole)).is_err());
+        // Far more data than the header promises is not inflated.
+        let bomb = zip(&vec![0; 50 << 20]);
+        let img = decode(&png_file(2, 2, 8, 0, &bomb)).unwrap();
+        assert!(matches!(img.pixels, Pixels::Rgb { rgb, .. } if rgb == [0; 12]));
     }
 }

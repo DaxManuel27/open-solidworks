@@ -7,7 +7,7 @@ use serde::Serialize;
 
 use crate::appearance::{Appearance, Appearances, Decal, by_name, resolve_faces};
 use crate::materials::{self, Material};
-use crate::{BodyId, Document, Resolved, State, resolve};
+use crate::{BodyId, Document, FaceLookup, State};
 
 /// Index of a face with neither an assignment nor a material's appearance:
 /// it shows [`Appearance::default`].
@@ -121,9 +121,10 @@ pub fn look(doc: &Document, state: &State) -> Look {
                 .shape
                 .indices_in(&all.shape, of_geom::Kind::Face)
                 .unwrap_or_default();
+            let mut index = None;
             for f in faces {
                 if resolved.faces.get(f as usize) == Some(&None) {
-                    out.faces[f as usize] = out.intern(&look);
+                    out.faces[f as usize] = *index.get_or_insert_with(|| out.intern(&look));
                 }
             }
         }
@@ -131,6 +132,8 @@ pub fn look(doc: &Document, state: &State) -> Look {
     for (body, a) in state.meshes.iter().zip(&resolved.meshes) {
         let index = match a {
             Some(a) => slot(&mut out, *a),
+            // A scan's own colours say more than what it is made of.
+            None if body.mesh.colors.is_some() => DEFAULT,
             None => of_body(&body.id).map_or(DEFAULT, |look| out.intern(&look)),
         };
         out.meshes.push((body.id.clone(), index));
@@ -140,18 +143,12 @@ pub fn look(doc: &Document, state: &State) -> Look {
 }
 
 fn decals(state: &State, appearances: &Appearances) -> Vec<DecalLook> {
+    let mut lookup = FaceLookup::new(state);
     appearances
         .decals
         .iter()
         .map(|d| {
-            let mut faces: Vec<u32> = d
-                .faces
-                .iter()
-                .filter_map(|r| match resolve(state, r) {
-                    Ok(Resolved::Face { index, .. }) => Some(index),
-                    _ => None,
-                })
-                .collect();
+            let mut faces: Vec<u32> = d.faces.iter().filter_map(|r| lookup.index(r)).collect();
             faces.sort_unstable();
             faces.dedup();
             DecalLook {

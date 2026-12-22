@@ -13,7 +13,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::display::Display;
-use crate::{BodyId, FeatureId, Ref, State, resolve};
+use crate::{BodyId, FaceLookup, FeatureId, Ref, State};
 
 fn one() -> f64 {
     1.0
@@ -79,20 +79,25 @@ pub struct Mapping {
     /// Projection direction, or the cylinder or sphere axis.
     #[serde(default = "z_axis")]
     pub axis: [f64; 3],
-    /// Texture up direction (V) in the frame.
+    /// Texture up direction (V) in the frame. World Y, or else X, when it runs
+    /// along the axis.
     #[serde(default = "y_axis")]
     pub up: [f64; 3],
     /// Size of one texture tile, mm (width, height).
     #[serde(default = "tile")]
     pub size: [f64; 2],
-    /// Counter-clockwise turn, radians.
+    /// Counter-clockwise turn about the origin, radians, seen against the axis
+    /// or from outside the cylinder or sphere.
     #[serde(default)]
     pub rotation: f64,
+    /// Flips the image left to right, in place.
     #[serde(default)]
     pub mirror_u: bool,
+    /// Flips the image upside down, in place.
     #[serde(default)]
     pub mirror_v: bool,
-    /// Moves the texture right and up, in tiles.
+    /// Moves the texture along its own turned right and up directions, in
+    /// tiles. Mirroring doesn't change which way it moves.
     #[serde(default)]
     pub offset: [f64; 2],
 }
@@ -253,7 +258,7 @@ impl Appearance {
 }
 
 /// What an appearance is applied to.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case", tag = "type")]
 pub enum AppearanceTarget {
     Face {
@@ -305,7 +310,9 @@ pub enum DecalMask {
     },
 }
 
-/// An image applied over faces, once, centred on the mapping's origin.
+/// An image applied over faces, once, centred on the mapping's origin. The
+/// mapping is a projection, cylindrical or spherical; a projected image shows
+/// only on the sides facing it. See [`crate::texture_map`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Decal {
     pub id: u32,
@@ -315,7 +322,8 @@ pub struct Decal {
     pub mask: DecalMask,
     #[schemars(length(min = 1))]
     pub faces: Vec<Ref>,
-    /// Placement; `size` is the decal's width and height in mm.
+    /// Placement: `projection`, `cylindrical` or `spherical`, with `size` the
+    /// decal's width and height in mm.
     pub mapping: Mapping,
     #[serde(default = "one")]
     pub opacity: f64,
@@ -338,6 +346,10 @@ impl Decal {
                 .any(|v| !(0.0..=1.0).contains(v))
         {
             return Err("mask colour and tolerance must be between 0 and 1".into());
+        }
+        // Neither has one place for a single image.
+        if matches!(self.mapping.kind, MappingKind::Surface | MappingKind::Box) {
+            return Err("place a decal with a projection, cylindrical or spherical mapping".into());
         }
         self.mapping.validate()
     }
@@ -392,27 +404,31 @@ impl Appearances {
         store(&mut self.textures, name, mime, bytes)
     }
 
-    /// IDs of the stored images in use.
-    pub fn used_textures(&self) -> BTreeSet<String> {
+    /// IDs of the stored images these and `display`'s scene use.
+    pub fn used_textures(&self, display: &Display) -> BTreeSet<String> {
         let looks = self.assignments.iter().flat_map(|a| a.appearance.stored());
         let decals = self.decals.iter().filter_map(|d| d.image.stored());
-        looks.chain(decals).map(str::to_string).collect()
+        looks
+            .chain(decals)
+            .chain(display.stored_image())
+            .map(str::to_string)
+            .collect()
     }
 
-    /// Drop stored images neither these nor `display`'s scene refer to.
+    /// Drop stored images neither these nor `display`'s scene use, as saving
+    /// does.
     pub fn prune(&mut self, display: &Display) {
-        let (used, scene) = (self.used_textures(), display.stored_image());
-        self.textures
-            .retain(|id, _| used.contains(id) || scene == Some(id));
+        let used = self.used_textures(display);
+        self.textures.retain(|id, _| used.contains(id));
     }
 
-    /// Drop stored images that `before` used and neither these nor
-    /// `display`'s scene use now. Images added but not used yet stay.
-    pub fn release(&mut self, before: &Appearances, display: &Display) {
-        let (was, used) = (before.used_textures(), self.used_textures());
-        let scene = display.stored_image();
+    /// Drop stored images that were in use (`was`, from
+    /// [`Appearances::used_textures`] before an edit) and aren't now. Images
+    /// added but not used yet stay, until the document is saved.
+    pub fn release(&mut self, was: &BTreeSet<String>, display: &Display) {
+        let used = self.used_textures(display);
         self.textures
-            .retain(|id, _| used.contains(id) || scene == Some(id) || !was.contains(id));
+            .retain(|id, _| used.contains(id) || !was.contains(id));
     }
 
     pub fn validate(&self) -> Result<(), String> {
@@ -506,6 +522,7 @@ pub fn resolve_faces(state: &State, appearances: &Appearances) -> Resolution {
     let mut faces = Winners(vec![None; names.len()]);
     let mut meshes = Winners(vec![None; state.meshes.len()]);
     let mut missing = Vec::new();
+    let mut lookup = FaceLookup::new(state);
     for (a, assignment) in appearances.assignments.iter().enumerate() {
         let a = a as u32;
         let p = assignment.target.priority();
@@ -517,7 +534,7 @@ pub fn resolve_faces(state: &State, appearances: &Appearances) -> Resolution {
                 found = true;
             }
             AppearanceTarget::Face { face } => {
-                if let Ok(crate::Resolved::Face { index, .. }) = resolve(state, face) {
+                if let Some(index) = lookup.index(face) {
                     faces.apply(index as usize, a, p);
                     found = true;
                 }
@@ -865,7 +882,7 @@ mod tests {
         let plain = Display::default();
         a.prune(&plain);
         assert_eq!(a.textures.len(), 1);
-        let before = a.clone();
+        let before = a.used_textures(&plain);
         a.clear(&AppearanceTarget::Part);
         // The scene's background still uses it.
         let mut scene = crate::display::scenes().remove(0);

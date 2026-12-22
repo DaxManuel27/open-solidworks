@@ -545,6 +545,20 @@ fn finish(
     mut skipped: Vec<String>,
 ) -> Model3d {
     let bbox = bounds(&scene);
+    // Bodies are listed by body ID in a part and by instance key in an
+    // assembly, where hiding a component hides everything in it.
+    let hidden = |v: &View3d| -> Vec<String> {
+        let components: Vec<String> = v.hidden_components.iter().map(|k| k.join("/")).collect();
+        let hides = |id: &str| {
+            v.hidden.iter().any(|b| b.0 == id)
+                || components.iter().any(|c| {
+                    id.strip_prefix(&**c)
+                        .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+                })
+        };
+        let ids = bodies.iter().map(|(id, _)| id);
+        ids.filter(|id| hides(id)).cloned().collect()
+    };
     // (name, pose, shown annotations, hidden body ids)
     let placed: Vec<(u32, Option<u32>)> = annotations
         .iter()
@@ -560,12 +574,7 @@ fn finish(
                     v.name
                 ));
             }
-            (
-                v.name.clone(),
-                v.pose.clone(),
-                v.shown(&placed),
-                v.hidden.iter().map(|b| b.0.clone()).collect(),
-            )
+            (v.name.clone(), v.pose.clone(), v.shown(&placed), hidden(v))
         })
         .collect();
     if cams.is_empty() {
@@ -774,7 +783,9 @@ pub fn assembly_model(asm: &mut Assembly, views: Option<&[u32]>) -> Result<Model
                 color,
                 &mut scene,
             )?;
-            bodies.extend(b);
+            // Views hide components by key, not bodies.
+            let names = b.into_iter().flat_map(|(_, names)| names).collect();
+            bodies.push((inst.key.join("/"), names));
         }
     }
     if scene.meshes.is_empty() {

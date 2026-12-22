@@ -28,6 +28,7 @@ pub mod analysis;
 pub mod appearance;
 pub mod equations;
 pub mod evaluate;
+mod face_lookup;
 mod features;
 pub mod file;
 pub mod flat;
@@ -56,6 +57,7 @@ pub mod weldment;
 
 pub use bodies::{BodyDisplay, BodyId, Combine, KeepSide, MoveBody, SolidBody, SplitBody};
 pub use build::{Body, Datum, FeatureStatus, Model, State};
+pub use face_lookup::FaceLookup;
 pub use features::*;
 pub use naming::Naming;
 pub use ops::{CUT_REMOVES_NOTHING, HoleDims, convert_edges, hole_dims};

@@ -57,6 +57,7 @@ fn view(
         style: Default::default(),
         configuration: None,
         hidden: vec![],
+        hidden_components: vec![],
         section: None,
         annotations: vec![],
         annotation_view,
@@ -271,4 +272,43 @@ fn templates_round_trip_and_publishing_can_be_cancelled() {
         publish::part_model(&m.doc, m.state(), None)
     });
     assert_eq!(r.unwrap_err(), progress::CANCELLED);
+}
+
+#[test]
+fn a_view_of_an_assembly_hides_the_components_it_lists() {
+    let dir = common::Scratch::new("hidden");
+    let part = common::save(
+        &common::block_doc(120.0, 80.0, 10.0),
+        &dir.path("plate.ofp"),
+    );
+    // Two plates in a subassembly and a third beside it, all the same part.
+    let at = |z: f64| {
+        Some(of_assembly::Pose::from_translation(
+            of_model::geom::DVec3::Z * z,
+        ))
+    };
+    let mut sub = of_assembly::Assembly::default();
+    sub.insert(&part, None, None).unwrap();
+    sub.insert(&part, at(20.0), None).unwrap();
+    let sub_file = dir.path("sub.ofa");
+    sub.save(&sub_file).unwrap();
+    let mut a = of_assembly::Assembly::default();
+    a.insert(&sub_file, None, None).unwrap();
+    a.insert(&part, at(40.0), None).unwrap();
+    let shown = |a: &mut of_assembly::Assembly, hidden: &[&[&str]]| {
+        let mut v = view(1, "V", [200.0, 160.0, 150.0], [0.0, 1.0, 0.0], None);
+        v.hidden_components = hidden
+            .iter()
+            .map(|k| k.iter().map(|s| s.to_string()).collect())
+            .collect();
+        a.doc.display.views3d = vec![v];
+        let m = publish::assembly_model(a, None).unwrap();
+        let off = m.views[0].nodes.iter().filter(|(_, on)| !on).count();
+        m.scene.meshes.len() - off
+    };
+    assert_eq!(shown(&mut a, &[]), 3);
+    assert_eq!(shown(&mut a, &[&["2"]]), 2);
+    assert_eq!(shown(&mut a, &[&["1", "2"]]), 2);
+    // A subassembly takes everything in it along.
+    assert_eq!(shown(&mut a, &[&["1"]]), 1);
 }

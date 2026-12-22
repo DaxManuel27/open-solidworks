@@ -15,10 +15,13 @@ struct PartFile {
 }
 
 pub fn to_string(doc: &Document) -> String {
+    let mut document = doc.clone();
+    // Images nothing uses don't belong in the file.
+    document.appearances.prune(&document.display);
     let f = PartFile {
         format: FORMAT.into(),
         version: VERSION,
-        document: doc.clone(),
+        document,
     };
     serde_json::to_string_pretty(&f).expect("documents always serialize")
 }

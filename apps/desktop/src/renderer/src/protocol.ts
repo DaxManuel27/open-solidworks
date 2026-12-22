@@ -918,6 +918,8 @@ export interface DisplaySettings {
   section: SectionView | null
   hidden_types: Record<keyof HiddenTypesPatch, boolean>
   tangent_edges: ModelTangentEdges
+  /** The view's own display style; null leaves it to the viewport. */
+  style: ModelDisplayStyle | null
   /** Bodies drawn in their own style, by body ID (parts). */
   body_styles: Record<string, ModelDisplayStyle>
   /** Components drawn in their own style; the longest matching key wins. */
@@ -970,7 +972,10 @@ export interface SnapshotData {
   name: string
   pose: CameraPose
   style: ModelDisplayStyle
+  /** Body IDs (parts). */
   hidden?: string[]
+  /** Instance keys from the top (assemblies), each with everything in it. */
+  hidden_components?: string[][]
   section?: SectionView
   /** PNG, base64. */
   thumbnail?: string
@@ -1020,7 +1025,10 @@ export interface View3dData {
   pose: import('../../shared/tools.gen').CameraPose
   style?: string
   configuration?: number
+  /** Body IDs (parts). */
   hidden?: string[]
+  /** Instance keys from the top (assemblies), each with everything in it. */
+  hidden_components?: string[][]
   annotations?: number[]
   annotation_view?: number
   /** The section shown (see viewport/view-section.ts; drawn once P7.8 lands). */

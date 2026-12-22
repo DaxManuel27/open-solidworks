@@ -600,13 +600,13 @@ impl AsmSession {
                         // Mates to the instances it made go with it.
                         let tag_p = format!("@p{}.", p.id);
                         let tag_m = format!("@m{}", p.id);
+                        let made = |k: &str| k.contains(&tag_p) || k.ends_with(&tag_m);
                         s.asm.doc.mates.retain(|m| {
-                            !of_assembly::mate_refs(&m.kind).iter().any(|r| {
-                                r.component
-                                    .first()
-                                    .is_some_and(|k| k.contains(&tag_p) || k.ends_with(&tag_m))
-                            })
+                            !of_assembly::mate_refs(&m.kind)
+                                .iter()
+                                .any(|r| r.component.first().is_some_and(|k| made(k)))
                         });
+                        of_assembly::appearance::drop_overrides(&mut s.asm.doc, made);
                     } else {
                         for x in &mut s.asm.doc.patterns {
                             if x.id == p.id {

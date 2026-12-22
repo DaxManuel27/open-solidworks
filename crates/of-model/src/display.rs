@@ -61,6 +61,11 @@ impl Pose {
         if self.up.iter().map(|v| v * v).sum::<f64>() < 1e-18 {
             return Err("the up direction is zero".into());
         }
+        // Without this nothing says which way is right.
+        let unit = |v: [f64; 3]| of_geom::DVec3::from_array(v).normalize_or_zero();
+        if unit(d).cross(unit(self.up)).length() < 1e-6 {
+            return Err("the up direction runs along the line of sight".into());
+        }
         if let Some(f) = self.fov
             && !(0.01..3.0).contains(&f)
         {
@@ -538,7 +543,8 @@ pub struct SectionView {
     #[schemars(length(max = 3))]
     #[serde(default)]
     pub planes: Vec<SectionPlane>,
-    /// A box region to keep instead of planes: min and max corners.
+    /// A box region to keep instead of planes, which must then be empty: min
+    /// and max corners.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub zonal: Option<[[f64; 3]; 2]>,
     /// Draw caps over cut faces.
@@ -549,9 +555,42 @@ pub struct SectionView {
     /// Make real cut faces that can be picked and measured.
     #[serde(default)]
     pub by_geometry: bool,
-    /// Bodies left uncut.
+    /// Bodies of a part left uncut.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub exclude: Vec<BodyId>,
+    /// Components of an assembly left uncut, with everything in them: instance
+    /// keys from the top.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub exclude_components: Vec<Vec<String>>,
+}
+
+/// Whether a reference can be a section plane at all: planes, faces, sketches
+/// and datum features can.
+fn can_be_plane(r: &crate::Ref) -> bool {
+    use crate::Ref;
+    match r {
+        Ref::BodyTopology { kind, .. } => *kind == of_geom::Kind::Face,
+        Ref::FrontPlane
+        | Ref::TopPlane
+        | Ref::RightPlane
+        | Ref::Face { .. }
+        | Ref::Feature { .. }
+        | Ref::OrderedSketchContour(_)
+        | Ref::SketchContour { .. } => true,
+        Ref::Body { .. }
+        | Ref::Origin
+        | Ref::Edge { .. }
+        | Ref::Vertex { .. }
+        | Ref::SketchEntity { .. }
+        | Ref::CurveSegment { .. } => false,
+    }
+}
+
+fn component_keys(keys: &[Vec<String>]) -> Result<(), String> {
+    if keys.iter().any(Vec::is_empty) {
+        return Err("a component key is empty".into());
+    }
+    Ok(())
 }
 
 impl SectionView {
@@ -562,12 +601,22 @@ impl SectionView {
         if self.planes.is_empty() && self.zonal.is_none() {
             return Err("a section view needs a plane or a zone".into());
         }
+        if !self.planes.is_empty() && self.zonal.is_some() {
+            return Err("a section view has planes or a zone, not both".into());
+        }
+        if let Some(c) = &self.cap_color {
+            color("cap colours", c)?;
+        }
+        component_keys(&self.exclude_components)?;
         for p in &self.planes {
             if p.reference.is_none() && (p.origin.is_none() || p.normal.is_none()) {
                 return Err("each section plane needs a reference or an origin and normal".into());
             }
             if p.reference.is_none() && p.normal.is_some_and(|n| zero(&n)) {
                 return Err("a section plane's normal is zero".into());
+            }
+            if p.reference.as_ref().is_some_and(|r| !can_be_plane(r)) {
+                return Err("a section plane's reference must be a plane or a flat face".into());
             }
         }
         if let Some([lo, hi]) = self.zonal
@@ -587,9 +636,13 @@ pub struct Snapshot {
     pub pose: Pose,
     #[serde(default)]
     pub style: DisplayStyle,
-    /// Bodies hidden in it.
+    /// Bodies of a part hidden in it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub hidden: Vec<BodyId>,
+    /// Components of an assembly hidden in it, with everything in them:
+    /// instance keys from the top.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hidden_components: Vec<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub section: Option<SectionView>,
     /// PNG thumbnail, base64.
@@ -608,8 +661,13 @@ pub struct View3d {
     pub style: DisplayStyle,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub configuration: Option<u32>,
+    /// Bodies of a part hidden in it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub hidden: Vec<BodyId>,
+    /// Components of an assembly hidden in it, with everything in them:
+    /// instance keys from the top.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hidden_components: Vec<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub section: Option<SectionView>,
     /// Annotation IDs shown; the annotation view's when `annotation_view` is
@@ -708,8 +766,8 @@ impl RenderSettings {
         if !(16..=16384).contains(&self.width) || !(16..=16384).contains(&self.height) {
             return Err("render size must be between 16 and 16384 pixels".into());
         }
-        if self.samples == 0 {
-            return Err("samples must be at least 1".into());
+        if !(1..=65_536).contains(&self.samples) {
+            return Err("samples must be between 1 and 65536".into());
         }
         if !matches!(self.format.as_str(), "png" | "jpeg" | "tiff" | "bmp") {
             return Err("format must be png, jpeg, tiff or bmp".into());
@@ -775,6 +833,9 @@ pub struct Display {
     pub hidden_types: HiddenTypes,
     #[serde(default)]
     pub tangent_edges: TangentEdges,
+    /// The view's own display style; `None` leaves it to the client.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub style: Option<DisplayStyle>,
     /// Per-body display styles that differ from the view's.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub body_styles: BTreeMap<BodyId, DisplayStyle>,
@@ -840,6 +901,37 @@ impl Display {
         &mut self.lights
     }
 
+    /// Every section view stored: the live one and those saved with views.
+    pub fn sections(&self) -> impl Iterator<Item = &SectionView> {
+        let named = self.named_views.iter().map(|v| &v.section);
+        let views = self.views3d.iter().map(|v| &v.section);
+        let snapshots = self.snapshots.iter().map(|s| &s.section);
+        std::iter::once(&self.section)
+            .chain(named)
+            .chain(views)
+            .chain(snapshots)
+            .flatten()
+    }
+
+    /// The components hidden in 3D views and snapshots.
+    pub fn hidden_components(&self) -> impl Iterator<Item = &Vec<String>> {
+        let views = self.views3d.iter().flat_map(|v| &v.hidden_components);
+        views.chain(self.snapshots.iter().flat_map(|s| &s.hidden_components))
+    }
+
+    /// Whether anything stored lists a part's bodies.
+    pub fn lists_bodies(&self) -> bool {
+        self.sections().any(|s| !s.exclude.is_empty())
+            || self.views3d.iter().any(|v| !v.hidden.is_empty())
+            || self.snapshots.iter().any(|s| !s.hidden.is_empty())
+    }
+
+    /// Whether anything stored lists an assembly's components.
+    pub fn lists_components(&self) -> bool {
+        self.sections().any(|s| !s.exclude_components.is_empty())
+            || self.hidden_components().next().is_some()
+    }
+
     /// The stored texture the scene's background uses, which pruning must keep.
     pub fn stored_image(&self) -> Option<&str> {
         match &self.scene.as_ref()?.background {
@@ -865,7 +957,9 @@ impl Display {
             shown(&c.pose, &None).map_err(|e| format!("camera {}: {e}", c.name))?;
         }
         for v in &self.views3d {
-            shown(&v.pose, &v.section).map_err(|e| format!("3D view {}: {e}", v.name))?;
+            shown(&v.pose, &v.section)
+                .and_then(|()| component_keys(&v.hidden_components))
+                .map_err(|e| format!("3D view {}: {e}", v.name))?;
         }
         for (i, v) in self.named_views.iter().enumerate() {
             if self.named_views[..i].iter().any(|o| o.name == v.name) {
@@ -874,7 +968,9 @@ impl Display {
             shown(&v.pose, &v.section).map_err(|e| format!("view {}: {e}", v.name))?;
         }
         for s in &self.snapshots {
-            shown(&s.pose, &s.section).map_err(|e| format!("snapshot {}: {e}", s.name))?;
+            shown(&s.pose, &s.section)
+                .and_then(|()| component_keys(&s.hidden_components))
+                .map_err(|e| format!("snapshot {}: {e}", s.name))?;
         }
         for (i, w) in self.walks.iter().enumerate() {
             if self.walks[..i].iter().any(|o| o.name == w.name) {
@@ -983,6 +1079,62 @@ mod tests {
             locked: false,
         });
         assert!(d.validate().unwrap_err().contains("same point"));
+    }
+
+    #[test]
+    fn rejects_sections_and_poses_that_can_not_be_drawn() {
+        use serde_json::{Value, json};
+        let check = |v: Value| serde_json::from_value::<SectionView>(v).unwrap().validate();
+        let on = |reference: Value| json!({ "planes": [{ "reference": reference }] });
+        let front = json!({ "type": "front_plane" });
+        for good in [
+            on(front.clone()),
+            on(json!({ "type": "face", "name": "2.end" })),
+            on(json!({ "type": "feature", "id": 3 })),
+            on(json!({ "type": "body_topology", "body": "b", "kind": "face", "name": "2.end" })),
+            json!({ "zonal": [[0, 0, 0], [1, 1, 1]], "cap_color": [0, 1, 0.5] }),
+        ] {
+            check(good).unwrap();
+        }
+        let planes = json!([{ "reference": front }]);
+        for (bad, want) in [
+            (on(json!({ "type": "origin" })), "flat face"),
+            (on(json!({ "type": "edge", "name": "E(a|b)" })), "flat face"),
+            (
+                on(json!({ "type": "body_topology", "body": "b", "kind": "edge", "name": "e" })),
+                "flat face",
+            ),
+            (
+                json!({ "planes": planes, "cap_color": [5, -1, 0] }),
+                "cap colours",
+            ),
+            (
+                json!({ "planes": planes, "zonal": [[0, 0, 0], [1, 1, 1]] }),
+                "not both",
+            ),
+            (
+                json!({ "planes": planes, "exclude_components": [[]] }),
+                "empty",
+            ),
+        ] {
+            let e = check(bad.clone()).unwrap_err();
+            assert!(e.contains(want), "{bad}: {e}");
+        }
+        let mut pose = Pose {
+            position: [0.0, 0.0, 200.0],
+            target: [0.0; 3],
+            up: [0.0, 0.0, -3.0],
+            fov: None,
+            height: None,
+        };
+        assert!(pose.validate().unwrap_err().contains("line of sight"));
+        pose.up = [0.0, 0.01, 1.0];
+        pose.validate().unwrap();
+        let render = RenderSettings {
+            samples: 4_000_000_000,
+            ..Default::default()
+        };
+        assert!(render.validate().is_err());
     }
 
     #[test]

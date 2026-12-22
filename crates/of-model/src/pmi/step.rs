@@ -842,6 +842,7 @@ pub fn views_from_step(
             style: Default::default(),
             configuration: None,
             hidden: vec![],
+            hidden_components: vec![],
             section: None,
             annotations,
             annotation_view: None,

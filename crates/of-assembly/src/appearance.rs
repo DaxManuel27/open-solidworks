@@ -47,7 +47,7 @@ pub fn overrides(
 }
 
 /// IDs of the stored images this assembly's overrides and scene use.
-fn used_textures(doc: &AssemblyDocument) -> BTreeSet<String> {
+pub fn used_textures(doc: &AssemblyDocument) -> BTreeSet<String> {
     doc.overrides
         .iter()
         .filter_map(|o| o.appearance.as_ref())
@@ -57,9 +57,25 @@ fn used_textures(doc: &AssemblyDocument) -> BTreeSet<String> {
         .collect()
 }
 
-/// Drop stored images that `before` used and `doc` doesn't.
-pub fn release_textures(doc: &mut AssemblyDocument, before: &AssemblyDocument) {
-    let (was, used) = (used_textures(before), used_textures(doc));
+/// Drop stored images nothing uses, as saving does.
+pub fn prune_textures(doc: &mut AssemblyDocument) {
+    let used = used_textures(doc);
+    doc.textures.retain(|id, _| used.contains(id));
+}
+
+/// Drop the overrides of instances that `gone` holds for the top-level key
+/// of, and the images only they used.
+pub fn drop_overrides(doc: &mut AssemblyDocument, gone: impl Fn(&str) -> bool) {
+    let was = used_textures(doc);
+    doc.overrides
+        .retain(|o| o.component.first().is_none_or(|k| !gone(k)));
+    release_textures(doc, &was);
+}
+
+/// Drop stored images that were in use (`was`, from [`used_textures`] before
+/// an edit) and aren't now.
+pub fn release_textures(doc: &mut AssemblyDocument, was: &BTreeSet<String>) {
+    let used = used_textures(doc);
     doc.textures
         .retain(|id, _| used.contains(id) || !was.contains(id));
 }

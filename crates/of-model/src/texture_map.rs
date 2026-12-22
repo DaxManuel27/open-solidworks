@@ -8,9 +8,10 @@
 //! with `v` down the image (glTF) use `1 - v`.
 //!
 //! ```text
-//! z = normalize(axis)
-//! y = normalize(up - z (up . z))         the mapping frame, right-handed
-//! x = y cross z
+//! z = normalize(axis)                    world Z when the axis is zero
+//! y = normalize(w - z (w . z))           w is the first of normalize(up), world Y
+//!                                        and world X for which |w - z (w . z)| > 1e-6
+//! x = y cross z                          the mapping frame, right-handed
 //! q = ((p - origin) . x, (p - origin) . y, (p - origin) . z)
 //! k = (n . x, n . y, n . z)              the outward normal in the frame
 //!
@@ -23,18 +24,39 @@
 //!                              +y (-q.x, q.z)  -y (q.x, q.z)
 //!   cylindrical  (atan2(-q.x, q.y) r, q.z)           r = length(q.xy)
 //!   spherical    (atan2(-q.x, q.y) r, asin(q.z/r) r) r = length(q)
+//!                atan2(0, 0) is 0, and spherical is (0, 0) at r = 0
 //!
 //! c, s = cos(rotation), sin(rotation)
-//! t = ((c m.x + s m.y) / size.x, (-s m.x + c m.y) / size.y)
+//! t = ((c m.x + s m.y) / size.x, (-s m.x + c m.y) / size.y) - offset
 //! t.x = -t.x if mirror_u;  t.y = -t.y if mirror_v
-//! uv = t - offset
+//! uv = t
+//!
+//! decal uv = t + (0.5, 0.5)
+//! decal shows where 0 <= decal uv <= 1 in both directions, and for a
+//! projection only where k.z > 1e-4
 //! ```
 //!
-//! So the texture turns counter-clockwise by `rotation` and moves right and
-//! up by `offset` tiles. Cylindrical and spherical mappings start opposite
-//! their seam, on the frame's `up` side, and keep their size in mm at any
-//! radius. A decal shows one tile centred on the origin: [`decal_uv`] adds
-//! half a tile, and the decal covers 0 to 1 in both directions.
+//! The frame is the same for every point, so work it out once in double
+//! precision and hand it to the shader.
+//!
+//! In words: the texture turns counter-clockwise about the origin by
+//! `rotation`, then moves by `offset` tiles along its own turned right and up
+//! directions, then is mirrored about where its origin has come to.
+//! So mirroring flips the image in place and never changes which way
+//! `rotation` and `offset` go. Right and counter-clockwise are as seen
+//! against the frame's z for a projection, and from outside the box, cylinder
+//! or sphere: inside a hole they look reversed, and `mirror_u` makes the
+//! image read the right way there.
+//!
+//! Cylindrical and spherical mappings start opposite their seam, on the
+//! frame's `up` side, and keep their size in mm at any radius.
+//!
+//! A decal shows one tile, centred on the origin moved by `offset`. It uses
+//! the projection, cylindrical or spherical mapping: `surface` has no origin
+//! and `box` would show the image on every side. A projected decal shows only
+//! on the sides that face it, never mirrored through on the far side of a
+//! closed face nor smeared along the walls. A wrapped one shows wherever its
+//! faces are, inside a hole too.
 
 use of_geom::DVec3;
 
@@ -43,6 +65,10 @@ use crate::appearance::{Mapping, MappingKind};
 /// How close two normal components must be for box mapping to treat them as
 /// equal, so 45° faces land on the same side in single and double precision.
 pub const BOX_TIE: f64 = 1e-4;
+
+/// How far a surface must turn towards a projected decal to show it: the
+/// least cosine between its normal and the mapping's axis.
+pub const DECAL_FACING: f64 = 1e-4;
 
 /// The mapping frame: right, up and normal directions.
 pub fn frame(m: &Mapping) -> [DVec3; 3] {
@@ -103,20 +129,30 @@ fn lay(m: &Mapping, p: DVec3, n: DVec3, surface: [f64; 2]) -> [f64; 2] {
 pub fn uv(m: &Mapping, p: DVec3, n: DVec3, surface: [f64; 2]) -> [f64; 2] {
     let [a, b] = lay(m, p, n, surface);
     let (s, c) = m.rotation.sin_cos();
-    let mut t = [(c * a + s * b) / m.size[0], (c * b - s * a) / m.size[1]];
+    let mut t = [
+        (c * a + s * b) / m.size[0] - m.offset[0],
+        (c * b - s * a) / m.size[1] - m.offset[1],
+    ];
     if m.mirror_u {
         t[0] = -t[0];
     }
     if m.mirror_v {
         t[1] = -t[1];
     }
-    [t[0] - m.offset[0], t[1] - m.offset[1]]
+    t
 }
 
 /// Coordinates in a decal's image, which it covers from 0 to 1; outside that
 /// the decal shows nothing. The image is centred on the mapping's origin.
-pub fn decal_uv(m: &Mapping, p: DVec3, n: DVec3, surface: [f64; 2]) -> [f64; 2] {
-    uv(m, p, n, surface).map(|t| t + 0.5)
+/// Decals never use [`MappingKind::Surface`], so there is no surface UV.
+pub fn decal_uv(m: &Mapping, p: DVec3, n: DVec3) -> [f64; 2] {
+    uv(m, p, n, [0.0; 2]).map(|t| t + 0.5)
+}
+
+/// Whether a decal can show on a surface with outward normal `n`: a
+/// projected one only on the sides that face it.
+pub fn decal_faces(m: &Mapping, n: DVec3) -> bool {
+    m.kind != MappingKind::Projection || n.dot(frame(m)[2]) > DECAL_FACING
 }
 
 #[cfg(test)]
@@ -173,7 +209,65 @@ mod tests {
         close(at(&m), [1.0, -0.25]);
         m.mirror_u = true;
         close(at(&m), [-1.0, -0.25]);
-        close(decal_uv(&m, DVec3::ZERO, DVec3::Z, [0.0; 2]), [0.5, 0.5]);
+        close(decal_uv(&m, DVec3::ZERO, DVec3::Z), [0.5, 0.5]);
+    }
+
+    /// By hand, for the point (5, 10) and 10 × 20 tiles: a quarter turn makes
+    /// the image's right world +Y and its up world -X, so the point is 10 mm
+    /// right and 5 mm down of the origin, or (1, -0.25) tiles. Moving the
+    /// texture 0.25 right and 0.5 up leaves it at (0.75, -0.75), and
+    /// mirroring only changes signs.
+    #[test]
+    fn offset_goes_the_same_way_however_the_texture_is_mirrored() {
+        let p = DVec3::new(5.0, 10.0, 0.0);
+        let mut m = map(MappingKind::Projection);
+        m.rotation = FRAC_PI_2;
+        m.offset = [0.25, 0.5];
+        for (mirror_u, mirror_v, want) in [
+            (false, false, [0.75, -0.75]),
+            (true, false, [-0.75, -0.75]),
+            (false, true, [0.75, 0.75]),
+            (true, true, [-0.75, 0.75]),
+        ] {
+            (m.mirror_u, m.mirror_v) = (mirror_u, mirror_v);
+            close(uv(&m, p, DVec3::Z, [0.0; 2]), want);
+            // A decal's centre: 0.25 tiles of 10 mm along +Y and 0.5 of
+            // 20 mm along -X, mirrored or not.
+            let centre = DVec3::new(-10.0, 2.5, 0.0);
+            close(decal_uv(&m, centre, DVec3::Z), [0.5, 0.5]);
+        }
+    }
+
+    #[test]
+    fn up_along_the_axis_falls_back_to_world_y_then_x() {
+        let at = |axis: [f64; 3], up: [f64; 3]| {
+            frame(&Mapping {
+                axis,
+                up,
+                ..Default::default()
+            })
+        };
+        // y is world Y, less its part along the axis.
+        let [x, y, z] = at([2.0, 0.0, 0.0], [-3.0, 0.0, 0.0]);
+        assert_eq!([x, y, z], [DVec3::NEG_Z, DVec3::Y, DVec3::X]);
+        // Along world Y itself only X is left.
+        let [x, y, z] = at([0.0, 5.0, 0.0], [0.0, 1.0, 0.0]);
+        assert_eq!([x, y, z], [DVec3::Z, DVec3::X, DVec3::Y]);
+        assert_eq!(at([0.0, 5.0, 0.0], [0.0; 3])[1], DVec3::X);
+    }
+
+    #[test]
+    fn projected_decals_show_only_on_the_side_facing_them() {
+        let m = map(MappingKind::Projection);
+        let lean = |z: f64| DVec3::new(1.0, 0.0, z).normalize();
+        assert!(decal_faces(&m, DVec3::Z) && decal_faces(&m, lean(0.01)));
+        // Neither the far side nor a wall seen edge-on.
+        for n in [DVec3::NEG_Z, DVec3::X, lean(-0.01), lean(1e-6)] {
+            assert!(!decal_faces(&m, n), "{n}");
+        }
+        for kind in [MappingKind::Cylindrical, MappingKind::Spherical] {
+            assert!(decal_faces(&map(kind), DVec3::NEG_X));
+        }
     }
 
     #[test]

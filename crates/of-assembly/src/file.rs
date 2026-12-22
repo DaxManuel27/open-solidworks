@@ -16,10 +16,13 @@ struct AssemblyFile<'a> {
 }
 
 pub fn to_string(doc: &AssemblyDocument) -> String {
+    let mut document = doc.clone();
+    // Images nothing uses don't belong in the file.
+    crate::appearance::prune_textures(&mut document);
     serde_json::to_string_pretty(&AssemblyFile {
         format: FORMAT,
         version: VERSION,
-        document: doc,
+        document: &document,
     })
     .expect("documents always serialize")
 }

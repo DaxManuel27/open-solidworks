@@ -42,8 +42,12 @@ pub struct AddView3d {
     /// Configuration shown; the active one when omitted.
     #[serde(default)]
     pub configuration: Option<u32>,
+    /// Bodies hidden in it, in a part.
     #[serde(default)]
     pub hidden: Vec<BodyId>,
+    /// Components hidden in it, in an assembly: instance keys from the top.
+    #[serde(default)]
+    pub hidden_components: Vec<Vec<String>>,
     #[serde(default)]
     pub section: Option<SectionView>,
     /// Annotation IDs shown. Leave empty and set `annotation_view` to show
@@ -75,6 +79,8 @@ pub struct UpdateView3d {
     pub configuration: Option<Option<u32>>,
     #[serde(default)]
     pub hidden: Option<Vec<BodyId>>,
+    #[serde(default)]
+    pub hidden_components: Option<Vec<Vec<String>>>,
     #[serde(default, deserialize_with = "some")]
     pub section: Option<Option<SectionView>>,
     #[serde(default)]
@@ -118,17 +124,15 @@ pub fn apply(
         "display.view3d.add" => {
             let p: AddView3d = args(params)?;
             let id = d.take_id();
-            let n = d.views3d.len() + 1;
+            let name = edits::unused_name("3D View", d.views3d.iter().map(|v| &v.name));
             d.views3d.push(View3d {
                 id,
-                name: p
-                    .name
-                    .filter(|s| !s.trim().is_empty())
-                    .unwrap_or_else(|| format!("3D View {n}")),
+                name: p.name.filter(|s| !s.trim().is_empty()).unwrap_or(name),
                 pose: p.pose,
                 style: p.style,
                 configuration: p.configuration,
                 hidden: p.hidden,
+                hidden_components: p.hidden_components,
                 section: p.section,
                 annotations: p.annotations,
                 annotation_view: p.annotation_view,
@@ -158,6 +162,9 @@ pub fn apply(
             }
             if let Some(x) = p.hidden {
                 v.hidden = x;
+            }
+            if let Some(x) = p.hidden_components {
+                v.hidden_components = x;
             }
             if let Some(x) = p.section {
                 v.section = x;
@@ -212,6 +219,7 @@ pub fn apply(
 /// How a component is drawn, over the view's style. A subassembly's style
 /// applies to everything in it that has none of its own.
 #[derive(Deserialize, JsonSchema)]
+#[schemars(extend("required" = ["component", "style"]))]
 pub struct SetComponentStyle {
     /// Instance keys from the top, as in the component tree's `key`.
     #[schemars(length(min = 1))]
@@ -223,13 +231,28 @@ pub struct SetComponentStyle {
 
 const COMPONENT_STYLE: &str = "display.component_style.set";
 const BODY_STYLE: &str = "display.body_style.set";
+const SCENE: &str = "display.scene.set";
 
-/// A scene's background image must be stored in the document.
-fn check_image(display: &Display, stored: impl Fn(&str) -> bool) -> Result<(), RpcError> {
+/// A new scene's background image must be stored in the document. Other edits
+/// pass, so a missing image never blocks them.
+fn check_image(
+    method: &str,
+    display: &Display,
+    stored: impl Fn(&str) -> bool,
+) -> Result<(), RpcError> {
     match display.stored_image() {
-        Some(id) if !stored(id) => Err(RpcError::params(format!("no texture {id}"))),
+        Some(id) if method == SCENE && !stored(id) => {
+            Err(RpcError::params(format!("no texture {id}")))
+        }
         _ => Ok(()),
     }
+}
+
+fn unknown_component(key: &[String]) -> RpcError {
+    RpcError::coded(
+        ErrorCode::UnknownRef,
+        format!("no component {}", key.join("/")),
+    )
 }
 
 fn with_created(mut snapshot: Value, created: Option<u32>) -> R {
@@ -268,9 +291,15 @@ impl Session {
         if display == *old {
             return with_created(self.snapshot(), created);
         }
-        check_image(&display, |id| {
+        check_image(method, &display, |id| {
             self.model().doc.appearances.textures.contains_key(id)
         })?;
+        if display.lists_components() && !old.lists_components() {
+            return Err(RpcError::coded(
+                ErrorCode::NotAllowed,
+                "a part has no components; list bodies in hidden or exclude",
+            ));
+        }
         if method == BODY_STYLE {
             let added: Vec<BodyId> = display
                 .body_styles
@@ -292,7 +321,10 @@ impl Session {
             }
         }
         self.checkpoint();
-        self.model_mut().doc.display = display;
+        let doc = &mut self.model_mut().doc;
+        let was = doc.appearances.used_textures(&doc.display);
+        doc.display = display;
+        doc.appearances.release(&was, &doc.display);
         with_created(self.snapshot(), created)
     }
 }
@@ -313,10 +345,35 @@ impl AsmSession {
             ));
         }
         let (display, created) = apply(&self.asm.doc.display, method, params)?;
-        if display != self.asm.doc.display {
-            check_image(&display, |id| self.asm.doc.textures.contains_key(id))?;
+        let old = &self.asm.doc.display;
+        if display != *old {
+            check_image(method, &display, |id| {
+                self.asm.doc.textures.contains_key(id)
+            })?;
+            if display.lists_bodies() && !old.lists_bodies() {
+                return Err(RpcError::coded(
+                    ErrorCode::NotAllowed,
+                    "in an assembly, list components in hidden_components or exclude_components",
+                ));
+            }
+            let added: Vec<&Vec<String>> = display
+                .hidden_components()
+                .filter(|k| !old.hidden_components().any(|o| o == *k))
+                .collect();
+            if !added.is_empty() {
+                let instances = self.asm.instances();
+                if let Some(k) = added
+                    .iter()
+                    .find(|k| !instances.iter().any(|i| i.key == ***k))
+                {
+                    return Err(unknown_component(k));
+                }
+            }
             self.checkpoint();
-            self.asm.doc.display = display;
+            let doc = &mut self.asm.doc;
+            let was = of_assembly::appearance::used_textures(doc);
+            doc.display = display;
+            of_assembly::appearance::release_textures(doc, &was);
         }
         with_created(self.snapshot(), created)
     }
@@ -324,10 +381,7 @@ impl AsmSession {
     fn set_component_style(&mut self, p: SetComponentStyle) -> R {
         let instances = self.asm.instances();
         if p.style.is_some() && !instances.iter().any(|i| i.key == p.component) {
-            return Err(RpcError::coded(
-                ErrorCode::UnknownRef,
-                format!("no component {}", p.component.join("/")),
-            ));
+            return Err(unknown_component(&p.component));
         }
         let mut overrides = self.asm.doc.overrides.clone();
         match overrides.iter_mut().find(|o| o.component == p.component) {

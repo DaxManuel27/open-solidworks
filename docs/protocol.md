@@ -157,14 +157,15 @@ undoable, and return the snapshot with a `look` and no `scene`. Undoing one does
 | `appearance.clear` | `{targets?, components?, all?}`; what is beneath shows again |
 | `appearance.list` | Assignments (`missing: true` when the target is gone; it applies again if the target returns), decals and textures; in an assembly `{overrides, textures}` |
 | `appearance.library` | `{categories: [{name, appearances}], textures, default}`; needs no document |
-| `appearance.texture.add` | `{path}` or `{data}` (base64), `name?`; a PNG or JPEG, 8 MB at most, not interlaced. Returns `texture: {id, width, height}`. The same bytes are stored once, and dropped when an edit removes their last use |
+| `appearance.texture.add` | `{path}` or `{data}` (base64), `name?`; a PNG or JPEG, 8 MB, 16384 pixels on a side and 67 million pixels at most, not interlaced. Returns `texture: {id, width, height}`. The same bytes are stored once, and dropped when an edit removes their last use (assignment, override, decal or scene background). An image not used yet stays until then, but files are saved without it |
 | `appearance.texture.get` | `{texture: {type: stored, id} or {type: builtin, name}, map?}`; returns `{name, mime, data}`. `map` is `color` (sRGB), `normal` (linear, +Y up) or `bump` (linear) for built-in textures, which the core draws at 512 × 512 and which tile |
-| `appearance.decal.add` | `{image, faces, name?, mask?, mapping?, opacity?}`; returns `created`. Without a mapping it is centred on the first face. Parts only |
+| `appearance.decal.add` | `{image, faces, name?, mask?, mapping?, opacity?}`; returns `created`. `mapping.kind` must be given: `projection`, `cylindrical` or `spherical`. Without a mapping it is centred on the first face, no larger than fits. Parts only |
 | `appearance.decal.update`, `.delete`, `.reorder` | `{id, ...}`, `{ids}`, `{ids}` with every ID once; later decals are on top |
 
 A face shows its own assignment, else its feature's (the one that names the face), its
 body's, the part's, its body material's linked appearance, the part material's, and last
-the default. An assembly's component override replaces all of that for the component and
+the default. A mesh body with colours of its own keeps them over a material's appearance; only an
+assignment replaces them. An assembly's component override replaces all of that for the component and
 everything in it; the innermost override in an assembly wins, and an assembly's overrides
 win over those saved in its subassemblies.
 
@@ -184,8 +185,12 @@ part's own `look`; its face array may run on past the mesh's faces.
 
 Texture coordinates come from the appearance's `mapping`: `crates/of-model/src/texture_map.rs`
 gives the formulas and `crates/of-model/tests/fixtures/texture-mapping.json` test vectors for
-other implementations. Meshes carry `uvs` in mm for the `surface` mapping. A decal shows its
-image once, centred on the mapping's origin with `size` its width and height.
+other implementations. The texture turns by `rotation` about the origin, moves by `offset` along
+its own turned directions, and is then mirrored in place. Meshes carry `uvs` in mm for the
+`surface` mapping, scaled per face by its average, so faces that aren't planes or cylinders
+stretch it in places. A decal shows its image once, centred on the mapping's origin with `size`
+its width and height. A projected decal shows only on the sides facing it (normal · axis above
+1e-4).
 
 `openforge call FILE TOOL [JSON] [--save]` runs any catalog tool from the command line.
 
@@ -237,11 +242,12 @@ Snapshots carry the settings as `display`, with defaults filled in:
 | `cameras` | `{id, name, pose, roll, locked}` |
 | `named_views` | `{name, pose, section?}`, unique names |
 | `views3d` | 3D views for model-based definition |
-| `snapshots` | `{id, name, pose, style, hidden?, section?, thumbnail?}` |
+| `snapshots` | `{id, name, pose, style, hidden?, hidden_components?, section?, thumbnail?}` |
 | `walks` | `{name, keys: [{time, pose}]}`, times in seconds and increasing |
-| `section` | `{planes, zonal?, caps, cap_color?, by_geometry, exclude?}` or null |
+| `section` | `{planes, zonal?, caps, cap_color?, by_geometry, exclude?, exclude_components?}` or null. Either one to three planes or a zone, not both; a plane's `reference` is a plane, sketch or flat face |
 | `hidden_types` | One boolean per type, true when hidden, and `all` |
 | `tangent_edges` | `visible`, `phantom` or `removed` |
+| `style` | The view's own display style, which bodies and components without one of their own follow; null leaves it to the client |
 | `body_styles` | Display style by body ID (parts) |
 | `component_styles` | `[{component, style}]` (assemblies). The longest `component` that starts an instance's key applies |
 | `front` | Pose of the redefined front view, or null |
@@ -259,10 +265,10 @@ Snapshots carry the settings as `display`, with defaults filled in:
 | `display.camera.add`, `.update`, `.delete` | `{pose, name?, roll?, locked?}`; the same with `id`; `{ids}`. A locked camera only moves in a call with `locked: false` |
 | `display.named_view.add`, `.update`, `.delete` | `{name, pose, section?}`; `{name, new_name?, pose?, section?}`; `{names}` |
 | `display.view3d.add`, `.update`, `.delete`, `.reorder` | 3D views; see the [tool catalog](#tool-catalog) |
-| `display.snapshot.add`, `.update`, `.delete` | `{pose, name?, style?, hidden?, section?, thumbnail?}`; the same with `id`; `{ids}` |
+| `display.snapshot.add`, `.update`, `.delete` | `{pose, name?, style?, hidden?, hidden_components?, section?, thumbnail?}`; the same with `id`; `{ids}` |
 | `display.walk.add`, `.update`, `.delete` | `{keys, name?}`; `{name, new_name?, keys?}`; `{names}` |
 | `display.section.set`, `.clear` | `{section}`; `{}` |
-| `display.options.set` | `{hidden_types?, tangent_edges?, realistic?, cartoon?, perspective?, viewports?}`; `hidden_types` may list only the types that change |
+| `display.options.set` | `{hidden_types?, tangent_edges?, style?, realistic?, cartoon?, perspective?, viewports?}`; `hidden_types` may list only the types that change, and `style: null` clears it |
 | `display.model_break.set` | `{model_break}` or null |
 | `display.front.set` | `{pose}` or null |
 | `display.body_style.set` | `{bodies, style}`; parts only, null style to clear |
@@ -272,6 +278,11 @@ Snapshots carry the settings as `display`, with defaults filled in:
 | `display.sun.path` | `{latitude, longitude, date, utc_offset?, from?, to?, step?}`; returns `{samples: [{time, elevation, azimuth, direction}], sunrise, sunset, daylight_minutes}`. Sunrise and sunset are for the sun's centre without refraction, null if there is none that day |
 
 `.add` returns the new ID as `created`, except for named views and walks, which go by name.
+
+3D views, snapshots and sections list a part's bodies in `hidden` and `exclude`, and an
+assembly's components in `hidden_components` and `exclude_components`: instance keys from the
+top, such as `["4", "1"]`, each standing for everything inside it. The other document's lists are
+refused. A pose's `up` must not run along its line of sight.
 
 Meshes (`scene.body` and an assembly's `scene.parts`) carry `edge_flags`, one uint32 per edge as
 base64: 0 a sharp or free edge, 1 a tangent edge (its faces are G1 along it, within 0.1°), 2 the
@@ -513,8 +524,8 @@ run `cargo run -p openforge -- generate` instead. -->
 | `update_pmi_annotation` | `pmi.update_annotation` | edit (draft) | `id`, `annotation?`, `at?`, `detail?`, `flipped?`, `hidden?`, `view?` |
 | `delete_pmi` | `pmi.delete` | edit (draft) | `ids`, `detail?` |
 | `add_pmi_feature` | `pmi.add_feature` | edit (draft) | `feature`, `faces`, `detail?`, `name?` |
-| `add_3d_view` | `display.view3d.add` | edit (draft) | `pose`, `annotation_view?`, `annotations?`, `configuration?`, `detail?`, `hidden?`, `name?`, `publish?`, `section?`, `style?`, `thumbnail?` |
-| `update_3d_view` | `display.view3d.update` | edit (draft) | `id`, `annotation_view?`, `annotations?`, `configuration?`, `detail?`, `hidden?`, `name?`, `pose?`, `publish?`, `section?`, `style?`, `thumbnail?` |
+| `add_3d_view` | `display.view3d.add` | edit (draft) | `pose`, `annotation_view?`, `annotations?`, `configuration?`, `detail?`, `hidden?`, `hidden_components?`, `name?`, `publish?`, `section?`, `style?`, `thumbnail?` |
+| `update_3d_view` | `display.view3d.update` | edit (draft) | `id`, `annotation_view?`, `annotations?`, `configuration?`, `detail?`, `hidden?`, `hidden_components?`, `name?`, `pose?`, `publish?`, `section?`, `style?`, `thumbnail?` |
 | `delete_3d_views` | `display.view3d.delete` | edit (draft) | `ids`, `detail?` |
 | `reorder_3d_views` | `display.view3d.reorder` | edit (draft) | `ids`, `detail?` |
 | `assign_appearance` | `appearance.assign` | edit (draft) | `appearance?`, `components?`, `detail?`, `library?`, `targets?` |
@@ -539,19 +550,19 @@ run `cargo run -p openforge -- generate` instead. -->
 | `add_named_view` | `display.named_view.add` | edit (draft) | `name`, `pose`, `detail?`, `section?` |
 | `update_named_view` | `display.named_view.update` | edit (draft) | `name`, `detail?`, `new_name?`, `pose?`, `section?` |
 | `delete_named_views` | `display.named_view.delete` | edit (draft) | `names`, `detail?` |
-| `add_snapshot` | `display.snapshot.add` | edit (draft) | `pose`, `detail?`, `hidden?`, `name?`, `section?`, `style?`, `thumbnail?` |
-| `update_snapshot` | `display.snapshot.update` | edit (draft) | `id`, `detail?`, `hidden?`, `name?`, `pose?`, `section?`, `style?`, `thumbnail?` |
+| `add_snapshot` | `display.snapshot.add` | edit (draft) | `pose`, `detail?`, `hidden?`, `hidden_components?`, `name?`, `section?`, `style?`, `thumbnail?` |
+| `update_snapshot` | `display.snapshot.update` | edit (draft) | `id`, `detail?`, `hidden?`, `hidden_components?`, `name?`, `pose?`, `section?`, `style?`, `thumbnail?` |
 | `delete_snapshots` | `display.snapshot.delete` | edit (draft) | `ids`, `detail?` |
 | `add_walk` | `display.walk.add` | edit (draft) | `keys`, `detail?`, `name?` |
 | `update_walk` | `display.walk.update` | edit (draft) | `name`, `detail?`, `keys?`, `new_name?` |
 | `delete_walks` | `display.walk.delete` | edit (draft) | `names`, `detail?` |
 | `set_section_view` | `display.section.set` | edit (draft) | `section`, `detail?` |
 | `clear_section_view` | `display.section.clear` | edit (draft) | `detail?` |
-| `set_display_options` | `display.options.set` | edit (draft) | `cartoon?`, `detail?`, `hidden_types?`, `perspective?`, `realistic?`, `tangent_edges?`, `viewports?` |
-| `set_model_break` | `display.model_break.set` | edit (draft) | `detail?`, `model_break?` |
-| `set_front_view` | `display.front.set` | edit (draft) | `detail?`, `pose?` |
-| `set_body_style` | `display.body_style.set` | edit (draft) | `bodies`, `detail?`, `style?` |
-| `set_component_style` | `display.component_style.set` | edit (draft) | `component`, `detail?`, `style?` |
+| `set_display_options` | `display.options.set` | edit (draft) | `cartoon?`, `detail?`, `hidden_types?`, `perspective?`, `realistic?`, `style?`, `tangent_edges?`, `viewports?` |
+| `set_model_break` | `display.model_break.set` | edit (draft) | `model_break`, `detail?` |
+| `set_front_view` | `display.front.set` | edit (draft) | `pose`, `detail?` |
+| `set_body_style` | `display.body_style.set` | edit (draft) | `bodies`, `style`, `detail?` |
+| `set_component_style` | `display.component_style.set` | file/session (not in drafts) | `component`, `style`, `detail?` |
 | `set_render` | `display.render.set` | edit (draft) | `bounces?`, `camera?`, `denoise?`, `detail?`, `dpi?`, `format?`, `height?`, `samples?`, `time_limit?`, `width?` |
 | `sun_position` | `display.sun` | read | `latitude`, `longitude`, `time`, `detail?`, `utc_offset?` |
 | `sun_path` | `display.sun.path` | read | `latitude`, `longitude`, `date`, `detail?`, `from?`, `step?`, `to?`, `utc_offset?` |

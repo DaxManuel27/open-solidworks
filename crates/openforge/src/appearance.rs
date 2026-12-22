@@ -2,21 +2,23 @@
 //! override how an assembly's components look. They change display data only,
 //! so nothing rebuilds and results carry a `look` instead of a new scene.
 
-use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::collections::{BTreeMap, HashSet};
+use std::io::Read;
+use std::path::{Path, PathBuf};
 
 use of_assembly::document::ComponentOverride;
 use of_assembly::{AssemblyDocument, Loaded};
 use of_drawing::image;
 use of_model::appearance::{
-    self, Appearance, AppearanceTarget, Appearances, Decal, DecalMask, Mapping, MappingKind,
-    Texture, TextureRef,
+    self, Appearance, AppearanceTarget, Appearances, Assignment, Decal, DecalMask, Mapping,
+    MappingKind, Texture, TextureRef,
 };
 use of_model::display::Display;
-use of_model::geom::{DVec3, FaceInfo, SurfaceKind};
+use of_model::geom::{DVec3, FaceInfo, Kind, Shape, SurfaceKind};
 use of_model::look;
+use of_model::texture_map;
 use of_model::textures::{self, TextureMap};
-use of_model::{Document, Ref, Resolved, State, resolve};
+use of_model::{Document, FaceLookup, Ref, Resolved, State, resolve};
 use of_protocol::{ErrorCode, RpcError, b64_u32};
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -74,7 +76,7 @@ pub struct ClearAppearance {
 
 #[derive(Deserialize, JsonSchema)]
 pub struct AddTexture {
-    /// A PNG or JPEG file, 8 MB at most.
+    /// A PNG or JPEG file, 8 MB and 67 million pixels at most.
     #[serde(default)]
     pub path: Option<PathBuf>,
     /// Or the file's contents, base64.
@@ -103,9 +105,10 @@ pub struct AddDecal {
     pub name: Option<String>,
     #[serde(default)]
     pub mask: DecalMask,
-    /// Placement: the image is centred on `origin` and `size` is its width
-    /// and height, mm. When omitted it is centred on the first face, sized to
-    /// fit and wrapped around cylinders.
+    /// Placement: `kind` projection, cylindrical or spherical; the image is
+    /// centred on `origin` and `size` is its width and height, mm. When
+    /// omitted it is centred on the first face, sized to fit and wrapped
+    /// around cylinders.
     #[serde(default)]
     pub mapping: Option<Mapping>,
     /// Defaults to 1, opaque.
@@ -226,17 +229,30 @@ fn chosen(library: Option<String>, given: Option<Appearance>) -> Result<Appearan
     Ok(a)
 }
 
+/// An image file's bytes, or `None` when it is larger than [`MAX_IMAGE`].
+fn read_image(path: &Path) -> Result<Option<Vec<u8>>, RpcError> {
+    let fail = |e: &dyn std::fmt::Display| {
+        RpcError::failed(format!("could not open {}: {e}", path.display()))
+    };
+    // Devices and pipes have no length and may never end.
+    if !std::fs::metadata(path).map_err(|e| fail(&e))?.is_file() {
+        return Err(fail(&"it isn't a file"));
+    }
+    let file = std::fs::File::open(path).map_err(|e| fail(&e))?;
+    let mut bytes = Vec::new();
+    file.take(MAX_IMAGE as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| fail(&e))?;
+    Ok((bytes.len() <= MAX_IMAGE).then_some(bytes))
+}
+
 /// Take a PNG or JPEG into `textures`; returns what the caller needs to use it.
 fn add_texture(textures: &mut BTreeMap<String, Texture>, p: AddTexture) -> R {
     let too_big = || RpcError::params("the image is larger than 8 MB; use a smaller one");
     let (bytes, file) = match (&p.path, &p.data) {
         (Some(path), None) => {
-            let open = |e| RpcError::failed(format!("could not open {}: {e}", path.display()));
-            if std::fs::metadata(path).map_err(open)?.len() > MAX_IMAGE as u64 {
-                return Err(too_big());
-            }
             let name = path.file_name().map(|n| n.to_string_lossy().into_owned());
-            (std::fs::read(path).map_err(open)?, name)
+            (read_image(path)?.ok_or_else(too_big)?, name)
         }
         (None, Some(data)) => {
             let bytes = image::base64_bytes(data).map_err(RpcError::params)?;
@@ -284,28 +300,33 @@ fn texture_names(textures: &BTreeMap<String, Texture>) -> Value {
         .collect()
 }
 
-fn face_index(state: &State, r: &Ref) -> Option<u32> {
-    match resolve(state, r) {
-        Ok(Resolved::Face { index, .. }) => Some(index),
-        _ => None,
+/// What a target colours: two targets naming one face in different ways are
+/// equal.
+#[derive(PartialEq, Eq, Hash)]
+enum Colours<'a> {
+    Face(u32),
+    /// Anything else, and faces that are gone.
+    Target(&'a AppearanceTarget),
+}
+
+impl<'a> Colours<'a> {
+    fn of(target: &'a AppearanceTarget, faces: &mut FaceLookup) -> Self {
+        let index = match target {
+            AppearanceTarget::Face { face } => faces.index(face),
+            _ => None,
+        };
+        index.map_or(Colours::Target(target), Colours::Face)
     }
 }
 
-/// Remove the assignment on `target`, also when it names the same face
+/// Remove the assignments on `targets`, also those that name the same face
 /// another way.
-fn clear_target(a: &mut Appearances, state: &State, target: &AppearanceTarget) -> bool {
-    let index = match target {
-        AppearanceTarget::Face { face } => face_index(state, face),
-        _ => None,
-    };
+fn clear_targets(a: &mut Appearances, state: &State, targets: &[AppearanceTarget]) -> bool {
+    let mut faces = FaceLookup::new(state);
+    let gone: HashSet<Colours> = targets.iter().map(|t| Colours::of(t, &mut faces)).collect();
     let before = a.assignments.len();
-    a.assignments.retain(|x| {
-        let same_face = match &x.target {
-            AppearanceTarget::Face { face } => index.is_some() && face_index(state, face) == index,
-            _ => false,
-        };
-        &x.target != target && !same_face
-    });
+    a.assignments
+        .retain(|x| !gone.contains(&Colours::of(&x.target, &mut faces)));
     a.assignments.len() != before
 }
 
@@ -320,7 +341,8 @@ fn unknown_target(target: &AppearanceTarget) -> RpcError {
 }
 
 fn check_faces(state: &State, faces: &[Ref]) -> Result<(), RpcError> {
-    match faces.iter().find(|f| face_index(state, f).is_none()) {
+    let mut lookup = FaceLookup::new(state);
+    match faces.iter().find(|f| lookup.index(f).is_none()) {
         Some(_) => Err(RpcError::coded(
             ErrorCode::UnknownRef,
             "a decal face doesn't exist",
@@ -333,12 +355,47 @@ fn check_faces(state: &State, faces: &[Ref]) -> Result<(), RpcError> {
 fn aspect(a: &Appearances, t: &TextureRef) -> f64 {
     t.stored()
         .and_then(|id| a.textures.get(id))
-        .and_then(|t| image::decode_base64(&t.data).ok())
-        .map_or(1.0, |i| i.aspect())
+        .and_then(|t| image::size(&image::base64_bytes(&t.data).ok()?).ok())
+        .map_or(1.0, |(w, h)| f64::from(w) / f64::from(h))
 }
 
-/// Centre a decal on a face, upright, at half the face's size.
-fn place_on(face: &FaceInfo, aspect: f64) -> Mapping {
+/// The widest and tallest a decal placed by `m` can be without running off
+/// the face it is centred on, by the face's edges.
+fn room(m: &Mapping, face: &FaceInfo, shape: &Shape) -> [f64; 2] {
+    if face.kind == SurfaceKind::Sphere {
+        return [2.0 * face.radius; 2];
+    }
+    let [x, y, z] = texture_map::frame(m);
+    let origin = DVec3::from_array(m.origin);
+    let edges: Vec<DVec3> = (0..shape.count(Kind::Edge))
+        .filter_map(|e| shape.edge_samples(e, 0.1, 0.2).ok())
+        .flatten()
+        .map(|p| p - origin)
+        .collect();
+    // Lowest and highest along a direction, from the decal's centre.
+    let span = |d: DVec3| {
+        edges.iter().fold((0.0f64, 0.0f64), |(lo, hi), p| {
+            (lo.min(p.dot(d)), hi.max(p.dot(d)))
+        })
+    };
+    // Twice the nearer side; closed faces may have no edges to go by.
+    let across = |d: DVec3| match span(d) {
+        (lo, hi) if hi - lo < 1e-6 => f64::INFINITY,
+        (lo, hi) => 2.0 * hi.min(-lo),
+    };
+    if m.kind == MappingKind::Cylindrical {
+        let (lo, hi) = span(z);
+        let around = std::f64::consts::TAU * face.radius;
+        // Part of a cylinder covers its area over its length.
+        [around.min(face.area / (hi - lo).max(1e-6)), across(z)]
+    } else {
+        [across(x), across(y)]
+    }
+}
+
+/// Centre a decal on a face, upright, at half the face's size or less if it
+/// is narrow.
+fn place_on(face: &FaceInfo, shape: &Shape, aspect: f64) -> Mapping {
     let width = 0.5 * face.area.max(0.0).sqrt().max(1e-3) * aspect.sqrt();
     let mut m = Mapping {
         size: [width, width / aspect],
@@ -373,6 +430,13 @@ fn place_on(face: &FaceInfo, aspect: f64) -> Mapping {
         m.axis = face.normal.to_array();
         m.up = upright(face.normal).to_array();
     }
+    let room = room(&m, face, shape);
+    let fit = |i: usize| 0.9 * room[i] / m.size[i];
+    let scale = fit(0).min(fit(1)).min(1.0);
+    // A centre off the face (a ring segment) says nothing about its size.
+    if scale > 1e-3 {
+        m.size = m.size.map(|s| s * scale);
+    }
     m
 }
 
@@ -400,13 +464,21 @@ fn edit_part(
                 return Err(RpcError::params("choose what to colour in targets"));
             }
             let look = chosen(p.library, p.appearance)?;
-            for t in p.targets {
-                clear_target(&mut a, state, &t);
-                a.assign(t.clone(), look.clone());
-                let last = a.assignments.len() as u32 - 1;
-                if appearance::resolve_faces(state, &a).missing.contains(&last) {
-                    return Err(unknown_target(&t));
+            clear_targets(&mut a, state, &p.targets);
+            let first = a.assignments.len();
+            let mut faces = FaceLookup::new(state);
+            let mut seen = HashSet::new();
+            for t in &p.targets {
+                if seen.insert(Colours::of(t, &mut faces)) {
+                    a.assignments.push(Assignment {
+                        target: t.clone(),
+                        appearance: look.clone(),
+                    });
                 }
+            }
+            let missing = appearance::resolve_faces(state, &a).missing;
+            if let Some(i) = missing.iter().find(|i| **i as usize >= first) {
+                return Err(unknown_target(&a.assignments[*i as usize].target));
             }
         }
         "appearance.clear" => {
@@ -416,9 +488,7 @@ fn edit_part(
                 any = !a.assignments.is_empty();
                 a.assignments.clear();
             }
-            for t in &p.targets {
-                any |= clear_target(&mut a, state, t);
-            }
+            any |= clear_targets(&mut a, state, &p.targets);
             if !any {
                 return Err(RpcError::params("nothing there has an appearance"));
             }
@@ -432,7 +502,10 @@ fn edit_part(
             let mapping = match (p.mapping, p.faces.first()) {
                 (Some(m), _) => m,
                 (None, Some(face)) => match resolve(state, face) {
-                    Ok(Resolved::Face { info, .. }) => place_on(&info, aspect(&a, &p.image)),
+                    Ok(Resolved::Face { index, info }) => {
+                        let shape = state.face_shape(index).map_err(RpcError::failed)?;
+                        place_on(&info, &shape, aspect(&a, &p.image))
+                    }
                     _ => Mapping::default(),
                 },
                 (None, None) => return Err(RpcError::params("choose at least one face")),
@@ -510,7 +583,7 @@ fn edit_part(
         }
         _ => return Err(unknown_method(method)),
     }
-    a.release(old, display);
+    a.release(&old.used_textures(display), display);
     a.validate().map_err(RpcError::params)?;
     Ok((a, extra))
 }
@@ -693,7 +766,8 @@ impl AsmSession {
             }
             _ => return Err(unknown_method(method)),
         }
-        of_assembly::appearance::release_textures(&mut doc, &self.asm.doc);
+        let was = of_assembly::appearance::used_textures(&self.asm.doc);
+        of_assembly::appearance::release_textures(&mut doc, &was);
         doc.validate().map_err(RpcError::params)?;
         if doc != self.asm.doc {
             self.checkpoint();
@@ -752,7 +826,7 @@ mod tests {
     fn face(s: &mut Session, name: &str) -> usize {
         let state = s.visible();
         let r = Ref::Face { name: name.into() };
-        face_index(&state, &r).unwrap() as usize
+        FaceLookup::new(&state).index(&r).unwrap() as usize
     }
 
     #[test]
@@ -866,6 +940,15 @@ mod tests {
                 json!({ "targets": [{ "type": "part" }] }),
             ),
             ("appearance.texture.add", json!({ "data": "R0lGODlh" })),
+            (
+                "appearance.texture.add",
+                json!({ "path": std::env::temp_dir() }),
+            ),
+            (
+                "appearance.decal.add",
+                json!({ "image": { "type": "builtin", "name": "checker" }, "faces": [{ "type": "face", "name": "2.end" }],
+                    "mapping": { "origin": [30, 20, 5], "size": [20, 20] } }),
+            ),
             ("appearance.decal.delete", json!({ "ids": [1] })),
             ("appearance.nope", json!({})),
         ] {
@@ -950,6 +1033,172 @@ mod tests {
         assert!(s.model().doc.appearances.textures.is_empty());
         ok(&mut s, "doc.undo", json!({}));
         assert_eq!(s.model().doc.appearances.textures.len(), 1);
+    }
+
+    #[test]
+    fn hundreds_of_faces_are_coloured_in_one_call() {
+        let mut s = Session::new();
+        let plane = json!({ "type": "front_plane" });
+        ok(&mut s, "sketch.new", json!({ "plane": plane }));
+        let sides = 300;
+        let ring = json!({ "op": "polygon", "center": [0, 0], "vertex": [100, 0], "sides": sides });
+        ok(&mut s, "sketch.edit", json!({ "id": 1, "op": ring }));
+        ok(&mut s, "sketch.close", json!({}));
+        let boss =
+            json!({ "type": "extrude", "sketch": 1, "end1": { "type": "blind", "depth": 5 } });
+        ok(&mut s, "feature.add", json!({ "feature": boss }));
+        let body = s.model().state().bodies[0].id.0.clone();
+        let state = s.visible();
+        let names: Vec<String> = state
+            .everything()
+            .unwrap()
+            .names
+            .faces
+            .iter()
+            .map(|n| n[0].clone())
+            .collect();
+        assert_eq!(names.len(), sides + 2);
+        let plain: Vec<Value> = names
+            .iter()
+            .map(|n| json!({ "type": "face", "face": { "type": "face", "name": n } }))
+            .collect();
+        let owned: Vec<Value> = names
+            .iter()
+            .map(|n| json!({ "type": "face", "face": { "type": "body_topology", "body": body, "kind": "face", "name": n } }))
+            .collect();
+        let assign = |s: &mut Session, targets: &[Value], library: &str| {
+            let params = json!({ "targets": targets, "library": library });
+            ok(s, "appearance.assign", params)["look"].clone()
+        };
+        let v = assign(&mut s, &plain, "Gold");
+        assert!((0..names.len()).all(|f| on(&v, f) == "Gold"));
+        // The same faces named another way, some twice, replace them all.
+        let twice = [&owned[..], &plain[..50]].concat();
+        let v = assign(&mut s, &twice, "Oak");
+        assert!((0..names.len()).all(|f| on(&v, f) == "Oak"));
+        assert_eq!(s.model().doc.appearances.assignments.len(), names.len());
+        let gone = json!({ "type": "face", "face": { "type": "face", "name": "9.end" } });
+        let targets = [&plain[..], &[gone]].concat();
+        let params = json!({ "targets": targets, "library": "Gold" });
+        assert!(s.handle("appearance.assign", params).is_err());
+        ok(&mut s, "appearance.clear", json!({ "targets": plain }));
+        assert!(s.model().doc.appearances.is_empty());
+    }
+
+    #[test]
+    fn decals_fit_narrow_faces() {
+        let extrude = |sketch: Value, depth: f64| {
+            let mut s = Session::new();
+            let plane = json!({ "type": "front_plane" });
+            ok(&mut s, "sketch.new", json!({ "plane": plane }));
+            ok(&mut s, "sketch.edit", json!({ "id": 1, "op": sketch }));
+            ok(&mut s, "sketch.close", json!({}));
+            let boss = json!({ "type": "extrude", "sketch": 1, "end1": { "type": "blind", "depth": depth } });
+            ok(&mut s, "feature.add", json!({ "feature": boss }));
+            s
+        };
+        // The size a decal four times as wide as high gets on a face.
+        let size = |s: &mut Session, face: &str| {
+            let png = image::encode_base64(&of_model::png::encode(8, 2, 3, &[200; 48]));
+            let v = ok(s, "appearance.texture.add", json!({ "data": png }));
+            let image = json!({ "type": "stored", "id": v["texture"]["id"] });
+            let params = json!({ "image": image, "faces": [{ "type": "face", "name": face }] });
+            let v = ok(s, "appearance.decal.add", params);
+            let m = v["look"]["decals"][0]["mapping"].clone();
+            let [w, h] = [0, 1].map(|i| m["size"][i].as_f64().unwrap());
+            assert!((w / h - 4.0).abs() < 1e-9, "{m}");
+            (w, h)
+        };
+        // A 5 mm radius shaft 200 long: around it, not past its own start.
+        let circle = json!({ "op": "add_circle", "center": { "at": [0, 0] }, "radius": 5 });
+        let mut shaft = extrude(circle, 200.0);
+        let state = shaft.visible();
+        let names = &state.everything().unwrap().names.faces;
+        let side = names.iter().find(|n| n[0].starts_with("2.s")).unwrap()[0].clone();
+        let (w, _) = size(&mut shaft, &side);
+        assert!((w - 0.9 * std::f64::consts::TAU * 5.0).abs() < 1e-6, "{w}");
+        // A strip 100 × 2.
+        let strip = json!({ "op": "rectangle", "a": [0, 0], "b": [100, 2] });
+        let (_, h) = size(&mut extrude(strip, 5.0), "2.end");
+        assert!((h - 1.8).abs() < 1e-6, "{h}");
+        // Room enough: half the face's size, as before.
+        let square = json!({ "op": "rectangle", "a": [0, 0], "b": [100, 100] });
+        let (w, _) = size(&mut extrude(square, 5.0), "2.end");
+        assert!((w - 90.0).abs() < 1e-6, "{w}");
+    }
+
+    #[test]
+    fn images_nothing_uses_are_not_saved() {
+        let dir = std::env::temp_dir().join(format!("openforge-images-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut s = part();
+        let add = |s: &mut Session, shade: u8| {
+            let png = image::encode_base64(&of_model::png::encode(1, 1, 3, &[shade; 3]));
+            let v = ok(s, "appearance.texture.add", json!({ "data": png }));
+            v["texture"]["id"].as_str().unwrap().to_string()
+        };
+        let label =
+            |id: &str| json!({ "name": "Label", "texture": { "type": "stored", "id": id } });
+        let (wrong, right) = (add(&mut s, 1), add(&mut s, 2));
+        ok(
+            &mut s,
+            "appearance.assign",
+            json!({ "targets": [{ "type": "part" }], "appearance": label(&right) }),
+        );
+        let file = dir.join("p.ofp");
+        ok(&mut s, "doc.save", json!({ "path": file }));
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(text.contains(&right) && !text.contains(&wrong));
+        // Still there to use in this session.
+        assert_eq!(s.model().doc.appearances.textures.len(), 2);
+        // An assembly: with its component and instances, an override goes,
+        // and with it the image.
+        ok(&mut s, "asm.new", json!({}));
+        ok(&mut s, "asm.insert", json!({ "path": file }));
+        ok(&mut s, "asm.insert", json!({ "path": file }));
+        let (unused, one, copy) = (add(&mut s, 3), add(&mut s, 4), add(&mut s, 5));
+        let right = json!({ "component": [], "entity": { "type": "right_plane" } });
+        let row = json!({ "seeds": ["1"], "pattern": { "type": "linear",
+            "direction1": { "reference": right, "spacing": 80, "count": 2 } } });
+        ok(&mut s, "asm.pattern.add", row);
+        let pattern = s.assembly().unwrap().doc().patterns[0].id;
+        let instance = format!("1@p{pattern}.1");
+        for (key, id) in [("1", &one), (instance.as_str(), &copy)] {
+            let params = json!({ "components": [[key]], "appearance": label(id) });
+            ok(&mut s, "appearance.assign", params);
+        }
+        let stored = |s: &Session| -> Vec<String> {
+            s.assembly()
+                .unwrap()
+                .doc()
+                .textures
+                .keys()
+                .cloned()
+                .collect()
+        };
+        assert_eq!(stored(&s).len(), 3);
+        ok(&mut s, "asm.feature.delete", json!({ "id": pattern }));
+        assert!(!stored(&s).contains(&copy) && stored(&s).contains(&one));
+        ok(&mut s, "doc.undo", json!({}));
+        assert!(stored(&s).contains(&copy));
+        ok(&mut s, "asm.component.delete", json!({ "keys": ["1"] }));
+        assert_eq!(stored(&s), std::slice::from_ref(&unused));
+        assert!(s.assembly().unwrap().doc().overrides.is_empty());
+        let file = dir.join("a.ofa");
+        ok(&mut s, "doc.save", json!({ "path": file }));
+        assert!(!std::fs::read_to_string(&file).unwrap().contains(&unused));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn devices_are_not_read_as_images() {
+        for path in ["/dev/zero", "/dev/null"] {
+            let e = part()
+                .handle("appearance.texture.add", json!({ "path": path }))
+                .unwrap_err();
+            assert!(e.message.contains("isn't a file"), "{}", e.message);
+        }
     }
 
     #[test]

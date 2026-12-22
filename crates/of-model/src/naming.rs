@@ -11,7 +11,7 @@
 //! `E(7.end|7.s12)`, so they follow their faces. Resolving a name falls back
 //! gracefully when splits add or remove suffixes.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use of_geom::{DVec3, HistoryEntry, Kind, Relation, Shape};
 
@@ -206,9 +206,25 @@ impl Naming {
             return None;
         }
         let pick = ordinal
-            .and_then(|k| pieces.get(k - 1))
+            .and_then(|k| pieces.get(k.checked_sub(1)?))
             .unwrap_or(&pieces[0]);
         Some(*pick as u32)
+    }
+
+    /// [`Naming::face`] for many names: a table to look them up in.
+    pub(crate) fn face_index(&self) -> FaceIndex<'_> {
+        let mut index = FaceIndex::default();
+        for (i, names) in self.faces.iter().enumerate() {
+            let i = i as u32;
+            for n in names {
+                index.exact.entry(n).or_insert(i);
+                let pieces = index.pieces.entry(strip_suffix(n)).or_default();
+                if pieces.last() != Some(&i) {
+                    pieces.push(i);
+                }
+            }
+        }
+        index
     }
 
     /// Find an edge by name, falling back to the edge between the named faces.
@@ -308,6 +324,26 @@ fn split_top_level(s: &str) -> Vec<&str> {
 }
 
 /// `name~3` → `name`.
+/// Every face name of a [`Naming`], for repeated lookups.
+#[derive(Default)]
+pub(crate) struct FaceIndex<'a> {
+    exact: HashMap<&'a str, u32>,
+    /// Faces by name without split suffix, in index order.
+    pieces: HashMap<&'a str, Vec<u32>>,
+}
+
+impl FaceIndex<'_> {
+    /// The same face [`Naming::face`] finds.
+    pub(crate) fn get(&self, name: &str) -> Option<u32> {
+        if let Some(i) = self.exact.get(name) {
+            return Some(*i);
+        }
+        let pieces = self.pieces.get(strip_suffix(name))?;
+        let nth = suffix_of(name).and_then(|k| pieces.get(k.checked_sub(1)?));
+        nth.or(pieces.first()).copied()
+    }
+}
+
 fn strip_suffix(name: &str) -> &str {
     match name.rfind('~') {
         Some(i) if name[i + 1..].chars().all(|c| c.is_ascii_digit()) && i + 1 < name.len() => {
@@ -325,6 +361,30 @@ fn suffix_of(name: &str) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_index_finds_the_faces_a_search_does() {
+        let names = |n: &[&str]| n.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let n = Naming {
+            faces: vec![
+                names(&["2.end~1", "3.end"]),
+                names(&["2.end~2"]),
+                names(&["2.s1", "2.s1~4"]),
+                names(&["3.end"]),
+                vec![],
+            ],
+            ..Default::default()
+        };
+        let index = n.face_index();
+        for name in [
+            "2.end", "2.end~1", "2.end~2", "2.end~9", "2.s1", "2.s1~2", "3.end", "3.end~2",
+            "4.end", "",
+        ] {
+            assert_eq!(index.get(name), n.face(name), "{name}");
+        }
+        assert_eq!(index.get("2.end~2"), Some(1));
+        assert_eq!(index.get("2.end~0"), Some(0));
+    }
 
     #[test]
     fn suffix_helpers() {

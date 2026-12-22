@@ -105,6 +105,7 @@ pub fn view(d: &Display) -> Value {
         "section": d.section,
         "hidden_types": d.hidden_types,
         "tangent_edges": d.tangent_edges,
+        "style": d.style,
         "body_styles": d.body_styles,
         "front": d.front,
         "render": d.render,

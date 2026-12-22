@@ -12,15 +12,17 @@ pub struct LocalTime {
     pub minute: u32,
 }
 
-/// Parse `YYYY-MM-DDTHH:MM`.
+/// Parse `YYYY-MM-DDTHH:MM`, with every digit.
 pub fn parse_time(s: &str) -> Result<LocalTime, String> {
     let bad = || format!("time {s:?} is not YYYY-MM-DDTHH:MM");
     let (date, clock) = s.split_once('T').ok_or_else(bad)?;
-    let d: Vec<&str> = date.split('-').collect();
-    let c: Vec<&str> = clock.split(':').collect();
-    if d.len() != 3 || c.len() != 2 {
+    // `2026-6-1` and `+026` would parse as numbers.
+    let shape = |c: char| if c.is_ascii_digit() { '0' } else { c };
+    if s.chars().map(shape).ne("0000-00-00T00:00".chars()) {
         return Err(bad());
     }
+    let d: Vec<&str> = date.split('-').collect();
+    let c: Vec<&str> = clock.split(':').collect();
     let t = LocalTime {
         year: d[0].parse().map_err(|_| bad())?,
         month: d[1].parse().map_err(|_| bad())?,
@@ -114,18 +116,11 @@ pub fn position(latitude: f64, longitude: f64, t: LocalTime, utc_offset: f64) ->
         .clamp(-1.0, 1.0)
         .acos();
     let elevation = std::f64::consts::FRAC_PI_2 - zenith;
-    let az_den = lat.cos() * zenith.sin();
-    let azimuth = if az_den.abs() < 1e-12 {
-        if lat > 0.0 { std::f64::consts::PI } else { 0.0 }
-    } else {
-        let cos_az = ((lat.sin() * zenith.cos() - decl.sin()) / az_den).clamp(-1.0, 1.0);
-        let a = cos_az.acos();
-        if hour_angle > 0.0 {
-            (a + std::f64::consts::PI).rem_euclid(std::f64::consts::TAU)
-        } else {
-            (std::f64::consts::PI * 3.0 - a).rem_euclid(std::f64::consts::TAU)
-        }
-    };
+    // From the sun's east and north components, which hold at the poles too:
+    // there north is the direction it has all along the place's meridian.
+    let east = -decl.cos() * ha.sin();
+    let north = lat.cos() * decl.sin() - lat.sin() * decl.cos() * ha.cos();
+    let azimuth = east.atan2(north).rem_euclid(std::f64::consts::TAU);
     (elevation, azimuth)
 }
 
@@ -164,11 +159,48 @@ mod tests {
     }
 
     #[test]
+    fn southern_afternoons_and_the_poles() {
+        // Sydney (33.87° S, 151.21° E, UTC+10) in the afternoon of the June
+        // solstice: 4.8 minutes ahead of the zone's meridian, less 1.8 for
+        // the equation of time, so 15:00 has an hour angle of 45.8°. The
+        // spherical triangle with declination 23.44° gives elevation 18.1°
+        // and azimuth 316.2°, north-west.
+        let t = parse_time("2026-06-21T15:00").unwrap();
+        let (el, az) = position(-33.87, 151.21, t, 10.0);
+        assert!((el.to_degrees() - 18.1).abs() < 0.3, "{}", el.to_degrees());
+        assert!((az.to_degrees() - 316.2).abs() < 0.5, "{}", az.to_degrees());
+        // At a pole the sun circles at the height of its declination, an hour
+        // for every 15°.
+        for (pole, date) in [(90.0, "2026-06-21"), (-90.0, "2026-12-21")] {
+            let at = |hour: u32| {
+                let t = parse_time(&format!("{date}T{hour:02}:00")).unwrap();
+                position(pole, 0.0, t, 0.0)
+            };
+            for hour in 0..23 {
+                let ((el, a), (_, b)) = (at(hour), at(hour + 1));
+                assert!((el.to_degrees() - 23.44).abs() < 0.05);
+                let turn = (b - a).to_degrees() * f64::signum(pole);
+                assert!(
+                    (turn.rem_euclid(360.0) - 15.0).abs() < 0.1,
+                    "{hour}: {turn}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn night_and_bad_times() {
         let t = parse_time("2010-06-21T01:00").unwrap();
         assert!(direction(40.0, -105.0, t, -6.0).is_none());
         assert!(parse_time("2010-13-01T10:00").is_err());
-        assert!(parse_time("noon").is_err());
+        for loose in [
+            "noon",
+            "2026-6-1T12:00",
+            "2026-06-01T9:00",
+            "+026-06-01T09:00",
+        ] {
+            assert!(parse_time(loose).is_err(), "{loose}");
+        }
         assert!(parse_time("2023-02-29T10:00").is_err());
         assert!(parse_time("2024-02-29T10:00").is_ok());
     }

@@ -1218,7 +1218,9 @@ Mesh tessellate(const Shape &s, double linear, double angular) {
       const gp_Trsf &tr = loc.Transformation();
       const bool rev = face.Orientation() == TopAbs_REVERSED;
       // Surface texture coordinates in mm: the face's parameters scaled by
-      // the surface's speed at its centre, so a texture keeps its size.
+      // the surface's average speed over them, so a texture keeps its size.
+      // One scale per face: where the speed varies (cones, spheres, uneven
+      // B-splines) the texture is stretched in places and right on average.
       double su = 1, sv = 1;
       if (tri->HasUVNodes()) {
         BRepAdaptor_Surface surf(face, false);
@@ -1232,16 +1234,26 @@ Mesh tessellate(const Shape &s, double linear, double angular) {
           v0 = std::min(v0, uv.Y());
           v1 = std::max(v1, uv.Y());
         }
-        const double um = 0.5 * (u0 + u1);
-        const double vm = 0.5 * (v0 + v1);
-        gp_Pnt c;
-        gp_Vec du, dv;
-        try {
-          surf.D1(um, vm, c, du, dv);
-          su = du.Magnitude() > 1e-12 ? du.Magnitude() : 1.0;
-          sv = dv.Magnitude() > 1e-12 ? dv.Magnitude() : 1.0;
-        } catch (const Standard_Failure &) {
+        // Planes and cylinders have the same speed everywhere.
+        const auto type = surf.GetType();
+        const int grid = type == GeomAbs_Plane || type == GeomAbs_Cylinder ? 1 : 5;
+        double sum_u = 0, sum_v = 0;
+        int count = 0;
+        for (int k = 0; k < grid * grid; ++k) {
+          const double a = (k / grid + 0.5) / grid, b = (k % grid + 0.5) / grid;
+          gp_Pnt c;
+          gp_Vec du, dv;
+          try {
+            surf.D1(u0 + a * (u1 - u0), v0 + b * (v1 - v0), c, du, dv);
+          } catch (const Standard_Failure &) {
+            continue;
+          }
+          sum_u += du.Magnitude();
+          sum_v += dv.Magnitude();
+          ++count;
         }
+        if (count > 0 && sum_u / count > 1e-12) su = sum_u / count;
+        if (count > 0 && sum_v / count > 1e-12) sv = sum_v / count;
       }
       for (int n = 1; n <= tri->NbNodes(); ++n) {
         if (tri->HasUVNodes()) {

@@ -918,12 +918,14 @@ impl Assembly {
         self.doc
             .components
             .retain(|c| !keys.contains(&c.id.to_string()));
-        let uses = |r: &CompRef| {
-            r.component.first().is_some_and(|k| {
-                keys.iter()
-                    .any(|d| k == d || k.starts_with(&format!("{d}@")))
+        // Deleted, or a pattern or mirror instance of something deleted.
+        let gone = |k: &str| {
+            keys.iter().any(|d| {
+                k.strip_prefix(&**d)
+                    .is_some_and(|r| r.is_empty() || r.starts_with('@'))
             })
         };
+        let uses = |r: &CompRef| r.component.first().is_some_and(|k| gone(k));
         let mut deleted = Vec::new();
         self.doc.mates.retain(|m| {
             let gone = mate_refs(&m.kind).iter().any(|r| uses(r))
@@ -941,9 +943,7 @@ impl Assembly {
             m.components.retain(|i| !keys.contains(&i.component));
         }
         self.doc.mirrors.retain(|m| !m.components.is_empty());
-        self.doc
-            .overrides
-            .retain(|o| o.component.first().is_none_or(|k| !keys.contains(k)));
+        crate::appearance::drop_overrides(&mut self.doc, gone);
         for c in &mut self.doc.configurations {
             c.suppressed.retain(|k, _| !keys.contains(k));
             c.part_configurations.retain(|k, _| !keys.contains(k));

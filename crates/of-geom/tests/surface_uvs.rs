@@ -76,3 +76,13 @@ fn a_cone_is_scaled_at_the_middle_of_its_own_face() {
         .unwrap();
     check(&cone.shape, 1e-2);
 }
+
+#[test]
+fn an_uneven_spline_is_scaled_by_its_average_speed() {
+    // A flat 100 × 20 sheet whose parameter crawls at one end and races at
+    // the other: the speed at its middle is far from the average.
+    let xs = [0.0, 1.0, 2.0, 4.0, 40.0, 100.0];
+    let row = |y: f64| xs.map(|x| DVec3::new(x, y, 0.0)).to_vec();
+    let rows: Vec<Vec<DVec3>> = [0.0, 5.0, 15.0, 20.0].map(row).to_vec();
+    check(&Shape::bspline_face(&rows).unwrap(), 0.03);
+}
