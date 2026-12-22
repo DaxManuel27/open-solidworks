@@ -4,7 +4,8 @@ Detailed specs for [catalog section 16](../solidworks-feature-catalog.md#16-tole
 
 Model-based definition (MBD) puts tolerances and annotations on the 3D model instead of a drawing. DimXpert creates the dimensions and tolerances; 3D views and publishing tools share them.
 
-**OpenForge today:** Phase 7 delivers feature recognition, size, location and angle dimensions, datums, datum targets and geometric tolerances on the model, the auto scheme, tolerance status, auto pair tolerance, stack-ups, annotation views, 3D views, STEP AP242 export and import with semantic PMI and saved views, 3D PMI compare, drawings that import PMI as model items, and Publish to 3D PDF with a template editor. 3D PDF security settings and PMI import from native CAD formats are deferred. Section views in 3D views are stored and shown once the viewport section view (P7.8) registers with `viewport/view-section.ts`.
+**OpenForge today:** Phase 7 delivers feature recognition, size, location and angle dimensions, datums, datum targets and geometric tolerances on the model, the auto scheme, tolerance status, auto pair tolerance, stack-ups, annotation views, 3D views (with their sections), STEP AP242 export and import with semantic PMI and saved views, 3D PMI compare, drawings that import PMI as model items, and Publish to 3D PDF with a template editor. See [Phase 7 status](../phase-7-status.md).
+**Missing:** stack-up report export (CSV, PDF), 3D PDF security settings and sections in the PDF, PMI import from native CAD formats.
 
 ## DimXpert for parts
 
@@ -76,7 +77,7 @@ Publishes the model with 3D views, tables, images and text to a PDF using templa
   properties, change paper size and orientation (the layout scales), undo and redo, open and
   save templates, or hand the edited template straight to the publish panel.
 - Not done: security settings (the PDF writer has no encryption) and section views in the
-  PDF (reported as not included).
+  PDF (reported as not included; the desktop's 3D Views tab does draw them).
 - Manual check for the owner: open a published PDF in Adobe Acrobat Reader and confirm the
   model, the view buttons and each view's annotations. Automated tests check the PDF and U3D
   structure only.

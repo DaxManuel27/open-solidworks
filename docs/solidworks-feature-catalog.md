@@ -542,14 +542,14 @@ A complete inventory of SOLIDWORKS functionality, grouped by area, to scope Open
 
 | Feature | What it does | OpenForge |
 | --- | --- | --- |
-| DimXpert for parts | Tolerance-ready dimensions on the 3D model | |
-| Auto dimension scheme | Automatic GD&T scheme | |
-| DimXpert size, location, angle, basic dimensions | Manual tolerancing | |
-| Datums and geometric tolerances | GD&T on the model | |
-| Show tolerance status | Shows under- and fully-toleranced features | |
-| DimXpert in assemblies and auto pair tolerance | Assembly tolerancing | |
-| TolAnalyst | Tolerance stack-up analysis | |
-| 3D views (MBD) | Saved annotated views | ◐ Phase 7: capture, update, delete and show from the 3D Views tab; sections stored, drawn once the section view lands |
+| DimXpert for parts | Tolerance-ready dimensions on the 3D model | ✓ Phase 7: feature recognition and toleranced dimensions on parts, imported bodies included |
+| Auto dimension scheme | Automatic GD&T scheme | ✓ Phase 7: prismatic and turned, geometric or plus/minus |
+| DimXpert size, location, angle, basic dimensions | Manual tolerancing | ✓ Phase 7 |
+| Datums and geometric tolerances | GD&T on the model | ✓ Phase 7: datums, datum targets, composite and stacked frames |
+| Show tolerance status | Shows under- and fully-toleranced features | ✓ Phase 7 |
+| DimXpert in assemblies and auto pair tolerance | Assembly tolerancing | ✓ Phase 7: assembly annotations; ISO 286 pairs on concentric mates |
+| TolAnalyst | Tolerance stack-up analysis | ◐ Phase 7: worst-case and RSS with contributors; no report export |
+| 3D views (MBD) | Saved annotated views | ✓ Phase 7: capture, update, delete and show, with sections |
 | Annotation views | Orientations for 3D annotations | ✓ Phase 7: standard and custom views that follow their plane; move, hide and flip annotations per view |
 | Publish to 3D PDF with templates | Drawing-free documentation | ◐ Phase 7: U3D model, named views, PMI markup, BOM, notes, properties, images, STEP attachment, template editor; no security settings |
 | Publish to STEP 242 with PMI | Model-based definition export | ✓ Phase 7: semantic PMI on faces, presentation and saved views; unsupported annotations reported |
@@ -560,61 +560,61 @@ A complete inventory of SOLIDWORKS functionality, grouped by area, to scope Open
 
 | Feature | What it does | OpenForge |
 | --- | --- | --- |
-| Measure | Distance, angle, radius, area between entities | |
-| Mass properties | Mass, volume, area, center of mass, inertia | ◐ Mass, volume, area, bounding box; no center of mass or inertia |
-| Override mass properties | Manual mass values | |
-| Section properties | Area properties of a planar section | |
-| Materials library and custom materials | Physical properties per material | ◐ Nine built-in materials, density only |
-| Sensors | Alerts when a measured value changes | |
-| Performance evaluation | Rebuild time per feature | ◐ Total rebuild time shown |
-| Check entity / check geometry | Finds invalid geometry | |
-| Geometry analysis | Finds small faces, sharp edges, gaps | |
-| Import diagnostics | Repairs imported geometry | |
-| Deviation analysis | Angle between faces along edges | |
-| Zebra stripes, curvature display, curvature combs | Surface quality visualization | |
-| Draft and undercut analysis | Moldability checks | |
-| Thickness analysis | Thin and thick regions | |
-| Symmetry check | Checks a model for symmetry | |
-| Compare documents, features, geometry, BOMs | Version comparison | |
-| Statistics (feature, assembly, drawing) | Model statistics | |
+| Measure | Distance, angle, radius, area between entities | ✓ Phase 7: arc modes, projections, coordinate systems, history, create sensor |
+| Mass properties | Mass, volume, area, center of mass, inertia | ✓ Phase 7: centre of mass, inertia, output frame, per-body material |
+| Override mass properties | Manual mass values | ✓ Phase 7 |
+| Section properties | Area properties of a planar section | ✓ Phase 7 |
+| Materials library and custom materials | Physical properties per material | ✓ Phase 7: 18 built-in materials with properties; custom `.ofmat` libraries |
+| Sensors | Alerts when a measured value changes | ◐ Phase 7: mass, measurement, dimension, interference; no proximity or simulation |
+| Performance evaluation | Rebuild time per feature | ◐ Phase 7: per-feature times for parts; none for assemblies |
+| Check entity / check geometry | Finds invalid geometry | ✓ Phase 7 |
+| Geometry analysis | Finds small faces, sharp edges, gaps | ✓ Phase 7 |
+| Import diagnostics | Repairs imported geometry | ✓ Phase 7: Heal feature |
+| Deviation analysis | Angle between faces along edges | ✓ Phase 7 |
+| Zebra stripes, curvature display, curvature combs | Surface quality visualization | ✓ Phase 7 |
+| Draft and undercut analysis | Moldability checks | ✓ Phases 6 and 7 |
+| Thickness analysis | Thin and thick regions | ✓ Phase 7: ray and sphere methods |
+| Symmetry check | Checks a model for symmetry | ✓ Phase 7 |
+| Compare documents, features, geometry, BOMs | Version comparison | ◐ Phase 7: parts (properties, features, geometry, PMI); no BOM compare |
+| Statistics (feature, assembly, drawing) | Model statistics | ◐ Phase 7: part statistics only |
 
 ## 18. Model display and rendering
 
 | Feature | What it does | OpenForge |
 | --- | --- | --- |
-| Shaded, shaded with edges, wireframe, hidden lines visible/removed | Display styles | ✅ Shaded, shaded with edges, wireframe, x-ray |
-| Standard views (front, back, top, bottom, left, right, isometric, dimetric, trimetric, normal to) | View orientations | ◐ Front, top, right, isometric |
-| View selector cube and orientation dialog | Picking views | ◐ Axis triad only |
-| Zoom to fit, zoom to area, zoom to selection, pan, rotate, roll | View manipulation | ◐ Orbit, pan, zoom, fit |
-| Perspective and cameras | Camera control | ◐ Perspective only |
-| Section view (models) | Live cutaway | |
-| Model break view | Shortened display of long models | |
-| Viewports (two and four views) | Multiple simultaneous views | |
-| Hide / show types (planes, axes, sketches, origins) | Display filters | ◐ Planes toggle |
-| Appearances (colors, textures, illumination, mapping) | Visual materials | |
-| Decals | Images applied to faces | |
-| Scenes and HDRI backgrounds | Environment lighting | |
-| Lights (ambient, directional, point, spot, sunlight) | Lighting | |
-| RealView, shadows, ambient occlusion | Realistic display | |
-| Cartoon rendering | Stylized display | |
-| Snapshots | Saved views | |
-| Walk-through | First-person navigation | |
-| Solar access studies | Sun shading studies | |
-| Image capture and screen recording | Screenshots and video | |
-| SOLIDWORKS Visualize export | Photorealistic rendering | |
+| Shaded, shaded with edges, wireframe, hidden lines visible/removed | Display styles | ✓ Phase 7: all styles and x-ray, tangent edges, per-body and per-component |
+| Standard views (front, back, top, bottom, left, right, isometric, dimetric, trimetric, normal to) | View orientations | ✓ Phase 7 |
+| View selector cube and orientation dialog | Picking views | ✓ Phase 7 |
+| Zoom to fit, zoom to area, zoom to selection, pan, rotate, roll | View manipulation | ✓ Phase 7: also rotate about an entity and previous view; no mouse gestures |
+| Perspective and cameras | Camera control | ✓ Phase 7 |
+| Section view (models) | Live cutaway | ◐ Phase 7: three planes or faces, zonal, caps, by geometry; no caps on surface or mesh bodies |
+| Model break view | Shortened display of long models | ✓ Phase 7 |
+| Viewports (two and four views) | Multiple simultaneous views | ✓ Phase 7 |
+| Hide / show types (planes, axes, sketches, origins) | Display filters | ✓ Phase 7 |
+| Appearances (colors, textures, illumination, mapping) | Visual materials | ✓ Phase 7: no displacement maps |
+| Decals | Images applied to faces | ✓ Phase 7: parts |
+| Scenes and HDRI backgrounds | Environment lighting | ◐ Phase 7: generated environments; no HDRI file loading |
+| Lights (ambient, directional, point, spot, sunlight) | Lighting | ✓ Phase 7 |
+| RealView, shadows, ambient occlusion | Realistic display | ✓ Phase 7: Realistic Display |
+| Cartoon rendering | Stylized display | ✓ Phase 7 |
+| Snapshots | Saved views | ✓ Phase 7 |
+| Walk-through | First-person navigation | ✓ Phase 7: with recorded paths |
+| Solar access studies | Sun shading studies | ✓ Phase 7 |
+| Image capture and screen recording | Screenshots and video | ✓ Phase 7: PNG, JPEG, TIFF, BMP, clipboard, WebM; no AVI |
+| SOLIDWORKS Visualize export | Photorealistic rendering | Deferred; the path-traced render window and glTF export stand in |
 
 ## 19. Import and export
 
 | Format | Direction | OpenForge |
 | --- | --- | --- |
-| STEP (AP203, AP214, AP242) | Import and export | ◐ Import and export, no configuration data or PMI |
-| IGES | Import and export | |
+| STEP (AP203, AP214, AP242) | Import and export | ◐ Import and export with PMI and colours; no configuration data |
+| IGES | Import and export | ✓ Import and export, with colours (Phase 7) |
 | Parasolid (x_t, x_b) | Import and export | |
 | ACIS (sat) | Import and export | |
-| STL | Import and export | ◐ Export only |
-| 3MF and AMF | Import and export | |
-| OBJ, PLY, VRML | Import and export | |
-| glTF / GLB | Import and export | |
+| STL | Import and export | ✓ Export; mesh import (Phase 6) |
+| 3MF and AMF | Import and export | ◐ Mesh import (Phase 6); 3MF export with colours (Phase 7); no AMF export |
+| OBJ, PLY, VRML | Import and export | ◐ OBJ and PLY mesh import (Phase 6); OBJ export (Phase 7); no VRML |
+| glTF / GLB | Import and export | ◐ Export with appearances and cameras (Phase 7); no import |
 | DXF / DWG (2D and 3D) | Import and export | |
 | DXF/DWG import wizard and 2D-to-3D conversion | Turns 2D drawings into sketches and parts | |
 | PDF and 3D PDF | Export | ✓ Drawing PDF (Phase 4); 3D PDF from templates (Phase 7) |
@@ -623,7 +623,7 @@ A complete inventory of SOLIDWORKS functionality, grouped by area, to scope Open
 | IFC | Import and export | |
 | JT | Import | |
 | Native third-party CAD via 3D Interconnect: CATIA V5, Creo/Pro-E, NX, Inventor, Solid Edge, Rhino | Import, linked to the source file | |
-| Images: JPEG, PNG, TIFF, PSD, AI | Export | |
+| Images: JPEG, PNG, TIFF, PSD, AI | Export | ◐ Render images as JPEG, PNG, TIFF and BMP (Phase 7); no PSD or AI |
 | Export to AEC | Simplified models for building software | |
 | Save as previous version | Older SOLIDWORKS versions | |
 

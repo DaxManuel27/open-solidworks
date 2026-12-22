@@ -2,7 +2,7 @@
 
 Detailed specs for [catalog section 19](../solidworks-feature-catalog.md#19-import-and-export). See the [README](README.md) for sources and conventions.
 
-**OpenForge today:** STEP import and export (with AP242 semantic PMI and saved views from Phase 7), IGES import and export, STL export, drawing PDF and 3D PDF. Imported bodies are stored inside the document.
+**OpenForge today:** STEP import and export (with AP242 semantic PMI, saved views and colours from Phase 7), IGES import and export with colours, STL export, glTF/GLB, OBJ and 3MF export with appearances, render images (PNG, JPEG, TIFF, BMP), drawing PDF and 3D PDF. Imported bodies are stored inside the document.
 
 ## Shared import options
 
@@ -51,7 +51,7 @@ Detailed specs for [catalog section 19](../solidworks-feature-catalog.md#19-impo
 | JPEG, PNG, TIFF, PSD, AI | | ✓ | Resolution, DPI, print capture |
 | Save as previous version | | ✓ | Saves to the last two releases (2024 and later) |
 
-**OpenForge today:** STEP in and out with PMI (AP242) and face, body and component colours, without configuration data; IGES in and out with colours; STL out; glTF/GLB, OBJ and 3MF out with appearances (parts and assemblies).
+**OpenForge today:** STEP in and out with PMI (AP242) and face, body and component colours, without configuration data; IGES in and out with colours; STL out; STL, OBJ, OFF, PLY, 3MF and AMF in as mesh bodies (Phase 6); glTF/GLB, OBJ and 3MF out with appearances (parts and assemblies).
 **Missing:** every other format; STL resolution options and per-body export; output coordinate system; export of selected bodies; import options above.
 
 ## DXF/DWG import wizard and 2D-to-3D
