@@ -78,10 +78,9 @@ export class NavTools {
       )
   }
 
-  /** Another document opened: its views and entities are not this one's. */
+  /** Another document opened: its entities are not this one's. */
   documentChanged(): void {
     if (useNavigation.getState().tool) this.start(null)
-    this.engine.viewCamera.startOver()
   }
 
   /** The model moved or was rebuilt, so what was picked may be elsewhere. */
@@ -122,7 +121,7 @@ export class NavTools {
     d.y = e.clientY
     if (d.tool === 'zoom_area') this.showFrame(d)
     else if (d.tool === 'roll') {
-      const r = this.engine.canvas.getBoundingClientRect()
+      const r = this.engine.viewRect
       const centre = { x: r.left + r.width / 2, y: r.top + r.height / 2 }
       this.engine.viewCamera.roll(angleAbout(centre, x0, y0, d.x, d.y))
     } else this.turn(d, x0, y0)

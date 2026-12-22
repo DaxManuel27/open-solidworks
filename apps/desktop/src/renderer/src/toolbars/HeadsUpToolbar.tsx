@@ -20,6 +20,17 @@ const controls: Control[] = [
     ],
   },
   { command: 'normal' },
+  {
+    label: 'Viewports',
+    icon: 'viewportFour',
+    menu: [
+      'viewportSingle',
+      'viewportTwoHorizontal',
+      'viewportTwoVertical',
+      'viewportFour',
+      'viewportLinked',
+    ],
+  },
   { command: 'section' },
   {
     label: 'Display Style',

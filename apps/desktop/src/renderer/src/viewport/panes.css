@@ -1,0 +1,18 @@
+.pane {
+  position: absolute;
+  box-sizing: border-box;
+  border: 1px solid color-mix(in srgb, var(--muted) 45%, transparent);
+  pointer-events: none;
+}
+.pane.active {
+  border: 2px solid var(--accent);
+}
+/* Smaller, as the views are. */
+.pane .view-cube {
+  width: 70px;
+  height: 70px;
+}
+/* Only the top row has the heads-up toolbar to keep clear of. */
+.pane.lower .view-cube {
+  top: 8px;
+}

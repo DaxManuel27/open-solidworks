@@ -4,6 +4,7 @@ import { appearances, componentLooks, textureMapping } from './visuals/appearanc
 import { appearanceExport } from './visuals/export.mjs'
 import { navigation } from './visuals/navigation.mjs'
 import { coveredLines, displayStyles } from './visuals/styles.mjs'
+import { viewports } from './visuals/viewports.mjs'
 
 const SCENARIOS = {
   navigation,
@@ -13,6 +14,7 @@ const SCENARIOS = {
   textureMapping,
   appearances,
   componentLooks,
+  viewports,
 }
 
 export async function visualsSmoke(context) {

@@ -13,6 +13,7 @@ import { activeEngine } from '../viewport/active'
 import { useViewStyle } from '../viewport/display-state'
 import { displayCommands } from './display'
 import type { IconId } from './icons'
+import { viewportCommands } from './viewports'
 import { FORM_FEATURES, type Needs } from './phase6'
 
 type State = ReturnType<typeof useStore.getState>
@@ -634,6 +635,7 @@ export const commands = {
   },
   section: placeholder('Section View', 'section'),
   ...displayCommands,
+  ...viewportCommands,
   appearance: placeholder('Appearance', 'appearance'),
   scene: placeholder('Scene', 'scene'),
   viewSettings: placeholder('View Settings', 'settings'),

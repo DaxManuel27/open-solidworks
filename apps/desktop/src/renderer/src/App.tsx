@@ -39,6 +39,11 @@ const COMMANDS: Record<string, CommandId> = {
   'roll-view': 'rollView',
   'previous-view': 'previousView',
   perspective: 'perspective',
+  'viewport-single': 'viewportSingle',
+  'viewport-two-horizontal': 'viewportTwoHorizontal',
+  'viewport-two-vertical': 'viewportTwoVertical',
+  'viewport-four': 'viewportFour',
+  'viewport-linked': 'viewportLinked',
 }
 
 async function onMenu(command: string): Promise<void> {

@@ -25,7 +25,7 @@ import { attachNavigation, useNavigation } from './navigation'
 import { type Label, Sketcher } from './sketcher'
 import { SpatialSketcher } from './spatial-sketcher'
 import { useSpatial } from './spatial-state'
-import { ViewCube } from './ViewCube'
+import { PaneFrames, usePaneLayout } from './PaneFrames'
 
 interface Prompt {
   x: number
@@ -106,7 +106,7 @@ export function Viewport() {
   const sketchTool = useStore((s) => s.sketchTool)
   const sketchSelection = useStore((s) => s.sketchSelection)
   const view = useStore((s) => s.view)
-  const viewCamera = useNavigation((s) => s.view)
+  const panes = useNavigation((s) => s.panes)
   const units = useStore((s) => s.snapshot?.units)
   const pickTarget = useStore((s) => s.pickTarget)
   const hoverFeature = useStore((s) => s.hoverFeature)
@@ -165,7 +165,7 @@ export function Viewport() {
     asmRef.current = new AssemblyView(engine)
     const navTools = new NavTools(engine, asmRef.current, sketcher)
     navRef.current = navTools
-    const detach = attachNavigation(engine.viewCamera, navTools)
+    const detach = attachNavigation(engine.panes, navTools)
     let labelFrame = 0
     engine.onCamera = () => {
       if (labelFrame) return
@@ -173,7 +173,7 @@ export function Viewport() {
         labelFrame = 0
         const all = spatial.active ? spatial.labels() : sketcher.active ? sketcher.labels() : []
         // Points behind the eye of a perspective view have no place on screen.
-        setLabels(all.filter((l) => Number.isFinite(l.x) && Number.isFinite(l.y)))
+        setLabels(all.filter((l) => engine.panes.shows(l.x, l.y)))
       })
     }
     return () => {
@@ -209,6 +209,9 @@ export function Viewport() {
     engine.setBounds(asmScene.bbox?.min ?? null, asmScene.bbox?.max ?? null)
     view.setScene(asmScene, null)
   }, [asmScene])
+
+  // Before the document's projection, which the main viewport of a new document takes.
+  usePaneLayout(engineRef, generation)
 
   // The document's display style, when it opens and when an edit or undo changes it.
   const display = useStore(documentDisplay)
@@ -525,6 +528,9 @@ export function Viewport() {
 
     const onDown = (e: PointerEvent) => {
       canvas.setPointerCapture(e.pointerId)
+      // A press in another viewport activates it; while sketching it draws nothing yet.
+      const entered = engine.enterPane(e.clientX, e.clientY)
+      if (entered && e.button === 0 && (sketcher.active || spatial.active)) return
       down = { x: e.clientX, y: e.clientY, button: e.button }
       sketchOwns = false
       if (navTools.onDown(e)) return
@@ -634,7 +640,11 @@ export function Viewport() {
             'edge',
             'face',
           ]) as ('vertex' | 'edge' | 'face')[]
-          const p = asmRef.current?.pick(x, y, kinds.length ? kinds : ['face'], !!target) ?? null
+          const p = engine.inPaneAt(
+            x,
+            y,
+            () => asmRef.current?.pick(x, y, kinds.length ? kinds : ['face'], !!target) ?? null,
+          )
           setAsmHover((h) => (JSON.stringify(h) === JSON.stringify(p) ? h : p))
           return
         }
@@ -642,7 +652,7 @@ export function Viewport() {
           ? (['edge'] as PickKind[])
           : (useStore.getState().pickTarget?.kinds ?? DEFAULT_KINDS)
         const asked = sketcher.active || !!useStore.getState().pickTarget
-        const p = engine.pick(x, y, kinds, asked)
+        const p = engine.inPaneAt(x, y, () => engine.pick(x, y, kinds, asked))
         setHover((h) => (JSON.stringify(h) === JSON.stringify(p) ? h : p))
       })
     }
@@ -774,6 +784,7 @@ export function Viewport() {
       const factor = Math.exp(
         (e.ctrlKey ? e.deltaY * 0.01 : e.deltaY * 0.0015) * (e.deltaMode === 1 ? 20 : 1),
       )
+      if (!e.buttons) engine.enterPane(e.clientX, e.clientY)
       engine.zoom(factor, e.clientX, e.clientY)
     }
 
@@ -891,7 +902,7 @@ export function Viewport() {
           {l.kind === 'dim' && namesShown && l.driving ? `D${l.id} = ${l.text}` : l.text}
         </div>
       ))}
-      {viewCamera && <ViewCube view={viewCamera} />}
+      {panes && <PaneFrames panes={panes} />}
       {prompt && <ValuePrompt prompt={prompt} onDone={() => setPrompt(null)} sketch={sketch} />}
     </div>
   )

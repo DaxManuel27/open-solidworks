@@ -138,6 +138,16 @@ function buildMenu(): void {
         item('Trimetric', 'view-trimetric'),
         item('Normal To', 'view-normal', 'CmdOrCtrl+8'),
         item('Perspective', 'perspective'),
+        {
+          label: 'Viewports',
+          submenu: [
+            item('Single View', 'viewport-single'),
+            item('Two Views, Side by Side', 'viewport-two-horizontal'),
+            item('Two Views, Stacked', 'viewport-two-vertical'),
+            item('Four Views', 'viewport-four'),
+            item('Link Views', 'viewport-linked'),
+          ],
+        },
         { type: 'separator' },
         { role: 'toggleDevTools' },
         { role: 'togglefullscreen' },

@@ -46,7 +46,8 @@ import {
 import { DEFAULT_STYLE, type EntityType, typeShown } from './display-state'
 import { temporaryAxes } from './temporary-axes'
 import { cameraGlyphs, lightGlyphs } from './type-glyphs'
-import { ViewCamera } from './view-camera'
+import { Panes } from './panes'
+import type { ViewCamera } from './view-camera'
 import type { CameraPose, ModelDisplayStyle } from '../../../shared/tools.gen'
 
 export const COLORS = {
@@ -184,8 +185,8 @@ export class Engine {
     new THREE.Vector3(-50, -50, -50),
     new THREE.Vector3(50, 50, 50),
   )
-  /** This viewport's camera: every view change goes through it. */
-  readonly viewCamera = new ViewCamera(this.bounds)
+  /** The viewports the canvas is divided into, one of them active. */
+  readonly panes = new Panes(this.bounds, () => this.requestRender())
   /** Lights that stay with the viewer. */
   private readonly headlight = new THREE.Group()
   /** Surfaces drawn by others (assembly components) that navigation can land on. */
@@ -290,7 +291,6 @@ export class Engine {
     this.darkTheme.addEventListener('change', this.themeChanged)
     this.buildStdPlanes()
     this.resize()
-    this.viewCamera.subscribe(() => this.requestRender())
     new ResizeObserver(() => this.resize()).observe(container)
   }
 
@@ -331,14 +331,39 @@ export class Engine {
     this.showTypes()
   }
 
+  /** The active viewport's camera: every view change goes through it. It is another one's after a switch. */
+  get viewCamera(): ViewCamera {
+    return this.panes.view
+  }
+
   /** The three.js camera of the current view. */
   get camera(): THREE.OrthographicCamera | THREE.PerspectiveCamera {
     return this.viewCamera.camera
   }
 
-  /** Viewport size in pixels. */
+  /** The active viewport's size in pixels. */
   get viewSize(): { width: number; height: number } {
-    return { width: this.container.clientWidth, height: this.container.clientHeight }
+    const { width, height } = this.panes.rect
+    return { width, height }
+  }
+
+  /** Where the active viewport is on the page. */
+  get viewRect(): { left: number; top: number; width: number; height: number } {
+    const canvas = this.canvas.getBoundingClientRect()
+    const { x, y, width, height } = this.panes.rect
+    return { left: canvas.left + x, top: canvas.top + y, width, height }
+  }
+
+  /** Make the viewport under the cursor the active one; false when it already is. */
+  enterPane(clientX: number, clientY: number): boolean {
+    const r = this.canvas.getBoundingClientRect()
+    return this.panes.activateAt(clientX - r.left, clientY - r.top)
+  }
+
+  /** Pick with `f` in the viewport under the cursor, active or not. */
+  inPaneAt<T>(clientX: number, clientY: number, f: () => T): T {
+    const r = this.canvas.getBoundingClientRect()
+    return this.panes.under(clientX - r.left, clientY - r.top, f)
   }
 
   /** A raycaster aimed through a screen point. */
@@ -362,7 +387,7 @@ export class Engine {
     const h = this.container.clientHeight
     if (!w || !h) return
     this.renderer.setSize(w, h)
-    this.viewCamera.setSize(w, h)
+    this.panes.setSize(w, h)
     this.lineMaterials.setSize(w, h, this.renderer.getPixelRatio())
     this.highlightGroup.traverse((o) => {
       const m = (o as THREE.Mesh).material
@@ -380,17 +405,20 @@ export class Engine {
   }
 
   private render(): void {
-    if (this.viewCamera.tick(performance.now())) this.requestRender()
+    if (this.panes.tick(performance.now())) this.requestRender()
     this.draw()
     this.onCamera()
   }
 
   private draw(): void {
-    // The model box may have changed since the camera last moved.
-    this.viewCamera.place()
-    this.headlight.quaternion.copy(this.viewCamera.quaternion)
-    this.headlight.position.set(0, 0, 1000).applyQuaternion(this.viewCamera.quaternion)
-    this.renderer.render(this.scene, this.camera)
+    this.panes.draw(this.renderer, (view, { width, height }) => {
+      // The model box may have changed since the camera last moved.
+      view.place()
+      this.headlight.quaternion.copy(view.quaternion)
+      this.headlight.position.set(0, 0, 1000).applyQuaternion(view.quaternion)
+      this.lineMaterials.setSize(width, height, this.renderer.getPixelRatio())
+      this.renderer.render(this.scene, view.camera)
+    })
   }
 
   // ---- Scene content ----
@@ -1012,7 +1040,7 @@ export class Engine {
   // ---- Picking ----
 
   private ndc(clientX: number, clientY: number): THREE.Vector2 {
-    const r = this.canvas.getBoundingClientRect()
+    const r = this.viewRect
     return new THREE.Vector2(
       ((clientX - r.left) / r.width) * 2 - 1,
       -((clientY - r.top) / r.height) * 2 + 1,
@@ -1025,22 +1053,21 @@ export class Engine {
     return this.raycaster.ray.clone()
   }
 
-  /** Screen position of a point; not finite when it is behind the eye. */
+  /** Where the active viewport shows a point, from the canvas's corner; not finite behind the eye. */
   toScreen(p: THREE.Vector3): { x: number; y: number } {
     if (this.viewCamera.perspective) {
       const ahead = this.camera.getWorldDirection(new THREE.Vector3())
       if (p.clone().sub(this.camera.position).dot(ahead) <= 0) return { x: Infinity, y: Infinity }
     }
     const v = p.clone().project(this.camera)
-    const w = this.container.clientWidth
-    const h = this.container.clientHeight
-    return { x: ((v.x + 1) / 2) * w, y: ((1 - v.y) / 2) * h }
+    const { x, y, width: w, height: h } = this.panes.rect
+    return { x: x + ((v.x + 1) / 2) * w, y: y + ((1 - v.y) / 2) * h }
   }
 
   /** How near a line passes to a point of the canvas. */
   nearSegment(x: number, y: number, p: THREE.Vector3, q: THREE.Vector3): Nearness | null {
-    const { width, height } = this.viewSize
-    return segmentNearness(this.camera, width, height, x, y, p, q)
+    const pane = this.panes.rect
+    return segmentNearness(this.camera, pane.width, pane.height, x - pane.x, y - pane.y, p, q)
   }
 
   /** Objects under the cursor; thin ones count within `slack` pixels of it. */
@@ -1589,8 +1616,7 @@ export class Engine {
   }
 
   setPerspective(on: boolean): void {
-    const canvas = this.canvas.getBoundingClientRect()
-    this.viewCamera.setPerspective(on, this.centreOf(canvas))
+    this.viewCamera.setPerspective(on, this.centreOf(this.viewRect))
   }
 
   /** The camera as a document pose. */
@@ -1629,6 +1655,10 @@ export class Engine {
   /** A small PNG of the current view, base64 without the data URL prefix,
    * for 3D view and snapshot thumbnails. */
   thumbnail(width = 192, height = 120): string {
+    return this.panes.alone(() => this.drawThumbnail(width, height))
+  }
+
+  private drawThumbnail(width: number, height: number): string {
     this.draw()
     const src = this.renderer.domElement
     const out = document.createElement('canvas')
@@ -1657,7 +1687,7 @@ export class Engine {
       const n = v3(plane.normal)
       const up = new THREE.Vector3().crossVectors(n, v3(plane.x_dir))
       this.viewCamera.normalTo(n, up, name === 'normal_to')
-    } else if (name === 'fit') this.viewCamera.fit()
+    } else if (name === 'fit') this.panes.fit()
     else this.viewCamera.orient(STANDARD_VIEWS[name])
   }
 }

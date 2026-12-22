@@ -104,7 +104,7 @@ export class Sketcher {
     this.rubber.matrixAutoUpdate = false
     engine.scene.add(this.group, this.rubber)
     // Dashes and handles are sized in pixels.
-    this.stopWatching = engine.viewCamera.subscribe(() => {
+    this.stopWatching = engine.panes.subscribe(() => {
       if (this.view && this.px !== this.drawnPx) this.redraw()
     })
   }

@@ -334,6 +334,17 @@ export class ViewCamera {
     this.changed()
   }
 
+  /** Take the centre and scale of a view this one is linked to, but not its direction. */
+  follow(target: THREE.Vector3, halfHeight: number): void {
+    if (this.animation) {
+      this.state.quaternion.copy(this.animation.to.quaternion)
+      this.animation = null
+    }
+    this.state.target.copy(target)
+    this.state.halfHeight = clampHeight(halfHeight)
+    this.changed()
+  }
+
   // ---- Moving smoothly ----
 
   private animate(to: CameraState): void {

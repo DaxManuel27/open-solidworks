@@ -27,7 +27,7 @@ export class SpatialSketcher {
     const stops = [
       useSpatial.subscribe(() => this.draw()),
       // The axis handles are sized in pixels.
-      engine.viewCamera.subscribe(() => {
+      engine.panes.subscribe(() => {
         if (this.active && engine.pixel !== this.drawnPixel) this.draw()
       }),
     ]
