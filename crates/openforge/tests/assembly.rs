@@ -330,6 +330,24 @@ fn assemblies_over_rpc() {
     );
     assert_eq!(imported["components"].as_array().unwrap().len(), 4);
     assert!(imported["dirty"].as_bool().unwrap());
+    assert!(imported["color_import"].is_null());
+
+    // The answer says what became of the file's colours.
+    let first = imported["components"][0]["key"].clone();
+    core.ok(
+        "appearance.assign",
+        json!({"components": [first], "library": "Gold"}),
+    );
+    let colored = dir.path("colored.step");
+    core.ok("export", json!({"path": colored}));
+    let imported = core.ok(
+        "asm.import_step",
+        json!({"path": colored, "folder": dir.path("colored")}),
+    );
+    assert_eq!(
+        imported["color_import"],
+        json!({"bodies": 0, "faces": 0, "unmatched": 0, "components": 1})
+    );
 
     // Hardware: a catalog, and a screw from it in a new assembly.
     let cat = core.ok("asm.hardware_catalog", json!({}));

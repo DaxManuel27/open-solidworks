@@ -232,6 +232,60 @@ fn matching_finds_faces_by_geometry_when_the_order_differs() {
 }
 
 #[test]
+fn matching_tells_faces_with_the_same_box_and_area_apart() {
+    use of_model::geom::{Curve2, DVec2, Plane, Profile, ProfileFace};
+    // The halves of a block cut along its diagonal.
+    let wedge = |corner: DVec2| {
+        let p = [DVec2::ZERO, DVec2::splat(10.0), corner];
+        let outer = (0..3)
+            .map(|i| Curve2::Line {
+                a: p[i],
+                b: p[(i + 1) % 3],
+            })
+            .collect();
+        let profile = Profile {
+            plane: Plane::new(DVec3::ZERO, DVec3::X, DVec3::Z),
+            faces: vec![ProfileFace {
+                outer,
+                holes: vec![],
+            }],
+        };
+        let face = profile.to_shape().unwrap();
+        face.prism(DVec3::Z * 5.0).unwrap().shape
+    };
+    let (a, b) = (wedge(DVec2::new(0.0, 10.0)), wedge(DVec2::new(10.0, 0.0)));
+    let one = Shape::compound([&a, &b]);
+    let other = Shape::compound([&b, &a]);
+    let ends = |s: &Shape| -> Vec<u32> {
+        (0..s.count(Kind::Face))
+            .filter(|f| {
+                let b = s.sub_shape(Kind::Face, *f).unwrap().bbox().unwrap();
+                b.max.z - b.min.z < 1.0
+            })
+            .collect()
+    };
+    let asked: Vec<(u32, u32)> = ends(&one).into_iter().map(|f| (f, u32::MAX)).collect();
+    assert_eq!(asked.len(), 4);
+    let found = one.match_faces(&other, &asked).unwrap();
+    for ((f, _), g) in asked.iter().zip(found) {
+        let centre = |s: &Shape, i: u32| s.face_info(i).unwrap().centroid;
+        let (p, q) = (centre(&one, *f), centre(&other, g.unwrap()));
+        assert!(p.distance(q) < 1e-6, "{p} is not {q}");
+    }
+}
+
+#[test]
+fn a_scratch_file_goes_with_its_path() {
+    let path = {
+        let s = file::scratch("step");
+        std::fs::write(&*s, "x").unwrap();
+        assert!(s.exists());
+        s.to_path_buf()
+    };
+    assert!(!path.exists());
+}
+
+#[test]
 fn an_imported_part_builds_the_same_with_and_without_colours() {
     let path = temp("same.step");
     export(&painted_boxes(), &path);

@@ -216,6 +216,7 @@ void step_assembly_place(StepAssembly &a, uint32_t parent, uint32_t child, rust:
 void step_assembly_write(StepAssembly &a, rust::Str path);
 std::unique_ptr<StepRead> step_read(rust::Str path);
 uint32_t step_read_count(const StepRead &r);
+rust::String step_read_color_error(const StepRead &r);
 StepNode step_read_node(const StepRead &r, uint32_t i);
 std::unique_ptr<Shape> step_read_shape(const StepRead &r, uint32_t i);
 void step_write_pmi(const Shape &s, rust::Str name, rust::Slice<const StepPmi> items,

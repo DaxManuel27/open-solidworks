@@ -19,7 +19,7 @@ mod sheet;
 mod surface;
 
 pub use assembly::{
-    STEP_ROOT, StepAssemblyWriter, StepInstance, StepPmi, StepPmiFile, StepView,
+    STEP_ROOT, StepAssemblyWriter, StepInstance, StepPmi, StepPmiFile, StepStructure, StepView,
     read_step_assembly, read_step_pmi, write_step_pmi,
 };
 pub use colors::FaceColor;
