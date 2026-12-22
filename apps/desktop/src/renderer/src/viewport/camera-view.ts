@@ -41,8 +41,9 @@ const cameras = () => documentDisplay(useStore.getState())?.cameras ?? []
 const cameraOf = (id: number) => cameras().find((c) => c.id === id)
 const generation = () => documentGeneration(useStore.getState())
 
-/** What a camera sees: its pose with its roll. */
-export const cameraPose = (c: DisplayCamera) => rolled(c.pose, c.roll)
+/** What a camera sees: its pose with its roll. One that doesn't say how it projects has a lens. */
+export const cameraPose = ({ pose, roll }: DisplayCamera) =>
+  rolled(pose.height ? pose : withLens(pose, DEFAULT_FOV), roll)
 
 /** The current view as a camera's pose, with a field of view. */
 export function viewAsCamera(): CameraPose | null {

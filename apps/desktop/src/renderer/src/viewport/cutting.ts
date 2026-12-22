@@ -76,6 +76,9 @@ export interface CastResult {
 }
 
 const everything = () => true
+/** Whose solids the kernel could not cut. */
+const failedOwners = (faces: SectionCut | null) =>
+  new Set(faces?.uncapped.map((u) => u.component?.join('/') ?? u.body))
 const HOVER = 0xf59e0b
 const SELECTED = 0x2563eb
 
@@ -86,8 +89,8 @@ interface KernelFaces {
   passes: PassGeometry
   group: THREE.Group
   materials: THREE.Material[]
-  /** Material of each face at rest. */
-  slots: number[]
+  /** Material of each face at rest; null for one that isn't drawn. */
+  slots: (number | null)[]
   ranges: Uint32Array
 }
 
@@ -295,7 +298,7 @@ export class Cutting {
     if (caps) {
       const { faces } = this.input
       // Solids the kernel could not cut keep their caps.
-      const failed = new Set(faces?.uncapped.map((u) => u.component?.join('/') ?? u.body))
+      const failed = failedOwners(faces)
       this.caps.place(this.engine.modelBounds, (s) => !faces || failed.has(s.owner))
     }
     if (this.input.modelBreak) this.drawBreakLines(this.input.modelBreak)
@@ -394,8 +397,12 @@ export class Cutting {
       })
     const looks = new Map<string, number>()
     const materials: THREE.Material[] = [flat(HOVER), flat(SELECTED)]
+    // Caps close a whole component, so its other solids' faces would be there twice.
+    const failed = failedOwners(data)
+    const capped = new Set(this.solids.map((s) => s.owner).filter((o) => failed.has(o)))
     const slots = data.faces.map((f) => {
       const owner = f.component?.join('/') ?? f.body
+      if (capped.has(owner)) return null
       const look = this.capLook ?? this.solids.find((s) => s.owner === owner)?.look ?? DEFAULT_LOOK
       const key = JSON.stringify(look)
       let slot = looks.get(key)
@@ -439,7 +446,8 @@ export class Cutting {
     const k = this.kernel
     if (!k) return
     k.mesh.geometry.clearGroups()
-    const slot = (f: number) => (f === hover ? 0 : f === picked ? 1 : k.slots[f]!)
+    const slot = (f: number) =>
+      k.slots[f] === null ? null : f === hover ? 0 : f === picked ? 1 : k.slots[f]!
     for (const r of faceRuns(k.ranges, slot)) k.mesh.geometry.addGroup(r.start, r.count, r.slot)
     this.engine.requestRender()
   }
@@ -505,6 +513,12 @@ export class Cutting {
       const one = trim([...section, h])
       return one ? [[this.shown(one[0]), this.shown(one[1])] as [THREE.Vector3, THREE.Vector3]] : []
     })
+  }
+
+  /** Move a ray from the screen to pass the model around `p` as it passes where `p` is drawn. */
+  aim(ray: THREE.Ray, p: THREE.Vector3): THREE.Ray {
+    ray.origin.add(p).sub(this.shown(p))
+    return ray
   }
 
   /** The rays that follow a line of sight through the model: one for each half of a break. */

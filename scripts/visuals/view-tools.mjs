@@ -86,6 +86,31 @@ export async function viewTools(context) {
   await click('Delete View 1')
   await wait(() => store(`s.snapshot.display.named_views.length === 1`), 'a view deleted')
 
+  // Not pinned, one click goes to the view and closes the dialog; two rename it.
+  await click('Keep open')
+  const corner = await js(`(() => {
+    const r = document.querySelector('.orientation-dialog [data-name="Corner"] .saved-name').getBoundingClientRect()
+    return [r.left + r.width / 2, r.top + r.height / 2]
+  })()`)
+  kit.input('mouseMove', ...corner)
+  for (const clickCount of [1, 2]) {
+    kit.input('mouseDown', ...corner, { button: 'left', clickCount })
+    kit.input('mouseUp', ...corner, { button: 'left', clickCount })
+    await frame()
+  }
+  await wait(
+    () => js(`!!document.querySelector('.orientation-dialog [aria-label="Name"]')`),
+    'name',
+  )
+  await pause(700)
+  await type(`document.querySelector('.orientation-dialog [aria-label="Name"]')`, 'Edge')
+  await wait(() => store(`s.snapshot.display.named_views[0].name === 'Edge'`), 'a view renamed')
+  assert.ok(await dialog(), 'the dialog waits for the name')
+  await pick('[data-name="Edge"] .saved-name')
+  await wait(async () => !(await dialog()), 'a single click closes it')
+  await menu('Orientation', 'Orientation Dialog')
+  await click('Keep open')
+
   // Redefining front turns every standard view and the cube.
   await view('top')
   await click('Update')
@@ -231,6 +256,29 @@ export async function viewTools(context) {
     'nothing to look through',
   )
   await store(`s.undo().then(() => true)`)
+
+  // Looking through cameras without a lens, or that don't say, is not an edit.
+  const at = { position: [20, 20, 90], target: [20, 20, 20], up: [0, 1, 0] }
+  for (const [name, more] of [
+    ['Flat', { height: 120 }],
+    ['Plain', {}],
+  ]) {
+    await store(
+      `s.editDisplay('display.camera.add', ${JSON.stringify({ name, pose: { ...at, ...more } })}).then(() => true)`,
+    )
+    revision = await store('s.snapshot.revision')
+    await click(`Look through ${name}`)
+    p = await pose()
+    nearVec(p.target, at.target, 1e-6, `through ${name}`)
+    assert.equal(p.height, more.height, `${name} has its projection`)
+    await pause(700)
+    assert.equal(await store('s.snapshot.revision'), revision, `${name}: looking is not an edit`)
+  }
+  await click('Look through Flat')
+  await pose()
+  await drag(middle, [middle[0] + 60, middle[1]])
+  await wait(() => store(`s.snapshot.revision === ${revision + 1}`), 'moving it is one')
+  await click('Leave Camera')
   await closePanel()
   await noErrors('cameras')
 
@@ -323,14 +371,38 @@ export async function viewTools(context) {
   await frame()
   await kit.key('ArrowRight')
   await wait(() => js(`!document.querySelector('.view-badge')`), 'stopped by hand')
+
+  // Opening a drawing ends a walk: its keys and frames go with the viewport.
+  const file = join(temp, 'view-tools.ofp')
+  await call('doc.save', { path: file })
+  await store(`s.run('doc.info').then(() => true)`)
+  await click('Start Walking')
+  await key('KeyW')
+  p = await nav('(window.__walked = v, v.pose().position)')
+  await wait(async () => (await nav('v.pose().position'))[2] < p[2] - 1, 'walking')
+  const kept = await display()
+  await store(`s.run('drawing.new').then(() => true)`)
+  await wait(() => js(`!document.querySelector('.viewport canvas')`), 'a drawing')
+  const walked = () => js('window.__walked.pose().position')
+  p = await walked()
+  await pause(300)
+  assert.deepEqual(await walked(), p, 'nothing moves the view that is gone')
+  assert.equal(
+    await js(
+      `document.body.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyW', key: 'w', bubbles: true, cancelable: true }))`,
+    ),
+    true,
+    'the drawing has its keys',
+  )
+  await store(`s.run('doc.open', { path: ${JSON.stringify(file)} }).then(() => true)`)
+  await wait(() => js(`!!document.querySelector('.viewport canvas')`), 'the part again')
+  await frame()
+  await panel('Walk-through')
   await closePanel()
   await noErrors('walk-through')
 
   // ---- Save and reopen ----
 
-  const kept = await display()
-  const file = join(temp, 'view-tools.ofp')
-  await call('doc.save', { path: file })
   await store(`s.newDoc().then(() => true)`)
   await store(`s.run('doc.open', { path: ${JSON.stringify(file)} }).then(() => true)`)
   const reopened = await display()

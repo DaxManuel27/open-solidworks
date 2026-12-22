@@ -141,12 +141,16 @@ function Manager() {
   )
 }
 
+/** On its own, as a drag may change it with every step. */
+function StatusText({ idle }: { idle: string }) {
+  return <span>{useStore((s) => s.status) || idle}</span>
+}
+
 export function App() {
   const snapshot = useStore((s) => s.snapshot)
   const panel = useStore((s) => s.panel)
   const sketch = useStore((s) => s.sketch)
   const toasts = useStore((s) => s.toasts)
-  const status = useStore((s) => s.status)
   const busy = useStore((s) => s.busy)
   const selection = useStore((s) => s.selection)
   const assembly = useStore((s) => s.assembly)
@@ -212,25 +216,23 @@ export function App() {
   const unitLabel = `${units.length.toUpperCase()} · ${units.mass} · ${units.angle === 'deg' ? '°' : 'rad'}`
   const editing =
     snapshot.editing !== null ? snapshot.features.find((f) => f.id === snapshot.editing) : null
-  const statusText =
-    status ||
-    (drawing
-      ? sheetTarget
-        ? sheetTarget.prompt
-        : sheetSelection.length
-          ? `${sheetSelection.length} selected — drag to move, Delete removes, double-click for properties`
-          : 'Ready — wheel zooms, right-drag pans, F fits the sheet'
-      : sketch
-        ? `Editing ${editing?.name ?? 'sketch'}`
-        : assembly
-          ? asmComponents.length
-            ? `${asmComponents.length} component(s) selected — Alt+drag moves a component`
-            : assembly.diagnostics.solved
-              ? 'Ready'
-              : 'Some mates cannot be satisfied'
-          : selection.length
-            ? `${selection.length} selected`
-            : 'Ready')
+  const idleText = drawing
+    ? sheetTarget
+      ? sheetTarget.prompt
+      : sheetSelection.length
+        ? `${sheetSelection.length} selected — drag to move, Delete removes, double-click for properties`
+        : 'Ready — wheel zooms, right-drag pans, F fits the sheet'
+    : sketch
+      ? `Editing ${editing?.name ?? 'sketch'}`
+      : assembly
+        ? asmComponents.length
+          ? `${asmComponents.length} component(s) selected — Alt+drag moves a component`
+          : assembly.diagnostics.solved
+            ? 'Ready'
+            : 'Some mates cannot be satisfied'
+        : selection.length
+          ? `${selection.length} selected`
+          : 'Ready'
 
   return (
     <div className="app">
@@ -264,7 +266,7 @@ export function App() {
         <Assistant />
       </div>
       <footer className="statusbar">
-        <span>{statusText}</span>
+        <StatusText idle={idleText} />
         <span className="spacer" />
         <CoreProgress />
         {busy && <span className="busy">Rebuilding…</span>}

@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import { useShallow } from 'zustand/react/shallow'
 import { useStore, type PanelType, type SketchTool, type ViewName } from '../store'
 import {
   beginSketch,
@@ -11,7 +12,7 @@ import {
 import { type NavTool, toggleNavTool, useNavigation } from '../viewport/navigation'
 import { activeEngine } from '../viewport/active'
 import { useViewStyle } from '../viewport/display-state'
-import { useSection } from '../viewport/section-state'
+import { cutsAnything, shownSection, useSection } from '../viewport/section-state'
 import { displayCommands } from './display'
 import { viewToolCommands } from './view-tools'
 import { sectionCommands } from './section'
@@ -815,11 +816,13 @@ export function commandReason(id: CommandId, s: State, pending: boolean): string
   return c.unavailable?.(s)
 }
 export function useCommands() {
-  const state = useStore()
+  // The status line changes with every step of a drag, and no command depends on it.
+  useStore(useShallow((s) => ({ ...s, status: null })))
+  const state = useStore.getState()
   // Some commands also depend on the view.
   useNavigation()
   useViewStyle()
-  useSection()
+  useSection(() => cutsAnything(shownSection()))
   const pending = useOperation((s) => s.pending)
   return (id: CommandId) => {
     const c: Definition = commands[id]

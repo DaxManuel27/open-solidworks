@@ -133,8 +133,9 @@ function SectionForm({ draft }: { draft: SectionView }) {
   const planes = draft.planes ?? []
   const waiting = planes.some((p) => !isPlaced(p))
   const ok = async () => {
+    // Refused, it stays to be corrected.
+    if (!(await useStore.getState().editDisplay('display.section.set', { section: draft }))) return
     useSection.setState({ view: undefined })
-    await useStore.getState().editDisplay('display.section.set', { section: draft })
     closePanel()
   }
   const remove = async () => {
@@ -476,8 +477,8 @@ export function ModelBreakPanel() {
     else useStore.getState().toast('The hidden part must end after it starts')
   }
   const store = async (model_break: ModelBreak | null) => {
-    await useStore.getState().editDisplay('display.model_break.set', { model_break })
-    closePanel()
+    if (await useStore.getState().editDisplay('display.model_break.set', { model_break }))
+      closePanel()
   }
   const axis = AXES.findIndex(
     (_, i) => Math.abs(draft.normal[i]! - Math.hypot(...draft.normal)) < 1e-9,
