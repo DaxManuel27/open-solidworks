@@ -8,7 +8,7 @@ import { useStore } from '../store'
 import { MappingFields } from './MappingFields'
 import { LiveSphere } from './Sphere'
 import { ColorField, Slider, TextureField } from './controls'
-import { appearanceEdit } from './editing'
+import { appearanceEdit, useCalm } from './editing'
 import { assign, placeLabel, useListing } from './places'
 import { appearancePreview, partLook, showLook } from './preview'
 
@@ -43,6 +43,7 @@ export function AppearancePanel() {
   }, [edit, own])
   useEffect(() => preview?.show(look), [preview, look])
   useEffect(() => () => showLook({}), [])
+  useCalm(!placing)
 
   if (!edit) return null
   const set = (a: Partial<Appearance>) => setLook((was) => ({ ...was, ...a }))

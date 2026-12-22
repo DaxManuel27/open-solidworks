@@ -395,7 +395,7 @@ export async function displayTab(context) {
     ),
     'cylindrical',
   )
-  // Seen from +X with +Z up, +Y is on the right.
+  // Seen from +X, +Y is up and the image, upright along the axis, lies on its side.
   isColor('green', await color(round(-0.25, 10)), 'the left half, round the cylinder')
   isColor('blue', await color(round(0.25, 10)), 'the right half')
   await shot('display-decal-round')

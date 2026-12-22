@@ -7,7 +7,7 @@ import type { Decal, Ref, TextureInfo } from '../protocol'
 import { type PickKind, useStore } from '../store'
 import { MappingFields } from './MappingFields'
 import { ColorField, Slider, TextureField } from './controls'
-import { openDecal } from './editing'
+import { openDecal, useCalm } from './editing'
 import { locateFace, partLook, showLook } from './preview'
 
 const FACES: PickKind[] = ['face']
@@ -71,7 +71,12 @@ function EditDecal({ decal }: { decal: Decal }) {
   const close = useStore((s) => s.closePanel)
   const textures = useTextures()
   const { faces, mask } = draft
-  const set = (d: Partial<Decal>) => setDraft((was) => ({ ...was, ...d }))
+  useCalm(!active)
+  const set = (d: Partial<Decal>) => {
+    setDraft((was) => ({ ...was, ...d }))
+    // Any other field ends the choice of faces, and with it their marks.
+    if (!d.faces) setActive((was) => (was === 'faces' ? null : was))
+  }
 
   useEffect(() => {
     let live = true
