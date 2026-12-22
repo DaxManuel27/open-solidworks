@@ -9,8 +9,9 @@ Read this first. The Phase 6 and 5 notes below are history.
   verification run: `docs/phase-7-status.md`. Feature docs 16–19 and the catalog say what is
   supported.
 - The GitHub Actions workflow was removed. The local checks in `AGENTS.md` are the only gate.
-- Left: the final run's numbers in the status page (`FINAL_RUN`), the merge into `main`, and
-  for the owner: Windows, macOS, a real GPU, a 3D PDF in Acrobat Reader.
+- Phase 7 is complete on `phase-7`; the final local run passed (numbers in the status page).
+  Left: the merge into `main`, with the owner's go-ahead (given 2026-12-21), and for the owner:
+  Windows, macOS, a real GPU, a 3D PDF in Acrobat Reader.
 - Never commit `docs/soliworks-ui.jpeg` (clean-room rule).
 
 ## Where things are

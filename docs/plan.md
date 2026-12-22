@@ -60,8 +60,9 @@ Phase 7: [implementation plan](phase-7-plan.md) and [current status](phase-7-sta
 
 Current state: Phases 1–4 are merged into `main`. On the `phase-7` branch, Phase 5
 ([status](phase-5-status.md)), Phase 6 ([status](phase-6-status.md)) and Phase 7
-([status](phase-7-status.md)) are implemented. The current priority is Phase 7's final local run
-and the merge into `main`, then the checks that need the owner (Windows, macOS, a real GPU and a
+([status](phase-7-status.md)) are implemented. Phase 7 is complete on `phase-7`: its final
+local run passed, and it merges into `main` with the owner's go-ahead (given 2026-12-21). The
+current priority is that merge, then the checks that need the owner (Windows, macOS, a real GPU and a
 3D PDF in Acrobat Reader). Phase 8 (add-ins and automation) is next and not yet planned.
 There is no CI: a phase lands once the [local checks](../AGENTS.md#checks) pass, in
 place of the hosted runs that earlier plans and status pages ask for. Windows and macOS are not

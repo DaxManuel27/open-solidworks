@@ -116,23 +116,22 @@ proximity and simulation sensors, displacement maps, AVI recording, PSD and AI i
 
 ## Verification
 
-Final run on Linux x64, debug builds, software OpenGL (`xvfb`). The values marked `FINAL_RUN`
-are filled in from the run on the release tree.
+Final run on Linux x64, debug builds, software OpenGL (`xvfb`).
 
 | Check | Result |
 | --- | --- |
-| Commit and date | FINAL_RUN |
-| `cargo fmt --check`, `cargo clippy --all-targets --all-features -- -D warnings` | FINAL_RUN |
-| `cargo test` | FINAL_RUN |
-| Kernel probes | FINAL_RUN |
-| `openforge generate --check` | FINAL_RUN |
-| `pnpm conformance` | FINAL_RUN |
-| `pnpm check:gltf` | FINAL_RUN |
-| `pnpm perf:check`, `perf:asm:check`, `perf:draw:check`, `perf:phase5:check`, `perf:phase6:check`, `perf:phase7:check` | FINAL_RUN |
-| `pnpm bench` | FINAL_RUN |
-| `pnpm lint`, `format:check`, `typecheck`, `build` | FINAL_RUN |
-| `pnpm test:viewport`, `test:render`, `test:assistant` | FINAL_RUN |
-| Desktop smoke, all areas | FINAL_RUN |
+| Commit and date | `bc2b5da`, 2026-12-22. The desktop smoke and the performance checks ran on it. The rest ran on `1c0dd07`; the only difference is two desktop smoke scripts, for which ESLint and Prettier were run again |
+| `cargo fmt --check`, `cargo clippy --all-targets --all-features -- -D warnings` | Pass |
+| `cargo test` | Pass: 708 passed, 0 failed, 1 ignored (`hlr_timings`, a timing run). The NIST test counts as passed but skipped itself |
+| Kernel probes | Pass: 3 of 3 |
+| `openforge generate --check` | Pass |
+| `pnpm conformance` | Pass: 221 of 224 checks, 0 failed, 3 skipped (NIST CTC-01 to 03, files not present) |
+| `pnpm check:gltf` | Pass: 0 errors, 0 warnings |
+| `pnpm perf:check`, `perf:asm:check`, `perf:draw:check`, `perf:phase5:check`, `perf:phase6:check`, `perf:phase7:check` | Pass: all within budgets, with `OPENFORGE_BUDGET_SCALE=4`, one at a time |
+| `pnpm bench` | Pass: 10 of 10 tasks |
+| `pnpm lint`, `format:check`, `typecheck`, `build` | Pass |
+| `pnpm test:viewport`, `test:render`, `test:assistant` | Pass |
+| Desktop smoke, all areas | Pass in one full run of 11 minutes, with all 25 visuals scenarios. Two earlier runs failed on the smoke's own scripts: a tab list without the new Display tab, and an Orientation dialog one scenario left pinned for the next. Both are fixed in `bc2b5da` |
 
 Phase 7 timings recorded while setting the budgets (three debug runs and one release run on
 4 cores; each budget is three times the slowest debug run), in ms:
@@ -165,8 +164,9 @@ Thickness misses the plan's 3 s in a debug build and meets it in release.
 
 ## Release
 
-The work is on `phase-7`, which also carries Phases 5 and 6. It moves to `main` once the final
-run above passes. Left for the owner:
+The work is on `phase-7`, which also carries Phases 5 and 6. The final run above
+passed, and it merges into `main` with the owner's go-ahead (given 2026-12-21). Left for the
+owner:
 
 1. Run the checks on Windows and macOS.
 2. Open a published 3D PDF in Acrobat Reader and record the version and platform here.
