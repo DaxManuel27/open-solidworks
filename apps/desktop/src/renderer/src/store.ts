@@ -837,6 +837,8 @@ export const useStore = create<State & Actions>((set, get) => ({
 
   openPanel(p) {
     ++previewSequence
+    // Marks still being looked up were for what came before.
+    ++highlightSequence
     set({ panel: p, previewScene: null, previewError: null, highlights: [], pickTarget: null })
     // Drawing panels edit views and annotations, not features.
     if (p.editing !== undefined && !get().drawing) void get().run('edit.begin', { id: p.editing })
@@ -844,6 +846,7 @@ export const useStore = create<State & Actions>((set, get) => ({
 
   async closePanel() {
     ++previewSequence
+    ++highlightSequence
     const editing = get().panel?.editing
     set({ panel: null, previewScene: null, previewError: null, highlights: [], pickTarget: null })
     if (!get().drawing && !get().assembly) await call('feature.preview', { feature: null })
@@ -876,6 +879,7 @@ export const useStore = create<State & Actions>((set, get) => ({
         ? await get().run('feature.update', { id: editing, feature: params, formulas: sent })
         : await get().run('feature.add', { feature: params, formulas: sent })
     if (!snap) return false
+    ++highlightSequence
     set({
       panel: null,
       previewScene: null,

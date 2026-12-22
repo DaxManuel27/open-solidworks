@@ -24,6 +24,42 @@ const { SHARP, TANGENT, SEAM } = lines
 const near = (a, b, tolerance, what) =>
   assert.ok(Math.abs(a - b) <= tolerance, `${what}: ${a} is not ${b} ± ${tolerance}`)
 
+// ---- Faces of an appearance ----
+
+const { findFaces } = await load('../display/face-index')
+{
+  const count = 3000
+  let asked = 0
+  let listed = 0
+  const source = {
+    bodies: [
+      { id: 'a', faces: [0, 1, 2] },
+      { id: 'b', faces: [3, 4] },
+    ],
+    names: async () => {
+      listed++
+      return Array.from({ length: count }, (_, i) => (i === 4 ? 'n1' : `n${i}`))
+    },
+    locate: async (ref) => {
+      asked++
+      return ref.name === 'split' ? 7 : null
+    },
+  }
+  const refs = Array.from({ length: count }, (_, i) => ({ type: 'face', name: `n${i}` }))
+  refs[4] = { type: 'body_topology', kind: 'face', body: 'b', name: 'n1' }
+  const found = await findFaces(refs, source)
+  assert.ok(
+    found.every((f, i) => f === i),
+    'every face, in order',
+  )
+  assert.deepEqual([listed, asked], [1, 0], 'one call finds them all')
+  const rest = [...refs.slice(0, 9), { type: 'face', name: 'split' }, { type: 'face', name: 'no' }]
+  assert.deepEqual((await findFaces(rest, source)).slice(9), [7, null], 'the core finds the rest')
+  assert.equal(asked, 2)
+  await findFaces(refs.slice(0, 2), source)
+  assert.deepEqual([listed, asked], [2, 4], 'a few are not worth the whole list')
+}
+
 // ---- Styles and edge flags ----
 
 const drawn = (flag, style, tangent) => {

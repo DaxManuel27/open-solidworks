@@ -2,8 +2,8 @@
 import { useState } from 'react'
 import type { TextureRef } from '../../../shared/tools.gen'
 import type { TextureInfo, Vec3 } from '../protocol'
-import { useStore } from '../store'
 import { useLibrary } from './Library'
+import { importTexture } from './imports'
 
 export function Slider(props: {
   label: string
@@ -62,15 +62,6 @@ const pretty = (name: string) => name.replace(/_/g, ' ').replace(/^./, (c) => c.
 
 const keyOf = (t: TextureRef | null | undefined) =>
   !t ? '' : t.type === 'stored' ? `s:${t.id}` : `b:${t.name}`
-
-/** Bring in a PNG or JPEG file; null when cancelled or refused. */
-async function importTexture(): Promise<TextureRef | null> {
-  const path = await window.openforge.openDialog('image')
-  if (!path) return null
-  const r = await useStore.getState().editDisplay('appearance.texture.add', { path })
-  const added = (r as { texture?: { id: string } } | null)?.texture
-  return added ? { type: 'stored', id: added.id } : null
-}
 
 /** An image: built in, in the document, or from a file. */
 export function TextureField(props: {
@@ -137,10 +128,10 @@ export function TextureField(props: {
       <button
         disabled={busy}
         aria-label={`Import ${props.label}`}
-        title="Use a PNG or JPEG file"
+        title="Use a PNG or JPEG file. Importing it is a step of its own to undo."
         onClick={() => {
           setBusy(true)
-          void importTexture()
+          void importTexture(stored)
             .then((t) => t && props.onChange(t))
             .finally(() => setBusy(false))
         }}

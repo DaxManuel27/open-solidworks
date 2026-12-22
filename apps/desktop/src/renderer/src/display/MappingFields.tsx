@@ -1,12 +1,12 @@
 /** Where a texture or decal goes: numbers, a face to put it on, and a frame to drag. */
 import { useEffect, useRef, useState } from 'react'
 import type { MappingKind, TextureMapping } from '../../../shared/tools.gen'
-import type { Vec3 } from '../protocol'
+import type { Ref, Vec3 } from '../protocol'
 import { AngleField, Check, Choice, LengthField, NumberField } from '../panels/fields'
 import { useStore } from '../store'
 import { activeEngine } from '../viewport/active'
 import { MappingFrame } from './mapping-frame'
-import { placeOnFace } from './placement'
+import { placeOnFace, startsInside } from './placement'
 import * as THREE from 'three'
 
 const KINDS: { value: MappingKind; label: string }[] = [
@@ -32,13 +32,15 @@ const NO_LIMIT = -Number.MAX_VALUE
 export function MappingFields(props: {
   mapping: TextureMapping
   onChange: (m: TextureMapping) => void
+  /** Told instead of `onChange` when it is put on a picked face. */
+  onPlaced?: (m: TextureMapping, index: number, face: Ref) => void
   /** Kinds that show an image once. */
   decal?: boolean
   /** Whether "Place on Face" is waiting for a face; one box at a time takes picks. */
   placing: boolean
   onPlacing: (on: boolean) => void
 }) {
-  const { mapping, onChange, decal, placing, onPlacing } = props
+  const { mapping, onChange, onPlaced, decal, placing, onPlacing } = props
   const {
     kind = 'surface',
     size = [100, 100],
@@ -49,9 +51,10 @@ export function MappingFields(props: {
   // Component overrides are laid out in each part's own space, so there is no one frame.
   const assembly = useStore((s) => !!s.assembly)
   const [keep, setKeep] = useState(true)
-  const latest = useRef({ mapping, onChange, onPlacing, decal })
+  const latest = useRef({ mapping, onChange, onPlaced, onPlacing, decal })
+  const inside = useRef(startsInside(mapping))
   useEffect(() => {
-    latest.current = { mapping, onChange, onPlacing, decal }
+    latest.current = { mapping, onChange, onPlaced, onPlacing, decal }
   })
 
   const frame = useRef<MappingFrame | null>(null)
@@ -70,15 +73,20 @@ export function MappingFields(props: {
     if (!placing) return
     useStore.getState().setPickTarget({
       kinds: ['face'],
-      onPick: (pick) => {
+      onPick: (pick, ref) => {
         const engine = activeEngine()
         const topology = engine?.topology()
         if (!engine || !topology || pick.kind !== 'face') return
-        const { mapping, onChange, onPlacing, decal } = latest.current
+        const { mapping, onChange, onPlaced, onPlacing, decal } = latest.current
         const eye = new THREE.Vector3(...engine.viewDirection()).negate()
         const keep = mapping.kind === 'box' ? 'box' : undefined
-        const placed = placeOnFace(topology, pick.index, mapping, eye, keep)
-        if (placed) onChange(decal ? placed : { ...placed, offset: CENTRED })
+        const at = placeOnFace(topology, pick.index, mapping, eye, inside.current, keep)
+        if (at) {
+          inside.current = at.inside
+          const placed = decal ? at.mapping : { ...at.mapping, offset: CENTRED }
+          if (onPlaced) onPlaced(placed, pick.index, ref)
+          else onChange(placed)
+        }
         onPlacing(false)
       },
     })

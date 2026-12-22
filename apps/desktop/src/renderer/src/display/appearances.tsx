@@ -54,8 +54,9 @@ export function AppearanceRows() {
   })
 
   const select = (key: string, places: Place[]) => {
-    selectRow(key)
+    // First what it marks: a change of the selection drops the row.
     void showPlaces(places)
+    selectRow(key)
   }
   const remove = (e: React.MouseEvent, places: Place[]) => {
     e.stopPropagation()

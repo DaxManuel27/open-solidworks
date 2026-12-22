@@ -33,8 +33,12 @@ export function useCalm(on: boolean): void {
     if (!on) return
     const s = useStore.getState()
     s.setPickTarget({ kinds: [], onPick: () => {} })
+    s.setAsmTarget({ kinds: [], onPick: () => {} })
     void s.setHighlights([])
-    return () => s.setPickTarget(null)
+    return () => {
+      s.setPickTarget(null)
+      s.setAsmTarget(null)
+    }
   }, [on])
 }
 

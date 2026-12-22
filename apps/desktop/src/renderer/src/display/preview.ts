@@ -4,11 +4,10 @@
  */
 import { create } from 'zustand'
 import type { Appearance } from '../../../shared/tools.gen'
-import { call } from '../core'
-import type { AssemblyLook, PartLook, Ref } from '../protocol'
+import type { AssemblyLook, PartLook } from '../protocol'
 import { decodeU32 } from '../protocol'
 import { useStore } from '../store'
-import { type Place, faceNames, fetchListing } from './places'
+import { type Place, faceNames, fetchListing, locateFaces } from './places'
 
 interface Preview {
   part: PartLook | null
@@ -93,14 +92,22 @@ export async function appearancePreview(
   if (!look) return () => {}
   const slot = look.appearance_table.length
   const shared = look.appearance_table.findIndex((a) => text(a) === text(original))
-  const names = await faceNames()
   const bodies = s.scene?.bodies ?? []
+  const own = equal.flatMap(({ place, chosen }) =>
+    place.type === 'face' ? [{ face: place.face, chosen }] : [],
+  )
+  const asked = faceNames()
+  const [names, found] = await Promise.all([
+    asked,
+    locateFaces(
+      own.map((o) => o.face),
+      asked,
+    ),
+  ])
   const faces = new Map<number, boolean>()
-  for (const { place, chosen } of equal) {
-    if (place.type !== 'face') continue
-    const index = await faceIndex(place.face, names, bodies)
-    if (index !== null) faces.set(index, chosen)
-  }
+  found.forEach((index, i) => {
+    if (index !== null) faces.set(index, own[i]!.chosen)
+  })
   const part = equal.find((e) => e.place.type === 'part')?.chosen
   const ofBody = (id: string | undefined) =>
     equal.find((e) => e.place.type === 'body' && e.place.body === id)?.chosen ?? part
@@ -131,25 +138,4 @@ export async function appearancePreview(
         mesh_appearance,
       },
     })
-}
-
-async function faceIndex(
-  ref: Ref,
-  names: (string | null)[],
-  bodies: { id: string; faces: number[] }[],
-): Promise<number | null> {
-  if (ref.type === 'body_topology') {
-    const found = bodies.find((b) => b.id === ref.body)?.faces.find((f) => names[f] === ref.name)
-    if (found !== undefined) return found
-  }
-  return locateFace(ref)
-}
-
-/** The mesh face a reference names now. */
-export async function locateFace(ref: Ref): Promise<number | null> {
-  try {
-    return (await call<{ index: number } | null>('select.locate', { ref }))?.index ?? null
-  } catch {
-    return null
-  }
 }

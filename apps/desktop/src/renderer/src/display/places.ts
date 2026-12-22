@@ -5,6 +5,7 @@ import { call } from '../core'
 import { componentIndex, componentName } from '../panels/asm-common'
 import type { AsmSnapshot, DecalLook, Ref, Snapshot, TextureInfo } from '../protocol'
 import { useStore } from '../store'
+import { findFaces } from './face-index'
 
 type PartPlace = Exclude<AppearanceTarget, { type: 'face' }> | { type: 'face'; face: Ref }
 export type Place = PartPlace | { type: 'component'; component: string[] }
@@ -168,21 +169,21 @@ export async function showPlaces(places: Place[]): Promise<void> {
     return
   }
   const faces = places.flatMap((p) => (p.type === 'face' ? [p.face] : []))
-  const current = await s.setHighlights(faces)
+  // Not the faces themselves: it asks the core for each in turn.
+  const current = await s.setHighlights([])
   const wide = places.filter((p) => p.type !== 'face')
-  if (!wide.length || !s.scene) return
-  const names = wide.some((p) => p.type === 'feature') ? await faceNames() : []
+  const asked = wide.some((p) => p.type === 'feature') ? faceNames() : undefined
+  const [names, found] = await Promise.all([asked ?? [], locateFaces(faces, asked)])
   const indices = wide.flatMap((p) => {
-    if (p.type === 'body') return s.scene!.bodies.find((b) => b.id === p.body)?.faces ?? []
+    if (p.type === 'body') return s.scene?.bodies.find((b) => b.id === p.body)?.faces ?? []
     if (p.type === 'feature')
       return names.flatMap((name, i) => (name?.startsWith(`${p.id}.`) ? [i] : []))
-    return s.scene!.bodies.flatMap((b) => b.faces)
+    return s.scene?.bodies.flatMap((b) => b.faces) ?? []
   })
   // Something else may have been selected meanwhile.
   if (!current()) return
-  useStore.setState((now) => ({
-    highlights: [...now.highlights, ...indices.map((index) => ({ kind: 'face' as const, index }))],
-  }))
+  const marked = [...new Set([...found.filter((i) => i !== null), ...indices])]
+  useStore.setState({ highlights: marked.map((index) => ({ kind: 'face' as const, index })) })
 }
 
 /** The name of every face, by index. */
@@ -190,3 +191,20 @@ export async function faceNames(): Promise<(string | null)[]> {
   const { faces } = await call<{ faces: { ref: Ref }[] }>('doc.topology')
   return faces.map((f) => faceName(f.ref))
 }
+
+/** The mesh face each reference names now; `names` when they are known already. */
+export const locateFaces = (
+  refs: Ref[],
+  names?: Promise<(string | null)[]>,
+): Promise<(number | null)[]> =>
+  findFaces(refs, {
+    bodies: useStore.getState().scene?.bodies ?? [],
+    names: () => names ?? faceNames(),
+    locate: async (ref) => {
+      try {
+        return (await call<{ index: number } | null>('select.locate', { ref }))?.index ?? null
+      } catch {
+        return null
+      }
+    },
+  })

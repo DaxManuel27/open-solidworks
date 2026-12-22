@@ -21,6 +21,19 @@ export function unselectRow(): void {
   void useStore.getState().setHighlights([])
 }
 
+const same = (a: unknown, b: unknown) => a === b || JSON.stringify(a) === JSON.stringify(b)
+
+// Delete is for what was chosen last: something selected in the model takes over from the row.
+useStore.subscribe((now, was) => {
+  if (useTab.getState().row === null) return
+  if (
+    (now.selection.length && !same(now.selection, was.selection)) ||
+    !same(now.asmComponents, was.asmComponents) ||
+    !same(now.asmSelection, was.asmSelection)
+  )
+    unselectRow()
+})
+
 /** Run `remove` when Delete is pressed with a row selected. */
 export function useDeleteKey(remove: (row: string) => void): void {
   useEffect(() => {
