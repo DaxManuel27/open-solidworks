@@ -245,7 +245,7 @@ export async function renderDetails(context) {
   // The window leads nowhere else.
   const page = r.win.webContents.getURL()
   assert.equal(await r.js(`window.open('about:blank') === null`), true, 'no more windows')
-  await r.js(`location.href = 'https://example.invalid/', void 0`)
+  await r.js(`location.href = 'index.html', void 0`)
   await new Promise((resolve) => setTimeout(resolve, 300))
   assert.equal(r.win.webContents.getURL(), page)
 
