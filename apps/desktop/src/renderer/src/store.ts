@@ -166,6 +166,8 @@ export type PanelType =
   | 'mass'
   | 'material'
   | 'units'
+  | 'scene'
+  | 'lights'
   | 'export'
   | 'asm_insert'
   | 'hardware'

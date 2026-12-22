@@ -7,6 +7,7 @@ import type { Appearance } from '../../../shared/tools.gen'
 import type { AssemblyLook, DecalLook, PartLook } from '../protocol'
 import { DEFAULT_APPEARANCE, decodeU32 } from '../protocol'
 import { AppearanceMaterial, DEFAULT_LOOK, DecalMaterial } from './appearance-material'
+import { withCartoon } from './cartoon'
 import { faceRuns } from './edge-lines'
 import type { TextureStore } from './textures'
 
@@ -241,7 +242,7 @@ export class ComponentLooks {
 }
 
 function tint(glass: boolean): THREE.Material {
-  return new THREE.MeshStandardMaterial({
+  const material = new THREE.MeshStandardMaterial({
     color: TINT,
     metalness: 0.05,
     roughness: 0.55,
@@ -253,4 +254,5 @@ function tint(glass: boolean): THREE.Material {
     opacity: glass ? 0.35 : 1,
     depthWrite: !glass,
   })
+  return withCartoon(material)
 }

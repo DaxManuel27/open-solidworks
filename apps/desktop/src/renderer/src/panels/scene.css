@@ -1,0 +1,39 @@
+.live-slider {
+  grid-template-columns: 1fr 1fr 3.2em;
+}
+
+.live-slider input {
+  min-width: 0;
+}
+
+.live-slider output {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.light-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.light-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 1px 4px;
+  border-radius: 4px;
+}
+
+.light-row.chosen {
+  background: var(--accent-soft);
+}
+
+.light-row button {
+  border: none;
+  background: none;
+}
+
+.light-row button[role='option'] {
+  flex: 1;
+  text-align: left;
+}

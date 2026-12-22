@@ -57,7 +57,7 @@ const controls: Control[] = [
     ],
   },
   { command: 'appearance' },
-  { command: 'scene' },
+  { command: 'scene', menu: ['lights', 'realistic', 'cartoon'] },
   { command: 'viewSettings' },
 ]
 export function HeadsUpToolbar() {

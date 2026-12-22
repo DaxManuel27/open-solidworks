@@ -16,8 +16,10 @@ import type {
 } from '../protocol'
 import { decodeF32, decodeU32 } from '../protocol'
 import { AppearanceMaterial } from './appearance-material'
-import { studioEnvironment } from './environment'
+import { withCartoon } from './cartoon'
 import { DecalSet, LookMaterials, faceTable, tableSlot } from './looks'
+import { Stage } from './stage'
+import { asSurface } from './surface-effects'
 import { TextureStore } from './textures'
 import type { AnalysisOverlay, FacetSelection, Pick, PickKind, ViewName } from '../store'
 import { type FieldOverlay, fieldMesh, lineMesh, recolor, updateZebra, zebraMesh } from './fields'
@@ -214,7 +216,8 @@ export class Engine {
   private readonly looks: LookMaterials
   private faceLooks: Uint32Array = new Uint32Array()
   private decalGroup = new THREE.Group()
-  private environment: THREE.WebGLRenderTarget | null = null
+  /** Background, lights, floor and effects. */
+  readonly stage: Stage
   private readonly darkTheme = window.matchMedia('(prefers-color-scheme: dark)')
   private originGroup = new THREE.Group()
   private temporaryGroup = new THREE.Group()
@@ -256,15 +259,25 @@ export class Engine {
     )
     this.looks = new LookMaterials(this.textures)
     // Most light comes from the surroundings; the headlight shapes what faces the viewer.
-    this.lightStudio()
-    // Drawn on the GPU, so it goes with a lost context, unlike what is uploaded.
-    this.canvas.addEventListener('webglcontextrestored', this.lightStudio)
     const key = new THREE.DirectionalLight(0xffffff, 1.1)
     key.position.set(0.4, 0.7, 1)
     const fill = new THREE.DirectionalLight(0xffffff, 0.3)
     fill.position.set(-0.6, -0.3, 0.5)
     this.headlight.add(key, fill)
     this.scene.add(this.headlight)
+    this.stage = new Stage(
+      this.renderer,
+      this.scene,
+      this.headlight,
+      this.bounds,
+      this.textures,
+      () => this.nextFrame(),
+    )
+    // Drawn on the GPU, so it goes with a lost context, unlike what is uploaded.
+    this.canvas.addEventListener('webglcontextrestored', () => {
+      this.stage.restore()
+      this.requestRender()
+    })
     for (const g of [
       this.bodyGroup,
       this.decalGroup,
@@ -290,20 +303,16 @@ export class Engine {
     this.darkTheme.addEventListener('change', this.themeChanged)
     this.buildStdPlanes()
     this.resize()
-    this.viewCamera.subscribe(() => this.requestRender())
+    this.viewCamera.subscribe(() => {
+      this.moved = true
+      this.nextFrame()
+    })
     new ResizeObserver(() => this.resize()).observe(container)
-  }
-
-  private readonly lightStudio = () => {
-    this.environment?.dispose()
-    this.environment = studioEnvironment(this.renderer)
-    this.scene.environment = this.environment.texture
-    this.requestRender()
   }
 
   private readonly themeChanged = () => {
     const ink = getComputedStyle(this.container).getPropertyValue('--fg').trim()
-    this.lineMaterials.setLineColor(ink || '#1f262e')
+    this.lineMaterials.setLineColor(this.stage.ink ?? (ink || '#1f262e'))
     this.requestRender()
   }
 
@@ -313,7 +322,7 @@ export class Engine {
     this.annotations.dispose()
     this.looks.free()
     this.textures.dispose()
-    this.environment?.dispose()
+    this.stage.dispose()
     cancelAnimationFrame(this.frame)
     this.renderer.dispose()
     this.renderer.domElement.remove()
@@ -371,7 +380,16 @@ export class Engine {
     this.requestRender()
   }
 
+  /** Draw again, as something in the scene has changed. */
   requestRender(): void {
+    this.stage.invalidate()
+    this.nextFrame()
+  }
+
+  /** The view has moved since the last frame. */
+  private moved = false
+
+  private nextFrame(): void {
     if (this.frame) return
     this.frame = requestAnimationFrame(() => {
       this.frame = 0
@@ -380,7 +398,10 @@ export class Engine {
   }
 
   private render(): void {
-    if (this.viewCamera.tick(performance.now())) this.requestRender()
+    const now = performance.now()
+    if (this.viewCamera.tick(now)) this.nextFrame()
+    this.stage.frame(now, this.moved)
+    this.moved = false
     this.draw()
     this.onCamera()
   }
@@ -390,7 +411,7 @@ export class Engine {
     this.viewCamera.place()
     this.headlight.quaternion.copy(this.viewCamera.quaternion)
     this.headlight.position.set(0, 0, 1000).applyQuaternion(this.viewCamera.quaternion)
-    this.renderer.render(this.scene, this.camera)
+    this.stage.render(this.camera, this.pixel)
   }
 
   // ---- Scene content ----
@@ -548,6 +569,8 @@ export class Engine {
     const [was, before] = [this.style, this.display]
     this.style = style
     this.display = display
+    this.stage.set(display)
+    this.themeChanged()
     const changed = (a: unknown, b: unknown) => JSON.stringify(a) !== JSON.stringify(b)
     if (
       was !== style ||
@@ -730,15 +753,17 @@ export class Engine {
     geom.setIndex(new THREE.BufferAttribute(decodeU32(p.indices), 1))
     const faceRanges = decodeU32(p.face_ranges)
     const mat = (c: number) =>
-      new THREE.MeshStandardMaterial({
-        color: c,
-        metalness: 0.05,
-        roughness: 0.6,
-        polygonOffset: true,
-        polygonOffsetFactor: 1,
-        polygonOffsetUnits: 1,
-        side: THREE.DoubleSide,
-      })
+      withCartoon(
+        new THREE.MeshStandardMaterial({
+          color: c,
+          metalness: 0.05,
+          roughness: 0.6,
+          polygonOffset: true,
+          polygonOffsetFactor: 1,
+          polygonOffsetUnits: 1,
+          side: THREE.DoubleSide,
+        }),
+      )
     const highlights = [COLORS.hover, COLORS.selected, COLORS.aux]
     const glass = (c: number) => {
       const m = mat(c)
@@ -755,6 +780,7 @@ export class Engine {
     for (const r of faceRuns(faceRanges, (f) => (hidden.face.has(f) ? null : SLOT.base)))
       geom.addGroup(r.start, r.count, r.slot)
     const mesh = new THREE.Mesh(geom, materials)
+    if (!preview) asSurface(mesh)
     group.add(mesh)
 
     const edgePoints = decodeF32(p.edge_points)
@@ -1306,6 +1332,7 @@ export class Engine {
   /** Colour faces (and a mesh body's vertices) by an analysis, or clear it. */
   setAnalysis(a: AnalysisOverlay | null): void {
     this.analysis = a
+    this.stage.setPlain(!!a)
     this.showField(a)
     for (const m of this.meshBodies) {
       const geom = m.mesh.geometry
@@ -1353,7 +1380,7 @@ export class Engine {
         side: THREE.DoubleSide,
         flatShading: true,
       })
-      const mesh = new THREE.Mesh(geom, material)
+      const mesh = asSurface(new THREE.Mesh(geom, withCartoon(material)))
       if (view.colors) {
         const raw = decodeU32(view.colors)
         const c = new Float32Array(raw.length * 3)
@@ -1629,6 +1656,7 @@ export class Engine {
   /** A small PNG of the current view, base64 without the data URL prefix,
    * for 3D view and snapshot thumbnails. */
   thumbnail(width = 192, height = 120): string {
+    this.stage.quality.settle()
     this.draw()
     const src = this.renderer.domElement
     const out = document.createElement('canvas')

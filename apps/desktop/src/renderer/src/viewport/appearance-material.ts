@@ -6,6 +6,7 @@
 import * as THREE from 'three'
 import type { Appearance, TextureMapping, TextureRef } from '../../../shared/tools.gen'
 import type { DecalLook } from '../protocol'
+import { cartoonShader, followCartoon } from './cartoon'
 import { MAPPING_GLSL, mappingValues } from './texture-mapping'
 import type { TextureKind, TextureStore } from './textures'
 
@@ -139,6 +140,7 @@ abstract class MappedMaterial extends THREE.MeshPhysicalMaterial {
   }
 
   override onBeforeCompile(p: THREE.WebGLProgramParametersWithUniforms): void {
+    if ('CARTOON' in this.defines!) cartoonShader(p)
     if (!('MAPPED' in this.defines!)) return
     Object.assign(p.uniforms, this.values)
     const { pars, color, normal } = this.shader
@@ -153,6 +155,10 @@ abstract class MappedMaterial extends THREE.MeshPhysicalMaterial {
 
   override customProgramCacheKey(): string {
     return 'MAPPED' in this.defines! ? this.shader.name : 'plain'
+  }
+
+  override onBeforeRender(_renderer: THREE.WebGLRenderer, scene: THREE.Scene): void {
+    followCartoon(this, scene)
   }
 
   /** Turn parts of the shader on or off. */

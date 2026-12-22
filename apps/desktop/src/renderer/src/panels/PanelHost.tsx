@@ -40,6 +40,8 @@ import {
   TabAndSlotPanel,
 } from './sheet-metal/details'
 import { WrapPanel } from './wrap'
+import { LightsPanel } from './lights'
+import { ScenePanel } from './scene'
 import { FeatureFormPanel } from './schema'
 import {
   AsmDefeaturePanel,
@@ -432,6 +434,10 @@ export function PanelHost({ panel }: { panel: Panel }) {
       return <MaterialPanel key={key} />
     case 'units':
       return <UnitsPanel key={key} />
+    case 'scene':
+      return <ScenePanel key={key} />
+    case 'lights':
+      return <LightsPanel key={key} />
     case 'export':
       return <ExportPanel key={key} />
   }

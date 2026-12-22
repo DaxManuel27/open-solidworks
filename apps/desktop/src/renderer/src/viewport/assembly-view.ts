@@ -25,6 +25,7 @@ import {
   passGeometry,
   passObjects,
 } from './style-passes'
+import { asSurface } from './surface-effects'
 import { temporaryAxes } from './temporary-axes'
 
 /** A part's tessellation, uploaded once and shared by its instances. */
@@ -203,7 +204,7 @@ export class AssemblyView {
       const part = this.parts.get(inst.part)
       if (!part) continue
       const matrix = new THREE.Matrix4().fromArray(positions.get(keyOf(inst.key)) ?? inst.transform)
-      const mesh = new THREE.Mesh(part.mesh)
+      const mesh = asSurface(new THREE.Mesh(part.mesh))
       mesh.matrixAutoUpdate = false
       mesh.matrix.copy(matrix)
       const lines = new THREE.Group()
