@@ -964,7 +964,12 @@ export const useStore = create<State & Actions>((set, get) => ({
     const path = await window.openforge.openDialog('step')
     if (!path) return
     set({ sketch: null, panel: null, selection: [], previewScene: null })
-    if (await get().run('asm.import_step', { path })) get().setView('fit')
+    const r = await get().run('asm.import_step', { path })
+    if (!r) return
+    get().setView('fit')
+    const { color_import: colors } = r as unknown as { color_import?: { error?: string } }
+    if (colors?.error)
+      get().toast(`Imported the geometry; its colours couldn't be read: ${colors.error}`, 'error')
   },
 
   async asmPick(pick, additive) {

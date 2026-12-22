@@ -34,6 +34,17 @@ fn uniform(colors: &[FaceColor]) -> Option<FaceColor> {
     colors.iter().all(|c| *c == first).then_some(first)
 }
 
+/// Whether a part's own colours beat its instance's in common readers: they
+/// take the colour nearest to a face, and one for a whole part of several
+/// bodies is on each of the bodies.
+fn shows_through(look: &[FaceColor], shape: &Shape) -> bool {
+    match uniform(look) {
+        None => true,
+        Some(None) => false,
+        Some(Some(_)) => shape.count(Kind::Solid) > 1,
+    }
+}
+
 /// Tells definitions with different colours apart.
 fn fingerprint(colors: &[FaceColor]) -> u64 {
     use std::hash::{DefaultHasher, Hash, Hasher};
@@ -46,8 +57,8 @@ fn fingerprint(colors: &[FaceColor]) -> u64 {
 
 /// Write a STEP file in which each part is defined once and placed as named
 /// instances, nested like the assembly's subassemblies. A component's own
-/// appearance colours its instance; where the part has several colours, which
-/// would show through, the instance gets a definition in the one colour.
+/// appearance colours its instance; where the part's own colours would show
+/// through, the instance gets a definition in the one colour.
 pub fn export_step(asm: &mut Assembly, path: &Path) -> Result<(), String> {
     let instances = asm.instances();
     if !instances.iter().any(|i| i.part().is_some()) {
@@ -83,7 +94,7 @@ pub fn export_step(asm: &mut Assembly, path: &Path) -> Result<(), String> {
                 let look = looks
                     .entry((file.clone(), i.configuration))
                     .or_insert_with(|| part_colors(p, shape));
-                let baked = over.filter(|_| uniform(look).is_none());
+                let baked = over.filter(|_| shows_through(look, shape));
                 color = over.filter(|_| baked.is_none());
                 let key = (file, i.configuration, baked.map(|c| c.map(f64::to_bits)));
                 match parts.get(&key) {
@@ -170,8 +181,7 @@ pub fn defeatured_part(asm: &mut Assembly, mode: Silhouette) -> Result<Document,
     let shape = silhouette(asm, mode)?;
     let tmp = of_model::file::scratch("step");
     shape.write_step(&tmp.to_string_lossy()).map_err(|e| e.0)?;
-    let bytes = std::fs::read(&tmp).map_err(|e| e.to_string())?;
-    let _ = std::fs::remove_file(&tmp);
+    let bytes = std::fs::read(&*tmp).map_err(|e| e.to_string())?;
     let mut doc = Document::new();
     doc.add(FeatureKind::Import(Import {
         format: ImportFormat::Step,
@@ -256,14 +266,35 @@ fn safe_name(s: &str) -> String {
     }
 }
 
+/// What became of the colours of a STEP assembly.
+#[derive(Debug, Clone, PartialEq, Eq, Default, serde::Serialize)]
+pub struct ColorImport {
+    /// Bodies given a colour, in all part files.
+    pub bodies: usize,
+    /// Faces given a colour other than their body's.
+    pub faces: usize,
+    /// Faces not found in the file's coloured shape.
+    pub unmatched: usize,
+    /// Components given a colour of their own.
+    pub components: usize,
+    /// Why some or all colours were left out.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
 /// Read a STEP assembly, write one `.ofp` per distinct part into `dir` and
 /// return an assembly (unsaved) placing every instance where the file had
 /// it. Components start fixed so they keep those positions. Colours of a part
 /// become its appearances, and one colour over a whole instance a component
-/// appearance.
-pub fn import_step(step: &Path, dir: &Path) -> Result<Assembly, String> {
+/// appearance; the report says what became of them.
+pub fn import_step(step: &Path, dir: &Path) -> Result<(Assembly, ColorImport), String> {
     use base64::Engine;
-    let nodes = read_step_assembly(&step.to_string_lossy()).map_err(|e| e.0)?;
+    let read = read_step_assembly(&step.to_string_lossy()).map_err(|e| e.0)?;
+    let nodes = read.instances;
+    let mut report = ColorImport {
+        error: read.color_error,
+        ..Default::default()
+    };
     std::fs::create_dir_all(dir).map_err(|e| format!("could not create {}: {e}", dir.display()))?;
     let mut world: Vec<Pose> = Vec::with_capacity(nodes.len());
     for n in &nodes {
@@ -310,7 +341,7 @@ pub fn import_step(step: &Path, dir: &Path) -> Result<Assembly, String> {
                 }
                 used.push(stem.clone());
                 shape.write_step(&tmp.to_string_lossy()).map_err(|e| e.0)?;
-                let bytes = std::fs::read(&tmp).map_err(|e| e.to_string())?;
+                let bytes = std::fs::read(&*tmp).map_err(|e| e.to_string())?;
                 let mut doc = Document::new();
                 let id = doc.add(FeatureKind::Import(Import {
                     format: ImportFormat::Step,
@@ -324,9 +355,18 @@ pub fn import_step(step: &Path, dir: &Path) -> Result<Assembly, String> {
                 if look.iter().any(Option::is_some) {
                     let mut model = Model::new(doc);
                     model.rebuild();
-                    let (found, _) = colors::assignments(model.state(), id, shape, look)?;
+                    let found = colors::assignments(model.state(), id, shape, look);
                     doc = model.doc;
-                    doc.appearances.assignments = found;
+                    match found {
+                        Ok((found, r)) => {
+                            doc.appearances.assignments = found;
+                            report.bodies += r.bodies;
+                            report.faces += r.faces;
+                            report.unmatched += r.unmatched;
+                        }
+                        // The geometry is good without its colours.
+                        Err(e) => report.error = Some(e),
+                    }
                 }
                 let file = dir.join(format!("{stem}.ofp"));
                 of_model::file::save(&doc, &file)?;
@@ -342,6 +382,7 @@ pub fn import_step(step: &Path, dir: &Path) -> Result<Assembly, String> {
             }
         }
         if let Some(c) = over {
+            report.components += 1;
             asm.doc.overrides.push(ComponentOverride {
                 component: vec![k],
                 appearance: Some(colors::appearance(c)),
@@ -349,9 +390,8 @@ pub fn import_step(step: &Path, dir: &Path) -> Result<Assembly, String> {
             });
         }
     }
-    std::fs::remove_file(&tmp).ok();
     if asm.doc.components.is_empty() {
         return Err("the STEP file has no parts".into());
     }
-    Ok(asm)
+    Ok((asm, report))
 }

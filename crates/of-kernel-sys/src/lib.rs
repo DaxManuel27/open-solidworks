@@ -819,6 +819,8 @@ pub mod ffi {
         type StepRead;
         fn step_read(path: &str) -> Result<UniquePtr<StepRead>>;
         fn step_read_count(r: &StepRead) -> u32;
+        /// Why the file's colours were left out; empty when they weren't.
+        fn step_read_color_error(r: &StepRead) -> String;
         fn step_read_node(r: &StepRead, i: u32) -> Result<StepNode>;
         fn step_read_shape(r: &StepRead, i: u32) -> Result<UniquePtr<Shape>>;
 

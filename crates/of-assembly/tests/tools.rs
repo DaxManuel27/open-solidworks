@@ -476,12 +476,15 @@ fn step_export_keeps_structure_and_import_rebuilds_it() {
     let text = std::fs::read_to_string(&step).unwrap();
     assert!(text.contains("NEXT_ASSEMBLY_USAGE_OCCURRENCE"));
 
-    let nodes = of_model::geom::read_step_assembly(&step.to_string_lossy()).unwrap();
+    let nodes = of_model::geom::read_step_assembly(&step.to_string_lossy())
+        .unwrap()
+        .instances;
     let leaves = nodes.iter().filter(|n| n.shape.is_some()).count();
     assert_eq!(leaves, 4, "plate and three pins");
 
     let out = dir.path("imported");
-    let mut b = exchange::import_step(&step, &out).unwrap();
+    let (mut b, colors) = exchange::import_step(&step, &out).unwrap();
+    assert_eq!(colors, Default::default());
     assert_eq!(b.doc.components.len(), 4);
     let files: std::collections::BTreeSet<String> =
         b.doc.components.iter().map(|c| c.path.clone()).collect();
@@ -566,8 +569,11 @@ fn step_carries_part_and_component_colours() {
     assert_eq!(before[2], [(copper.map(|v| (v * 1e4).round() as i64), 3)]);
     assert_eq!(before[3], [(k(green), 3)]);
 
-    let mut b = exchange::import_step(&step, &dir.path("imported")).unwrap();
+    let (mut b, report) = exchange::import_step(&step, &dir.path("imported")).unwrap();
     assert_eq!(shown(&mut b), before);
+    let counts = (report.bodies, report.faces, report.components);
+    assert_eq!((counts, report.unmatched), ((3, 1, 1), 0));
+    assert_eq!(report.error, None);
     // The pins still share a file, one with a component appearance; no body
     // is coloured face by face.
     let files: Vec<&String> = b.doc.components.iter().map(|c| &c.path).collect();
