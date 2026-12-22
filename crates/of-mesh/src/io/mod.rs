@@ -14,6 +14,7 @@ use glam::DVec3;
 use crate::{MeshError, Result, TriMesh};
 
 pub use stl::write_stl;
+pub use zip::{files as unzip, pack as zip};
 
 /// A mesh file format.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

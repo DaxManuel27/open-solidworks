@@ -58,6 +58,8 @@
 //! closed face nor smeared along the walls. A wrapped one shows wherever its
 //! faces are, inside a hole too.
 
+use std::f64::consts::{PI, TAU};
+
 use of_geom::DVec3;
 
 use crate::appearance::{Mapping, MappingKind};
@@ -86,17 +88,39 @@ pub fn frame(m: &Mapping) -> [DVec3; 3] {
     [y.cross(z), y, z]
 }
 
-/// The distance along the texture, mm, before size, rotation and offset.
-fn lay(m: &Mapping, p: DVec3, n: DVec3, surface: [f64; 2]) -> [f64; 2] {
+/// A point in the mapping frame, from its origin.
+pub(crate) fn local(m: &Mapping, p: DVec3) -> DVec3 {
     let [x, y, z] = frame(m);
     let d = p - DVec3::from_array(m.origin);
-    let q = DVec3::new(d.dot(x), d.dot(y), d.dot(z));
+    DVec3::new(d.dot(x), d.dot(y), d.dot(z))
+}
+
+/// How far around the axis from the frame's `up` a point in the frame is.
+fn turn(q: DVec3) -> f64 {
+    if q.x == 0.0 && q.y == 0.0 {
+        0.0
+    } else {
+        (-q.x).atan2(q.y)
+    }
+}
+
+/// The distance along the texture, mm, before size, rotation and offset.
+/// With `beside`, points on the seam and the axis of a wrapped mapping are
+/// taken from that point's side of it.
+fn lay(m: &Mapping, p: DVec3, n: DVec3, surface: [f64; 2], beside: Option<DVec3>) -> [f64; 2] {
+    let [x, y, z] = frame(m);
+    let q = local(m, p);
     let around = |r: f64| {
-        if q.x == 0.0 && q.y == 0.0 {
-            0.0
-        } else {
-            (-q.x).atan2(q.y) * r
+        let mut a = turn(q);
+        if let Some(b) = beside {
+            let b = turn(local(m, b));
+            if q.truncate().length() <= 1e-9 * r.max(1.0) {
+                a = b;
+            } else if (a - b).abs() > PI {
+                a += TAU * (b - a).signum();
+            }
         }
+        a * r
     };
     match m.kind {
         MappingKind::Surface => surface,
@@ -127,7 +151,23 @@ fn lay(m: &Mapping, p: DVec3, n: DVec3, surface: [f64; 2]) -> [f64; 2] {
 /// `surface` is the mesh's surface UV there, mm; only
 /// [`MappingKind::Surface`] reads it.
 pub fn uv(m: &Mapping, p: DVec3, n: DVec3, surface: [f64; 2]) -> [f64; 2] {
-    let [a, b] = lay(m, p, n, surface);
+    place(m, lay(m, p, n, surface, None))
+}
+
+/// [`uv`] for a corner of a triangle around `beside` that doesn't cross the
+/// seam: corners on the seam or the axis get the triangle's side of it.
+pub(crate) fn uv_beside(
+    m: &Mapping,
+    p: DVec3,
+    n: DVec3,
+    surface: [f64; 2],
+    beside: DVec3,
+) -> [f64; 2] {
+    place(m, lay(m, p, n, surface, Some(beside)))
+}
+
+/// Tiles from mm: turn, scale, move and mirror.
+fn place(m: &Mapping, [a, b]: [f64; 2]) -> [f64; 2] {
     let (s, c) = m.rotation.sin_cos();
     let mut t = [
         (c * a + s * b) / m.size[0] - m.offset[0],
@@ -158,7 +198,7 @@ pub fn decal_faces(m: &Mapping, n: DVec3) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::f64::consts::{FRAC_PI_2, PI};
+    use std::f64::consts::FRAC_PI_2;
 
     fn map(kind: MappingKind) -> Mapping {
         Mapping {

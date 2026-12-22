@@ -1411,7 +1411,7 @@ impl Session {
                 let format = p.format.or_else(|| of_io::ExportFormat::from_path(&p.path));
                 if format.is_none() && !flat {
                     return Err(RpcError::params(
-                        "export as .step, .iges or .stl, or a flat pattern as .dxf",
+                        "export as .step, .iges, .stl, .gltf, .glb, .obj or .3mf, or a flat pattern as .dxf",
                     ));
                 }
                 let export_model;
@@ -1438,6 +1438,10 @@ impl Session {
                     let files = crate::sheet::export_dxf(model, &p).map_err(fail)?;
                     return Ok(json!({ "path": p.path, "files": files }));
                 };
+                if let Some(tolerance) = format.scene_tolerance() {
+                    let export = crate::visual_export::part(model, &p.path, format, tolerance)?;
+                    return export.write(&p.path, format);
+                }
                 let state = model.state();
                 let meshes: Vec<&of_model::mesh::TriMesh> =
                     state.meshes.iter().map(|m| &*m.mesh).collect();

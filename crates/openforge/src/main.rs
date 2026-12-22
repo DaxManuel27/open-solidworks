@@ -16,6 +16,7 @@ mod sheet;
 mod surfacing;
 mod tools;
 mod views;
+mod visual_export;
 
 use std::io::{BufRead, Write};
 use std::path::PathBuf;
@@ -176,8 +177,23 @@ fn main() -> anyhow::Result<()> {
                 serde_json::json!({ "path": output, "configuration": configuration }),
             );
             match r {
-                Ok(_) => {
+                Ok(r) => {
                     println!("wrote {}", output.display());
+                    let list = |v: &serde_json::Value| v.as_array().cloned().unwrap_or_default();
+                    for f in list(&r["files"]).iter().filter_map(|f| f.as_str()) {
+                        if std::path::Path::new(f) != output {
+                            println!("wrote {f}");
+                        }
+                    }
+                    for s in list(&r["skipped"]) {
+                        let text = |k: &str| s[k].as_str().unwrap_or_default().to_string();
+                        println!(
+                            "left out: {} {}: {}",
+                            text("kind"),
+                            text("name"),
+                            text("reason")
+                        );
+                    }
                     Ok(())
                 }
                 Err(e) => bail!(e.message),

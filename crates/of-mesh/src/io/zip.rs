@@ -1,5 +1,4 @@
-//! Reading files out of a zip archive (stored or deflated entries), for 3MF
-//! and zipped AMF.
+//! Zip archives (stored or deflated entries), for 3MF and zipped AMF.
 
 use super::io;
 use crate::Result;
@@ -64,9 +63,29 @@ pub fn files(bytes: &[u8], want: impl Fn(&str) -> bool) -> Result<Vec<(String, V
     Ok(out)
 }
 
-#[cfg(test)]
-pub(crate) fn store(files: &[(&str, &[u8])], deflate: bool) -> Vec<u8> {
-    // A minimal writer for tests.
+fn crc(data: &[u8]) -> u32 {
+    static TABLE: std::sync::OnceLock<[u32; 256]> = std::sync::OnceLock::new();
+    let table = TABLE.get_or_init(|| {
+        std::array::from_fn(|i| {
+            (0..8).fold(i as u32, |c, _| {
+                if c & 1 != 0 {
+                    0xEDB8_8320 ^ (c >> 1)
+                } else {
+                    c >> 1
+                }
+            })
+        })
+    });
+    !data.iter().fold(u32::MAX, |c, b| {
+        table[((c ^ u32::from(*b)) & 0xFF) as usize] ^ (c >> 8)
+    })
+}
+
+/// A zip archive of the given files. Fails past the format's 4 GB.
+pub fn pack(files: &[(&str, &[u8])], deflate: bool) -> Result<Vec<u8>> {
+    let size = |n: usize| u32::try_from(n).map_err(|_| io("the archive would be over 4 GB"));
+    // 1 January 1980, midnight: archives don't depend on when they're made.
+    const TIME: [u8; 4] = [0, 0, 0x21, 0];
     let mut out = Vec::new();
     let mut dir = Vec::new();
     for (name, data) in files {
@@ -75,47 +94,50 @@ pub(crate) fn store(files: &[(&str, &[u8])], deflate: bool) -> Vec<u8> {
         } else {
             data.to_vec()
         };
-        let offset = out.len() as u32;
+        let offset = size(out.len())?;
         let method: u16 = if deflate { 8 } else { 0 };
+        let mut entry = vec![20u8, 0, 0, 0];
+        entry.extend(method.to_le_bytes());
+        entry.extend(TIME);
+        entry.extend(crc(data).to_le_bytes());
+        entry.extend(size(body.len())?.to_le_bytes());
+        entry.extend(size(data.len())?.to_le_bytes());
+        entry.extend((name.len() as u16).to_le_bytes());
+        entry.extend(0u16.to_le_bytes());
         out.extend(0x0403_4b50u32.to_le_bytes());
-        out.extend([20u8, 0, 0, 0]);
-        out.extend(method.to_le_bytes());
-        out.extend([0u8; 8]);
-        out.extend((body.len() as u32).to_le_bytes());
-        out.extend((data.len() as u32).to_le_bytes());
-        out.extend((name.len() as u16).to_le_bytes());
-        out.extend(0u16.to_le_bytes());
+        out.extend(&entry);
         out.extend(name.as_bytes());
         out.extend(&body);
         dir.extend(0x0201_4b50u32.to_le_bytes());
-        dir.extend([20u8, 0, 20, 0, 0, 0]);
-        dir.extend(method.to_le_bytes());
-        dir.extend([0u8; 8]);
-        dir.extend((body.len() as u32).to_le_bytes());
-        dir.extend((data.len() as u32).to_le_bytes());
-        dir.extend((name.len() as u16).to_le_bytes());
-        dir.extend([0u8; 12]);
+        dir.extend([20u8, 0]);
+        dir.extend(&entry);
+        dir.extend([0u8; 10]);
         dir.extend(offset.to_le_bytes());
         dir.extend(name.as_bytes());
     }
-    let dir_at = out.len() as u32;
+    let dir_at = size(out.len())?;
     out.extend(&dir);
     out.extend(0x0605_4b50u32.to_le_bytes());
     out.extend([0u8; 4]);
     out.extend((files.len() as u16).to_le_bytes());
     out.extend((files.len() as u16).to_le_bytes());
-    out.extend((dir.len() as u32).to_le_bytes());
+    out.extend(size(dir.len())?.to_le_bytes());
     out.extend(dir_at.to_le_bytes());
     out.extend(0u16.to_le_bytes());
-    out
+    Ok(out)
 }
 
 #[cfg(test)]
 mod tests {
     #[test]
+    fn checksums() {
+        assert_eq!(super::crc(b"123456789"), 0xCBF4_3926);
+    }
+
+    #[test]
     fn stored_and_deflated() {
         for deflate in [false, true] {
-            let z = super::store(&[("a.txt", b"hello hello hello"), ("b", b"x")], deflate);
+            let z = super::pack(&[("a.txt", b"hello hello hello"), ("b", b"x")], deflate).unwrap();
             let got = super::files(&z, |n| n == "a.txt").unwrap();
             assert_eq!(
                 got,

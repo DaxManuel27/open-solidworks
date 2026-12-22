@@ -1,6 +1,12 @@
-//! Exchange formats: STEP, IGES and STL.
+//! Exchange formats: STEP, IGES and STL, and glTF, OBJ and 3MF, which show
+//! what a [`scene::Scene`] looks like.
 
-use std::path::Path;
+mod gltf;
+mod obj;
+pub mod scene;
+mod threemf;
+
+use std::path::{Path, PathBuf};
 
 use base64::Engine;
 use of_geom::{FaceColor, Shape};
@@ -22,10 +28,43 @@ pub enum ExportFormat {
         #[serde(default = "default_angle")]
         angle: f64,
     },
+    /// glTF as text, with its data and images inside.
+    Gltf {
+        #[serde(default = "display_deviation")]
+        deviation: f64,
+        #[serde(default = "default_angle")]
+        angle: f64,
+    },
+    /// Binary glTF.
+    Glb {
+        #[serde(default = "display_deviation")]
+        deviation: f64,
+        #[serde(default = "default_angle")]
+        angle: f64,
+    },
+    /// OBJ, with an MTL file and images beside it.
+    Obj {
+        #[serde(default = "display_deviation")]
+        deviation: f64,
+        #[serde(default = "default_angle")]
+        angle: f64,
+    },
+    #[serde(rename = "3mf")]
+    ThreeMf {
+        #[serde(default = "default_deviation")]
+        deviation: f64,
+        #[serde(default = "default_angle")]
+        angle: f64,
+    },
 }
 
 fn default_deviation() -> f64 {
     0.01
+}
+
+/// Coarser, for files that are looked at rather than made.
+fn display_deviation() -> f64 {
+    0.05
 }
 
 fn default_angle() -> f64 {
@@ -44,9 +83,66 @@ impl ExportFormat {
                 deviation: default_deviation(),
                 angle: default_angle(),
             },
+            "gltf" => ExportFormat::Gltf {
+                deviation: display_deviation(),
+                angle: default_angle(),
+            },
+            "glb" => ExportFormat::Glb {
+                deviation: display_deviation(),
+                angle: default_angle(),
+            },
+            "obj" => ExportFormat::Obj {
+                deviation: display_deviation(),
+                angle: default_angle(),
+            },
+            "3mf" => ExportFormat::ThreeMf {
+                deviation: default_deviation(),
+                angle: default_angle(),
+            },
             _ => return None,
         })
     }
+
+    /// The facet tolerances of a format written with [`export_scene`]:
+    /// distance and angle. `None` for the ones [`export`] writes.
+    pub fn scene_tolerance(&self) -> Option<(f64, f64)> {
+        match *self {
+            ExportFormat::Gltf { deviation, angle }
+            | ExportFormat::Glb { deviation, angle }
+            | ExportFormat::Obj { deviation, angle }
+            | ExportFormat::ThreeMf { deviation, angle } => Some((deviation, angle)),
+            ExportFormat::Step | ExportFormat::Iges | ExportFormat::Stl { .. } => None,
+        }
+    }
+}
+
+/// Write a scene as glTF, GLB, OBJ or 3MF. Returns every file written: the
+/// one at `path`, then those beside it.
+pub fn export_scene(
+    scene: &scene::Scene,
+    path: &Path,
+    format: ExportFormat,
+) -> Result<Vec<PathBuf>, String> {
+    let (main, beside) = match format {
+        ExportFormat::Gltf { .. } => (gltf::text(scene), Vec::new()),
+        ExportFormat::Glb { .. } => (gltf::binary(scene)?, Vec::new()),
+        ExportFormat::ThreeMf { .. } => (threemf::write(scene)?, Vec::new()),
+        ExportFormat::Obj { .. } => {
+            let stem = path.file_stem().and_then(|s| s.to_str());
+            obj::write(scene, stem.unwrap_or("model"))
+        }
+        _ => return Err("this format doesn't hold appearances".into()),
+    };
+    let mut files = vec![(path.to_path_buf(), main)];
+    files.extend(
+        beside
+            .into_iter()
+            .map(|(name, data)| (path.with_file_name(name), data)),
+    );
+    for (path, data) in &files {
+        std::fs::write(path, data).map_err(|e| format!("can't write {}: {e}", path.display()))?;
+    }
+    Ok(files.into_iter().map(|(p, _)| p).collect())
 }
 
 /// Write a B-rep shape. STEP and IGES carry `colors`, one per face (none for
@@ -73,6 +169,7 @@ pub fn export(
             deviation,
             angle,
         } => shape.write_stl(p, deviation, angle, ascii),
+        _ => return Err("this format needs a scene".into()),
     }
     .map_err(|e| e.0)
 }

@@ -58,6 +58,7 @@ cargo test -p of-kernel-sys --features kernel-probes --test phase2_probes  # ker
 cargo build
 cargo run -q -p openforge -- generate --check  # generated tool types and protocol tables are current
 pnpm conformance        # catalog conformance
+pnpm check:gltf         # Khronos validator on exported glTF files
 pnpm perf:check         # performance budgets
 pnpm perf:asm:check     # assemblies
 pnpm perf:draw:check    # drawings

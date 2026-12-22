@@ -192,6 +192,25 @@ stretch it in places. A decal shows its image once, centred on the mapping's ori
 its width and height. A projected decal shows only on the sides facing it (normal · axis above
 1e-4).
 
+`export` writes `.gltf`, `.glb`, `.obj` and `.3mf` files showing the model's appearances, for
+parts and assemblies, hidden bodies and components included, and answers
+`{path, files, written: {materials, images, decals, cameras}, skipped: [{kind, name, reason}]}`.
+`files` is every file written; `skipped` names each `decal`, `texture`, `camera` or missing
+`component` left out and why. `format` may set the facets: `{format: "glb", deviation, angle}`
+(mm and radians; 0.05 and 0.2, 3MF 0.01).
+
+- glTF is in metres with the model's axes (Y up). Its materials use `KHR_materials_transmission`,
+  `_ior`, `_clearcoat` and `_emissive_strength`. Texture coordinates are baked with the formulas
+  above, and triangles split where the mapping has a seam. Bump maps become normal maps. Decals are
+  primitives of their own, just off their faces, cut at the image's edges and blended. The
+  document's cameras are included; lights and the scene are not. Each component is a node, and
+  instances that look the same share a mesh. A `.gltf` holds its data and images inside.
+- OBJ is in mm and writes `name.mtl` and `name-<image>.png|jpg` beside it, spaces in names as `_`.
+- 3MF is in mm: one object per body with a base colour per face, or the colours of a scanned mesh.
+  Textured faces get the texture's average colour.
+- On mesh bodies a `surface` mapping is written as `box`, as they have no surface of their own. A
+  colour mask on a JPEG decal and a JPEG bump map can't be converted and are reported.
+
 STEP and IGES files carry colours both ways. `export` writes the base colour each face shows
 (`appearance.color` as sRGB; opacity in STEP only), and nothing for the default appearance; an
 assembly's STEP file colours the instances that have a component override. `import` turns a

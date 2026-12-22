@@ -761,7 +761,15 @@ export function UnitsPanel() {
   )
 }
 
-type ExportKind = 'step' | 'iges' | 'stl' | 'dxf'
+type ExportKind = 'step' | 'iges' | 'stl' | 'dxf' | 'glb' | 'gltf' | 'obj' | '3mf'
+
+/** Formats that show appearances, with the deviation they start at. */
+const VISUAL: Partial<Record<ExportKind, number>> = {
+  glb: 0.05,
+  gltf: 0.05,
+  obj: 0.05,
+  '3mf': 0.01,
+}
 
 export function ExportPanel() {
   const path = useStore((s) => s.snapshot!.path)
@@ -808,11 +816,14 @@ export function ExportPanel() {
             format:
               kind === 'stl'
                 ? { format: 'stl', ascii, deviation, angle: (angle * Math.PI) / 180 }
-                : { format: kind },
+                : kind in VISUAL
+                  ? { format: kind, deviation, angle: (angle * Math.PI) / 180 }
+                  : { format: kind },
           }
     try {
       const r = await call<{
         pmi?: { written: number; views: number; skipped: { kind: string; reason: string }[] }
+        skipped?: { kind: string; name: string; reason: string }[]
       }>('export', params)
       const name = file.split(/[\\/]/).pop()
       const p = r.pmi
@@ -822,7 +833,10 @@ export function ExportPanel() {
               (p.skipped.length
                 ? `. Not carried by STEP: ${p.skipped.map((x) => x.kind.replace('_', ' ')).join(', ')}`
                 : '')
-          : `Exported ${name}`,
+          : `Exported ${name}` +
+              (r.skipped?.length
+                ? `. Left out: ${r.skipped.map((x) => `${x.kind} ${x.name}, ${x.reason}`).join('; ')}`
+                : ''),
         'info',
       )
       close()
@@ -840,9 +854,16 @@ export function ExportPanel() {
             { value: 'step', label: 'STEP (.step)' },
             { value: 'iges', label: 'IGES (.iges)' },
             { value: 'stl', label: 'STL (.stl) for 3D printing' },
+            { value: '3mf', label: '3MF (.3mf) for colour 3D printing' },
+            { value: 'glb', label: 'glTF binary (.glb)' },
+            { value: 'gltf', label: 'glTF (.gltf)' },
+            { value: 'obj', label: 'OBJ with materials (.obj)' },
             ...(sheets.length ? [{ value: 'dxf' as const, label: 'Flat pattern DXF (.dxf)' }] : []),
           ]}
-          onChange={setKind}
+          onChange={(next) => {
+            setKind(next)
+            setDeviation(VISUAL[next] ?? 0.01)
+          }}
         />
         {kind === 'dxf' && (
           <>
@@ -879,7 +900,7 @@ export function ExportPanel() {
             </p>
           </>
         )}
-        {kind === 'stl' && (
+        {(kind === 'stl' || kind in VISUAL) && (
           <>
             <LengthField label="Deviation" value={deviation} onChange={setDeviation} />
             <NumberField
@@ -889,8 +910,21 @@ export function ExportPanel() {
               onChange={setAngle}
               min={0.5}
             />
-            <Check label="ASCII instead of binary" value={ascii} onChange={setAscii} />
+            {kind === 'stl' && (
+              <Check label="ASCII instead of binary" value={ascii} onChange={setAscii} />
+            )}
           </>
+        )}
+        {(kind === 'glb' || kind === 'gltf') && (
+          <p className="hint">Appearances, textures, decals and cameras, in metres.</p>
+        )}
+        {kind === 'obj' && (
+          <p className="hint">
+            Appearances, textures and decals, in mm. Writes a .mtl file and the images beside it.
+          </p>
+        )}
+        {kind === '3mf' && (
+          <p className="hint">One colour per face, in mm. Textures and decals are left out.</p>
         )}
         <p className="hint">
           Exports the model at the rollback bar. Press ✓ to choose where to save.

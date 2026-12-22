@@ -1078,6 +1078,24 @@ check(
     near(await volume(), 8000, 1e-6, 'imported STEP')
   },
 )
+check(
+  '19 Export',
+  'glTF, GLB, OBJ and 3MF carry appearances; decals are written or reported',
+  async () => {
+    await block()
+    await call('appearance.assign', { targets: [{ type: 'part' }], library: 'Oak' })
+    for (const ext of ['gltf', 'glb', 'obj', '3mf']) {
+      const path = join(tmp, `look.${ext}`)
+      const r = await call('export', { path })
+      expect(
+        r.files.every((f) => existsSync(f)),
+        `${ext} files written`,
+      )
+      expect(r.written.materials === 1, `${ext} has the material`)
+      expect((r.skipped.length === 1) === (ext === '3mf'), `${ext}: ${JSON.stringify(r.skipped)}`)
+    }
+  },
+)
 check('21 Documents', 'save, reopen, undo, redo and rollback', async () => {
   const e = await block()
   const path = join(tmp, 'part.ofp')

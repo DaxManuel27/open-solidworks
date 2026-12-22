@@ -1053,8 +1053,18 @@ impl AsmSession {
                 #[derive(serde::Deserialize)]
                 struct P {
                     path: PathBuf,
+                    #[serde(default)]
+                    format: Option<of_io::ExportFormat>,
                 }
                 let p: P = args(params)?;
+                let format = p.format.or_else(|| of_io::ExportFormat::from_path(&p.path));
+                if let Some(format) = format
+                    && let Some(tolerance) = format.scene_tolerance()
+                {
+                    let asm = &mut self.asm;
+                    let export = crate::visual_export::assembly(asm, &p.path, format, tolerance)?;
+                    return export.write(&p.path, format);
+                }
                 let ext = p
                     .path
                     .extension()
@@ -1072,7 +1082,11 @@ impl AsmSession {
                             .ok_or_else(|| RpcError::params("export as .step, .iges or .stl"))?;
                         of_io::export(&shape, &p.path, format, &colors).map_err(fail)?;
                     }
-                    _ => return Err(RpcError::params("export as .step, .iges or .stl")),
+                    _ => {
+                        return Err(RpcError::params(
+                            "export as .step, .iges, .stl, .gltf, .glb, .obj or .3mf",
+                        ));
+                    }
                 }
                 Ok(json!({ "path": p.path }))
             }

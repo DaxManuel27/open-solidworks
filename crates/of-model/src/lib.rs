@@ -52,6 +52,7 @@ pub mod sheet_metal;
 pub mod sheet_tables;
 pub mod sun;
 pub mod surfaces;
+pub mod texture_bake;
 pub mod texture_map;
 pub mod textures;
 pub mod units;

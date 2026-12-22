@@ -290,27 +290,36 @@ fn draw(name: &str, map: TextureMap) -> Option<Vec<u8>> {
             points.push(at(x, y)?);
         }
     }
+    if map == TextureMap::Normal {
+        let heights: Vec<f64> = points.iter().map(|p| p.0).collect();
+        return Some(normals(n, n, &heights, relief(name)));
+    }
     let mut out = Vec::with_capacity(n * n * 3);
-    let depth = relief(name);
-    for y in 0..n {
-        for x in 0..n {
-            let (h, color) = points[y * n + x];
-            out.extend(match map {
-                TextureMap::Color => color.map(byte),
-                TextureMap::Bump => [byte(h); 3],
-                TextureMap::Normal => {
-                    let height = |x: usize, y: usize| points[(y % n) * n + x % n].0;
-                    // Rise per tile to the right and up the image.
-                    let slope = |a: f64, b: f64| (a - b) * 0.5 * n as f64 * depth;
-                    let du = slope(height(x + 1, y), height(x + n - 1, y));
-                    let dv = slope(height(x, y + n - 1), height(x, y + 1));
-                    let l = (du * du + dv * dv + 1.0).sqrt();
-                    [-du / l, -dv / l, 1.0 / l].map(|c| byte(c * 0.5 + 0.5))
-                }
-            });
-        }
+    for (h, color) in points {
+        out.extend(match map {
+            TextureMap::Color => color.map(byte),
+            _ => [byte(h); 3],
+        });
     }
     Some(out)
+}
+
+/// The normal map of a height map (0–1, top row first), as RGB pixels.
+/// `depth` is what a height of 1 is, as a fraction of the tile's side.
+pub fn normals(width: usize, height: usize, heights: &[f64], depth: f64) -> Vec<u8> {
+    let mut out = Vec::with_capacity(width * height * 3);
+    let at = |x: usize, y: usize| heights[(y % height) * width + x % width];
+    for y in 0..height {
+        for x in 0..width {
+            // Rise per tile to the right and up the image.
+            let slope = |a: f64, b: f64, n: usize| (a - b) * 0.5 * n as f64 * depth;
+            let du = slope(at(x + 1, y), at(x + width - 1, y), width);
+            let dv = slope(at(x, y + height - 1), at(x, y + 1), height);
+            let l = (du * du + dv * dv + 1.0).sqrt();
+            out.extend([-du / l, -dv / l, 1.0 / l].map(|c| byte(c * 0.5 + 0.5)));
+        }
+    }
+    out
 }
 
 /// A built-in texture as a PNG file, drawn once per run. `None` for an

@@ -50,3 +50,29 @@ fn calls_change_the_file_only_when_saving() {
     assert_eq!(std::fs::read(&file).unwrap(), saved);
     std::fs::remove_dir_all(&dir).ok();
 }
+
+#[test]
+fn export_says_what_it_wrote_and_left_out() {
+    let dir = std::env::temp_dir().join(format!("openforge-export-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("part.ofp");
+    let block = include_str!("../../../bench/fixtures/block.ofp");
+    std::fs::write(&file, block).unwrap();
+    let oak = json!({ "targets": [{ "type": "part" }], "library": "Oak" });
+    assert!(call(&file, "assign_appearance", oak, true).status.success());
+    let export = |name: &str| {
+        let out = Command::new(env!("CARGO_BIN_EXE_openforge"))
+            .arg("export")
+            .arg(&file)
+            .arg(dir.join(name))
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let said = export("a.obj");
+    assert!(said.contains("a.mtl") && said.contains(".png"), "{said}");
+    assert!(!said.contains("left out"), "{said}");
+    assert!(export("a.3mf").contains("left out: texture Oak"));
+    std::fs::remove_dir_all(&dir).ok();
+}

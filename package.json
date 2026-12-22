@@ -12,6 +12,7 @@
     "test:assistant": "node scripts/assistant-test.mjs",
     "test:viewport": "node scripts/viewport-test.mjs",
     "bench": "node scripts/bench.mjs replay reference",
+    "check:gltf": "node scripts/gltf-check.mjs",
     "conformance": "node scripts/catalog-conformance.mjs",
     "perf": "node scripts/phase-2-performance.mjs",
     "perf:check": "node scripts/phase-2-performance.mjs --check",
@@ -28,6 +29,7 @@
     "@eslint/js": "^10.0.1",
     "eslint": "^10.12.0",
     "eslint-plugin-react-hooks": "^7.1.1",
+    "gltf-validator": "2.0.0-dev.3.10",
     "prettier": "^3.9.9",
     "typescript": "~6.0.3",
     "typescript-eslint": "^8.71.1"

@@ -121,8 +121,8 @@ pub struct SavePath {
 
 #[derive(Deserialize, JsonSchema)]
 pub struct Export {
-    /// `.step`, `.stp`, `.iges`, `.igs` or `.stl`; the extension picks the
-    /// format. `.dxf` writes the flat patterns of the part's sheet metal bodies.
+    /// `.step`, `.stp`, `.iges`, `.igs`, `.stl`, `.gltf`, `.glb`, `.obj` or
+    /// `.3mf`; the extension picks the format. `.dxf` writes the flat patterns of the part's sheet metal bodies.
     pub path: PathBuf,
     /// Configuration ID; omitted exports the active configuration.
     #[schemars(range(min = 1))]

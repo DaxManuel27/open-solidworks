@@ -60,7 +60,7 @@ mod tests {
     #[test]
     fn a_triangle_in_centimetres() {
         let xml = br#"<?xml version="1.0"?><model unit="centimeter" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02"><resources><object id="1" type="model"><mesh><vertices><vertex x="0" y="0" z="0"/><vertex x="1" y="0" z="0"/><vertex x="0" y="1" z="0"/></vertices><triangles><triangle v1="0" v2="1" v3="2"/></triangles></mesh></object></resources></model>"#;
-        let z = super::zip::store(&[("3D/3dmodel.model", xml)], true);
+        let z = super::zip::pack(&[("3D/3dmodel.model", xml)], true).unwrap();
         let m = super::read(&z).unwrap();
         assert!((m.area() - 50.0).abs() < 1e-9);
     }

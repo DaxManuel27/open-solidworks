@@ -6556,11 +6556,11 @@ export interface ToolArgs {
     /** Omitted saves to the path the part was opened from. */
     path?: string | null
   }
-  /** Export a configuration (default: active) to STEP, IGES or STL, chosen by extension. Fails while active features have errors. Hidden bodies are included. STEP files carry the part's PMI as semantic AP242 PMI (dimensions, fits, geometric tolerances and datums on faces, with presentation) and its 3D views as saved views; `pmi.skipped` lists annotations STEP can't carry. STEP and IGES carry face colours. A part's .dxf is its sheet metal flat patterns at true size (layers CUT, BEND_UP, BEND_DOWN, FORM, BEND_NOTES). An open drawing exports every sheet to .pdf or .dxf. */
+  /** Export a configuration (default: active) to STEP, IGES, STL, glTF (.gltf, .glb), OBJ or 3MF, by extension. Fails while active features have errors. Hidden bodies are included. STEP carries PMI and 3D views (`pmi.skipped` lists the rest). STEP and IGES carry face colours; glTF (metres) appearances, textures, decals and cameras; OBJ the same without cameras, with files beside it (`files`); 3MF a colour per face. `skipped` lists what was left out and why. A part's .dxf is its sheet metal flat patterns (layers CUT, BEND_UP, BEND_DOWN, FORM, BEND_NOTES). A drawing exports every sheet to .pdf or .dxf. */
   export: {
     /**
-     * `.step`, `.stp`, `.iges`, `.igs` or `.stl`; the extension picks the
-     * format. `.dxf` writes the flat patterns of the part's sheet metal bodies.
+     * `.step`, `.stp`, `.iges`, `.igs`, `.stl`, `.gltf`, `.glb`, `.obj` or
+     * `.3mf`; the extension picks the format. `.dxf` writes the flat patterns of the part's sheet metal bodies.
      */
     path: string
     /** Flat pattern DXF: write bend notes (`UP 90° R1`) beside the bend lines. */
@@ -7521,7 +7521,7 @@ export const TOOL_EXAMPLES: { [K in ToolName]: ToolArgs[K][] } = {
   new_part: [{}],
   open_part: [{"path":"part.ofp"}],
   save_part: [{"path":"part.ofp"}],
-  export: [{"path":"part.step"}, {"configuration":2,"path":"part.stl"}],
+  export: [{"path":"part.step"}, {"configuration":2,"path":"part.stl"}, {"path":"part.glb"}],
   cut_list: [{}],
   set_cut_list: [{"settings":{}}],
   weldment_profiles: [{}, {"family":"rhs","size":"SHS 40x40x3"}],

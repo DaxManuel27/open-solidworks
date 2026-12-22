@@ -779,9 +779,11 @@ name = "of-io"
 version = "0.1.0"
 dependencies = [
  "base64",
+ "glam 0.34.1",
  "of-geom",
  "of-mesh",
  "serde",
+ "serde_json",
 ]
 
 [[package]]
