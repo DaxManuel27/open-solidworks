@@ -1,5 +1,4 @@
 import * as THREE from 'three'
-import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js'
 import { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js'
 import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeometry.js'
 import type { ModelDisplayStyle, ModelTangentEdges } from '../../../shared/tools.gen'
@@ -18,6 +17,7 @@ import { componentStyle, everDrawn, isLineStyle, lineOfSight } from './edge-line
 import { BEHIND, COLORS, type Engine, axisLines } from './engine'
 import type { Topology } from './entity-geometry'
 import { ComponentLooks } from './looks'
+import { freeShared, sharedGeometry } from './overlay-materials'
 import {
   type PassGeometry,
   type PassMesh,
@@ -169,8 +169,8 @@ export class AssemblyView {
   private disposeGroup(g: THREE.Group): void {
     g.traverse((o) => {
       const { geometry, material } = o as Partial<THREE.Mesh>
-      geometry?.dispose()
-      for (const m of [material ?? []].flat()) m.dispose()
+      if (geometry) freeShared(geometry)
+      for (const m of [material ?? []].flat()) if (!m.userData.kept) m.dispose()
     })
     g.clear()
   }
@@ -344,18 +344,20 @@ export class AssemblyView {
       }
       p.decals.matrixWorldNeedsUpdate = true
     }
-    this.applyHighlights()
+    this.drawOverlay()
   }
 
   setHighlights(h: AsmHighlights): void {
+    const chosen = (x: AsmHighlights) => x.components.map(keyOf).join('\n')
+    const same = chosen(h) === chosen(this.highlights)
     this.highlights = h
-    this.applyHighlights()
+    if (same) this.drawOverlay()
+    else this.applyHighlights()
   }
 
+  /** Materials and decals by appearance and selection, then the overlay. */
   private applyHighlights(): void {
-    this.disposeGroup(this.overlay)
-    const h = this.highlights
-    const chosen = new Set(h.components.map(keyOf))
+    const chosen = new Set(this.highlights.components.map(keyOf))
     for (const p of this.placed) {
       const inSelection = [...chosen].some((c) => p.id === c || p.id.startsWith(`${c}/`))
       const unshaded = isLineStyle(p.style)
@@ -367,6 +369,14 @@ export class AssemblyView {
       p.decals.clear()
       if (this.showDecals && !unshaded) p.decals.add(...this.looks.decals(p.partKey, inSelection))
     }
+    this.drawOverlay()
+  }
+
+  /** Highlighted faces, edges and vertices, and marks. */
+  private drawOverlay(): void {
+    this.disposeGroup(this.overlay)
+    const h = this.highlights
+    const { overlayMaterials } = this.engine
     const faceOverlay = (pick: AsmPick, color: number, opacity = 1) => {
       const p = this.placed.find((x) => x.id === keyOf(pick.component))
       if (!p) return
@@ -375,23 +385,9 @@ export class AssemblyView {
         if (pick.index >= p.part.faceCount) return
         const start = p.part.faceRanges[pick.index]! * 3
         const end = p.part.faceRanges[pick.index + 1]! * 3
-        const index = (p.part.mesh.index!.array as Uint32Array).slice(start, end)
-        const g = new THREE.BufferGeometry()
-        g.setAttribute('position', p.part.mesh.getAttribute('position'))
-        g.setAttribute('normal', p.part.mesh.getAttribute('normal'))
-        g.setIndex(new THREE.BufferAttribute(index, 1))
-        const m = new THREE.Mesh(
-          g,
-          new THREE.MeshStandardMaterial({
-            color,
-            transparent: strength < 1,
-            opacity: strength,
-            polygonOffset: true,
-            polygonOffsetFactor: -1,
-            polygonOffsetUnits: -1,
-            side: THREE.DoubleSide,
-          }),
-        )
+        const g = sharedGeometry(p.part.mesh)
+        g.setDrawRange(start, end - start)
+        const m = new THREE.Mesh(g, overlayMaterials.face(color, strength, false, -1))
         m.matrixAutoUpdate = false
         m.matrix.copy(p.matrix)
         m.renderOrder = 5
@@ -412,10 +408,10 @@ export class AssemblyView {
             pos.push(v.x, v.y, v.z)
           }
         }
-        const { width, height } = this.engine.viewSize
-        const lm = new LineMaterial({ color, linewidth: 3, depthTest: false })
-        lm.resolution.set(width, height)
-        const line = new LineSegments2(new LineSegmentsGeometry().setPositions(pos), lm)
+        const line = new LineSegments2(
+          new LineSegmentsGeometry().setPositions(pos),
+          overlayMaterials.line(color),
+        )
         line.renderOrder = 10
         this.overlay.add(line)
       } else {
@@ -429,7 +425,7 @@ export class AssemblyView {
         pt.applyMatrix4(p.matrix)
         const pts = new THREE.Points(
           new THREE.BufferGeometry().setFromPoints([pt]),
-          new THREE.PointsMaterial({ color, size: 9, sizeAttenuation: false, depthTest: false }),
+          overlayMaterials.point(color),
         )
         pts.renderOrder = 11
         this.overlay.add(pts)
@@ -440,16 +436,7 @@ export class AssemblyView {
         faceOverlay({ component: mark.component, kind: 'face', index: f }, 0xef4444)
     }
     for (const payload of h.marks.meshes) {
-      const g = partGeometry(payload)
-      const m = new THREE.Mesh(
-        g.mesh,
-        new THREE.MeshStandardMaterial({
-          color: 0xef4444,
-          transparent: true,
-          opacity: 0.75,
-          depthTest: false,
-        }),
-      )
+      const m = new THREE.Mesh(partGeometry(payload).mesh, overlayMaterials.clash(0xef4444))
       m.renderOrder = 12
       this.overlay.add(m)
     }
@@ -592,7 +579,7 @@ export class AssemblyView {
     axes.forEach((axis, i) => {
       axis.normalize()
       const color = AXIS_COLORS[i]!
-      const material = new THREE.MeshBasicMaterial({ color, depthTest: false })
+      const material = this.engine.overlayMaterials.flat(color)
       const shaft = new THREE.Mesh(
         new THREE.CylinderGeometry(size * 0.02, size * 0.02, size, 8),
         material,
@@ -609,7 +596,7 @@ export class AssemblyView {
       this.triadHandles.push({ object: arrow, handle: { type: 'move', axis: i as 0 | 1 | 2 } })
       const ring = new THREE.Mesh(
         new THREE.TorusGeometry(size * 0.7, size * 0.015, 6, 48),
-        new THREE.MeshBasicMaterial({ color, depthTest: false, transparent: true, opacity: 0.8 }),
+        this.engine.overlayMaterials.flat(color, 0.8),
       )
       ring.position.copy(origin)
       ring.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), axis)

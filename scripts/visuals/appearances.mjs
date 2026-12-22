@@ -135,7 +135,7 @@ export async function textureMapping({ js }) {
 }
 
 /** An RGBA PNG of `size` pixels a side, from `at(x, y)`, y down. */
-function png(size, at) {
+export function png(size, at) {
   const crc = (bytes) => {
     let c = ~0
     for (const b of bytes) {
@@ -167,7 +167,7 @@ function png(size, at) {
 }
 
 /** Colours at model points, as `[r, g, b, a]`, and what reads them. */
-function eyes(kit) {
+export function eyes(kit) {
   const { nav } = kit
   const colors = (points) =>
     nav(`(() => {
@@ -183,7 +183,7 @@ function eyes(kit) {
   return { color, colors }
 }
 const channel = { red: 0, green: 1, blue: 2 }
-const isColor = (name, c, what) => {
+export const isColor = (name, c, what) => {
   const k = channel[name]
   const others = [0, 1, 2].filter((i) => i !== k).map((i) => c[i])
   assert.ok(c[k] > 60 && c[k] > 1.6 * Math.max(...others), `${what} is ${name}: ${c}`)
@@ -606,9 +606,15 @@ export async function componentLooks(context) {
     )
   await wait(() => store('s.asmScene?.instances.length === 2'), 'two components')
   await store(`(s.selectComponents([]), true)`)
-  await leave(kit)
   await view('iso')
   await wait(() => nav('e.textures.loading === 0'), 'the decal')
+  // A highlight borrows the part's buffers, and gives them back.
+  const [x, y] = await kit.onScreen([15, 10, 20])
+  kit.input('mouseMove', x, y)
+  await wait(() => nav('n.tools.assembly.overlay.children.length === 1'), 'a highlight')
+  await kit.frame()
+  await leave(kit)
+  await wait(() => nav('n.tools.assembly.overlay.children.length === 0'), 'no highlight')
   await kit.frame()
   const spots = { top: [15, 10, 20], side: [60, 20, 10], decal: [45, 30, 20] }
   const second = Object.fromEntries(

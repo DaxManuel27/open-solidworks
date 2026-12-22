@@ -8,6 +8,7 @@ import type { AssemblyLook, DecalLook, PartLook } from '../protocol'
 import { DEFAULT_APPEARANCE, decodeU32 } from '../protocol'
 import { AppearanceMaterial, DEFAULT_LOOK, DecalMaterial } from './appearance-material'
 import { faceRuns } from './edge-lines'
+import { freeShared, sharedGeometry } from './overlay-materials'
 import type { TextureStore } from './textures'
 
 /** One material per entry of an appearance table, kept while entries change. */
@@ -69,43 +70,41 @@ export type DecalState = 'full' | 'faint' | null
 
 /**
  * A part's decals: overlays that share the buffers of its mesh. Later ones
- * are on top.
+ * are on top. Their materials last while the mesh is replaced.
  */
 export class DecalSet {
   private decals: DecalMesh[] = []
+  private mesh: THREE.BufferGeometry | null = null
+  private faceRanges: Uint32Array = new Uint32Array()
 
-  constructor(
-    private readonly textures: TextureStore,
-    private readonly mesh: THREE.BufferGeometry,
-    private readonly faceRanges: Uint32Array,
-  ) {}
+  constructor(private readonly textures: TextureStore) {}
 
-  /** Follow new decals; true when their number changed, so `objects` must be placed again. */
-  set(decals: DecalLook[]): boolean {
+  /** Follow new decals on `mesh`; true when `objects` must be placed again. */
+  set(decals: DecalLook[], mesh: THREE.BufferGeometry, faceRanges: Uint32Array): boolean {
     const before = this.decals.length
+    const moved = mesh !== this.mesh
+    this.mesh = mesh
+    this.faceRanges = faceRanges
     for (const d of this.decals.splice(decals.length)) this.drop(d)
     decals.forEach((look, i) => {
       let d = this.decals[i]
       if (!d) {
-        const geometry = new THREE.BufferGeometry()
-        for (const name of ['position', 'normal'])
-          geometry.setAttribute(name, this.mesh.getAttribute(name))
-        geometry.setIndex(this.mesh.getIndex())
-        if (!this.mesh.boundingSphere) this.mesh.computeBoundingSphere()
-        geometry.boundingSphere = this.mesh.boundingSphere
         const materials: DecalMesh['materials'] = [
           new DecalMaterial(this.textures, false),
           new DecalMaterial(this.textures, true),
         ]
-        d = { geometry, materials, faces: new Set(), hidden: false }
+        d = { geometry: sharedGeometry(mesh), materials, faces: new Set(), hidden: false }
         this.decals.push(d)
+      } else if (moved) {
+        freeShared(d.geometry)
+        d.geometry = sharedGeometry(mesh)
       }
       for (const m of d.materials) m.set(look)
       d.faces = new Set(look.face_indices)
       d.hidden = look.hidden
     })
     this.show(() => 'full')
-    return this.decals.length !== before
+    return moved || this.decals.length !== before
   }
 
   /** Choose how decals show face by face. */
@@ -133,15 +132,13 @@ export class DecalSet {
   }
 
   private drop(d: DecalMesh): void {
-    // Its buffers belong to the part's mesh.
-    for (const name of ['position', 'normal']) d.geometry.deleteAttribute(name)
-    d.geometry.setIndex(null)
-    d.geometry.dispose()
+    freeShared(d.geometry)
     for (const m of d.materials) m.free()
   }
 
   free(): void {
-    this.set([])
+    for (const d of this.decals.splice(0)) this.drop(d)
+    this.mesh = null
   }
 }
 
@@ -156,12 +153,12 @@ class ComponentPart {
     private readonly faceRanges: Uint32Array,
   ) {
     this.materials = new LookMaterials(textures)
-    this.decals = new DecalSet(textures, mesh, faceRanges)
+    this.decals = new DecalSet(textures)
   }
 
   set(look: PartLook | undefined): void {
     this.materials.set(look?.appearance_table ?? [])
-    this.decals.set(look?.decals ?? [])
+    this.decals.set(look?.decals ?? [], this.mesh, this.faceRanges)
     const faces = faceTable(look)
     this.mesh.clearGroups()
     for (const r of faceRuns(this.faceRanges, (f) => tableSlot(faces, f)))

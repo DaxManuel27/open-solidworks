@@ -258,6 +258,8 @@ export class AppearanceMaterial extends MappedMaterial {
 
 /** The image of a decal, over the faces it is on. */
 export class DecalMaterial extends MappedMaterial {
+  private strength = 1
+
   constructor(
     textures: TextureStore,
     private readonly faint: boolean,
@@ -279,6 +281,12 @@ export class DecalMaterial extends MappedMaterial {
       MASK_ALPHA: mask.type === 'image_alpha',
       MASK_COLOR: mask.type === 'color',
     })
-    this.solidity(decal.opacity * (this.faint ? FAINT : 1), true)
+    this.strength = decal.opacity * (this.faint ? FAINT : 1)
+    this.solidity(this.strength, true)
+  }
+
+  /** Nothing shows until the image is there. */
+  override onBeforeRender(): void {
+    this.opacity = this.values.colorImage.value?.userData.loaded ? this.strength : 0
   }
 }
