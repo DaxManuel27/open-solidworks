@@ -14,7 +14,7 @@ export async function materialLifetime(context) {
     input('mouseMove', canvas.x + 4, canvas.y + canvas.h / 2)
     await frame()
   }
-  /** Do something once, then twice more: that must compile and drop no shader. */
+  /** Do something once, then twice more: the shaders in use at the end must be the same ones. */
   const keeps = async (what, act) => {
     await act()
     await nav(`(e.draw(), window.__programs = [...e.renderer.info.programs], true)`)
@@ -85,7 +85,7 @@ export async function materialLifetime(context) {
   })
   isColor('blue', await color(decal), 'the decal after edits')
   await keeps('a preview', async () => {
-    for (const shown of ['s.scene', 'null']) {
+    for (const shown of ['null', 's.scene']) {
       await js(`(() => {
         const s = window.__openforgeStore.getState()
         const e = window.__openforgeNavigation.getState().tools.engine
@@ -94,6 +94,8 @@ export async function materialLifetime(context) {
       })()`)
     }
   })
+
+  await nav('(e.setPreview(null), true)')
 
   const path = join(temp, 'visuals-lifetime.ofp')
   await call('doc.save', { path })
@@ -107,17 +109,24 @@ export async function materialLifetime(context) {
   await wait(() => nav('e.textures.loading === 0'), 'the decal')
   const overlay = (n) =>
     wait(() => nav(`n.tools.assembly.overlay.children.length === ${n}`), `${n} highlights`)
-  const spots = [await onScreen([15, 10, 20]), await onScreen([30, 0, 20])]
-  await keeps('hovering a component', async () => {
-    for (const [x, y] of spots) {
-      input('mouseMove', x, y)
-      await overlay(1)
-      await frame()
+  for (const [what, spot] of [
+    ['a face', [15, 10, 20]],
+    ['an edge', [30, 0, 20]],
+  ]) {
+    const [x, y] = await onScreen(spot)
+    // It ends with the highlight on, whose shader is then compared.
+    await keeps(`hovering ${what} of a component`, async () => {
       await leave()
       await overlay(0)
       await frame()
-    }
-  })
+      input('mouseMove', x, y)
+      await overlay(1)
+      await frame()
+    })
+  }
+  await leave()
+  await overlay(0)
+  await frame()
   isColor('blue', await color(decal), 'the decal after hovering')
   await noErrors('shaders are kept')
   await store(`s.newDoc().then(() => true)`)
