@@ -326,7 +326,7 @@ function lamp(light: DisplayLight, toScene: (p: number[]) => THREE.Vector3): THR
   // The sun may be down.
   if (light.type === 'ambient' || !light.direction) return null
   const l = new THREE.DirectionalLight(color, light.intensity)
-  l.position.set(...light.direction).normalize()
+  l.position.fromArray(light.direction).normalize()
   return l
 }
 
@@ -502,7 +502,6 @@ export async function buildScene(
         m.dispose()
       })
       scene.environment?.dispose()
-      environment.dispose()
       images.dispose()
     },
   }

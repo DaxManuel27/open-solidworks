@@ -39,6 +39,12 @@ const FORMATS = [
   { value: 'bmp', label: 'BMP' },
 ]
 
+/** Whether the document has these render settings. */
+function isStored(settings: Record<string, unknown>): boolean {
+  const render = documentDisplay(useStore.getState())?.render as Record<string, unknown> | undefined
+  return !!render && Object.keys(settings).every((k) => (render[k] ?? null) === settings[k])
+}
+
 export function RenderPanel() {
   const display = useStore(documentDisplay)
   return display ? <RenderForm display={display} /> : null
@@ -59,11 +65,12 @@ function RenderForm({ display }: { display: DisplaySettings }) {
     setBusy(true)
     setError(null)
     try {
-      const { camera, ...rest } = settings
-      const wanted = { ...rest, camera: camera ?? null }
-      const stored = { ...display.render, camera: display.render.camera ?? null }
-      if (JSON.stringify(wanted, Object.keys(stored)) !== JSON.stringify(stored))
+      const wanted = { ...settings, camera: settings.camera ?? null }
+      if (!isStored(wanted)) {
         await editDisplay('display.render.set', wanted)
+        // Refused; the store has said why.
+        if (!isStored(wanted)) return setBusy(false)
+      }
       await window.openforge.openRender(await collectJob(settings))
       close()
     } catch (e) {

@@ -6,7 +6,15 @@
  */
 import { writeFile } from 'node:fs/promises'
 import { extname } from 'node:path'
-import { BrowserWindow, clipboard, dialog, ipcMain, nativeImage, type WebContents } from 'electron'
+import {
+  BrowserWindow,
+  ClipboardItem,
+  clipboard,
+  dialog,
+  ipcMain,
+  nativeImage,
+  type WebContents,
+} from 'electron'
 import type { ImageFormat, RenderedImage } from '../shared/render'
 import { type Picture, bitmap, encodeBmp, encodePng, encodeTiff, jpegWithDpi } from './image-encode'
 
@@ -110,7 +118,8 @@ export function registerRenderWindows(options: {
 
   ipcMain.handle('render:copy', async (e, image: RenderedImage) => {
     renderOf(e.sender)
-    clipboard.writeImage(nativeImage.createFromBuffer(await encodePng(image)))
+    const png = new Blob([Uint8Array.from(await encodePng(image))], { type: 'image/png' })
+    await clipboard.write([new ClipboardItem({ 'image/png': png })])
   })
 
   ipcMain.handle('recording:save', async (e, video: Uint8Array, name: string) => {
