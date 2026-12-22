@@ -7,12 +7,12 @@
 //! edges) and their axes. Results are keyed by the faces' stable names, so
 //! [`merge`] keeps IDs and names when the model is rebuilt.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use of_geom::{CurveKind, DVec3, FaceInfo, Kind, Shape, SurfaceKind};
 
 use super::model::{HoleForm, PatternKind, Pmi, PmiFeature, PmiFeatureKind, Recognition};
-use crate::{Ref, State};
+use crate::{FaceLookup, Ref, State};
 
 /// A feature found in the geometry, by face index.
 #[derive(Debug, Clone, PartialEq)]
@@ -917,15 +917,21 @@ pub fn merge(pmi: &mut Pmi, state: &State, found: &[Found]) -> Vec<u32> {
         .flat_map(|a| a.kind.features())
         .collect();
     let old: Vec<PmiFeature> = pmi.features.iter().filter(|f| !f.manual).cloned().collect();
+    // The old features by faces, and the last number each base name has used.
+    let mut by_faces: HashMap<BTreeSet<String>, Vec<&PmiFeature>> = HashMap::new();
+    for o in &old {
+        by_faces.entry(key(&o.faces)).or_default().push(o);
+    }
+    let mut numbers: HashMap<&'static str, u32> = HashMap::new();
     let mut matched = BTreeSet::new();
     for f in found {
         let faces = names(&f.faces);
-        let k = key(&faces);
-        let same = old.iter().find(|o| {
-            !matched.contains(&o.id)
-                && std::mem::discriminant(&o.kind) == std::mem::discriminant(&f.kind)
-                && o.pattern == f.pattern
-                && key(&o.faces) == k
+        let same = by_faces.get(&key(&faces)).and_then(|same| {
+            same.iter().find(|o| {
+                !matched.contains(&o.id)
+                    && std::mem::discriminant(&o.kind) == std::mem::discriminant(&f.kind)
+                    && o.pattern == f.pattern
+            })
         });
         let (id, name) = match same {
             Some(o) => {
@@ -934,14 +940,17 @@ pub fn merge(pmi: &mut Pmi, state: &State, found: &[Found]) -> Vec<u32> {
             }
             None => {
                 let id = pmi.take_id();
-                let mut probe = Pmi {
-                    features: kept.clone(),
-                    ..Default::default()
-                };
-                probe.features.extend(old.iter().cloned());
+                let base = f.kind.base_name();
                 let name = match &f.pattern {
-                    Some(_) => format!("{} Pattern{}", f.kind.base_name(), id),
-                    None => probe.next_name(&f.kind),
+                    Some(_) => format!("{base} Pattern{id}"),
+                    None => {
+                        // `pmi` still holds every feature from before.
+                        let n = numbers
+                            .entry(base)
+                            .or_insert_with(|| pmi.last_number(&f.kind));
+                        *n += 1;
+                        format!("{base}{n}")
+                    }
                 };
                 new_ids.push(id);
                 (id, name)
@@ -965,9 +974,9 @@ pub fn merge(pmi: &mut Pmi, state: &State, found: &[Found]) -> Vec<u32> {
     }
     // Features annotations still use stay, so their annotations can show
     // as dangling rather than vanish.
-    for o in old {
+    for o in &old {
         if !matched.contains(&o.id) && referenced.contains(&o.id) {
-            kept.push(o);
+            kept.push(o.clone());
         }
     }
     pmi.features = kept;
@@ -976,13 +985,6 @@ pub fn merge(pmi: &mut Pmi, state: &State, found: &[Found]) -> Vec<u32> {
 
 /// Face indices of a feature's faces in the model as it is now; `None`
 /// when any of them is gone.
-pub fn resolve_faces(state: &State, feature: &PmiFeature) -> Option<Vec<u32>> {
-    feature
-        .faces
-        .iter()
-        .map(|r| match crate::resolve(state, r) {
-            Ok(crate::Resolved::Face { index, .. }) => Some(index),
-            _ => None,
-        })
-        .collect()
+pub fn resolve_faces(lookup: &mut FaceLookup, feature: &PmiFeature) -> Option<Vec<u32>> {
+    feature.faces.iter().map(|r| lookup.index(r)).collect()
 }
