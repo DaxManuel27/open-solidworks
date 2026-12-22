@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import * as THREE from 'three'
-import type { ModelDisplayStyle } from '../../../shared/tools.gen'
 import { call } from '../core'
 import type {
   AsmScene,
@@ -211,7 +210,7 @@ export function Viewport() {
 
   // The document's display style, when it opens and when an edit or undo changes it.
   const display = useStore(documentDisplay)
-  const storedStyle = (display as { style?: ModelDisplayStyle | null } | undefined)?.style
+  const storedStyle = display?.style
   useEffect(() => showStyle(storedStyle ?? DEFAULT_STYLE), [storedStyle, generation])
 
   const style = useViewStyle((s) => s.style)

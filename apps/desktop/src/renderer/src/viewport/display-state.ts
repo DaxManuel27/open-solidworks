@@ -1,6 +1,6 @@
 /**
  * How the view shows the model: its display style, and the types of entity
- * it hides. Everything but the style lives in the document.
+ * it hides. Both are stored in the document.
  */
 import { create } from 'zustand'
 import type { HiddenTypesPatch, ModelDisplayStyle } from '../../../shared/tools.gen'
@@ -31,20 +31,11 @@ export function documentDisplay(s: State): DisplaySettings | undefined {
 
 export const showStyle = (style: ModelDisplayStyle) => useViewStyle.setState({ style })
 
-/** Change the view's display style, and the document's where it keeps one. */
+/** Change the view's display style, stored with the document. */
 export function chooseStyle(style: ModelDisplayStyle): void {
   showStyle(style)
   const s = useStore.getState()
-  if (storesStyle(documentDisplay(s))) void s.editDisplay('display.options.set', { style })
-}
-
-/**
- * Whether the core keeps the view's style with the document. The one switch
- * for it: a core that does sends `display.style` in every snapshot (null
- * until it is set). Once every core does, this is always true.
- */
-function storesStyle(display: DisplaySettings | undefined): boolean {
-  return !!display && 'style' in display
+  if (documentDisplay(s)) void s.editDisplay('display.options.set', { style })
 }
 
 export type EntityType = Exclude<keyof HiddenTypesPatch, 'all'>

@@ -746,6 +746,31 @@ async function displayStyles(context) {
   await js(`document.querySelector('.views-strip-close').click()`)
   await store(`(window.__openforgeStore.setState({ activeView3d: null }), true)`)
   await style('Shaded with Edges')
+
+  // The view's style is stored in the document: undo, redo, save and reopen keep it.
+  const viewStyle = async (want, what) => {
+    await wait(() => store(`s.snapshot.display.style === ${JSON.stringify(want)}`), what)
+    assert.equal((await call('display.get')).display.style, want, what)
+    await pose()
+    assert.equal(await nav('e.style'), want ?? 'shaded_with_edges', `${what}: the view follows`)
+  }
+  await viewStyle('shaded_with_edges', 'the style is stored')
+  await style('Hidden Lines Removed')
+  await viewStyle('hidden_lines_removed', 'another style is stored')
+  await store(`s.undo().then(() => true)`)
+  await viewStyle('shaded_with_edges', 'undo brings the earlier style back')
+  await store(`s.redo().then(() => true)`)
+  await viewStyle('hidden_lines_removed', 'redo brings the style back')
+  assert.equal(await nav('e.body.mesh.geometry.uuid'), mesh, 'undo and redo keep the mesh')
+  const styled = join(temp, 'visuals-view-style.ofp')
+  await call('doc.save', { path: styled })
+  await store(`s.newDoc().then(() => true)`)
+  await viewStyle(null, 'a new document has no style of its own')
+  await store(`s.run('doc.open', { path: ${JSON.stringify(styled)} }).then(() => true)`)
+  await viewStyle('hidden_lines_removed', 'the style is reopened')
+  none(await inked(...hiddenEdge), 'reopened: a hidden edge')
+  await style('Shaded with Edges')
+  await viewStyle('shaded_with_edges', 'back to the default')
   await noErrors('display styles')
 
   // Types of entity.
@@ -885,6 +910,14 @@ async function displayStyles(context) {
   await style('Wireframe')
   all(await inked(...hiddenEdge), 'the first component follows the view')
   broken(await inked(...hiddenEdge.map(moved)), 'the second keeps its own')
+  await wait(
+    () => store(`s.assembly.display.style === 'wireframe'`),
+    "the assembly's style is stored",
+  )
+  await store(`s.undo().then(() => true)`)
+  await wait(() => nav(`e.style === 'shaded_with_edges'`), "undo in an assembly's view")
+  assert.equal(await store('s.assembly.display.style'), null, 'as before it was set')
+  assert.equal(await store('s.asmScene.instances.length'), 2, 'the components stay drawn')
   await noErrors('component styles')
   await store(`s.newDoc().then(() => true)`)
   await pose()

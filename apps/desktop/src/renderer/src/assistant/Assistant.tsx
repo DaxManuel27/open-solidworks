@@ -69,7 +69,8 @@ export function Assistant() {
         if (current?.generation === snap.generation && snap.revision >= current.revision) {
           useStore.setState({
             snapshot: snap,
-            scene: snap.scene ?? null,
+            // A change to the display alone sends no scene: the drawn one stays.
+            ...(snap.scene ? { scene: snap.scene } : {}),
             selection: [],
             highlights: [],
             treeSelection: null,
