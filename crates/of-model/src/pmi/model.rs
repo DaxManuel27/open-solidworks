@@ -65,14 +65,16 @@ impl Pmi {
 
     /// A default name for a new feature of `kind`, such as `Hole3`.
     pub fn next_name(&self, kind: &PmiFeatureKind) -> String {
-        let base = kind.base_name();
-        let n = self
-            .features
+        format!("{}{}", kind.base_name(), self.last_number(kind) + 1)
+    }
+
+    /// The highest number a default name for `kind` has used, or 0.
+    pub(super) fn last_number(&self, kind: &PmiFeatureKind) -> u32 {
+        self.features
             .iter()
-            .filter_map(|f| f.name.strip_prefix(base)?.parse::<u32>().ok())
+            .filter_map(|f| f.name.strip_prefix(kind.base_name())?.parse().ok())
             .max()
-            .unwrap_or(0);
-        format!("{base}{}", n + 1)
+            .unwrap_or(0)
     }
 
     /// Every annotation view: the standard ones, then the custom ones.

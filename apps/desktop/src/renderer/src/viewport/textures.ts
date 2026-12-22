@@ -96,6 +96,7 @@ export class TextureStore {
       entry.texture.dispose()
       entry.texture.image = bitmap
       entry.texture.needsUpdate = true
+      entry.texture.userData.loaded = true
       entry.pixels = bitmap.width * bitmap.height
       this.onLoad()
     } catch (e) {

@@ -89,10 +89,27 @@ pub fn load(path: &std::path::Path) -> Result<Document, String> {
 }
 
 /// A path in the temporary folder that nothing else uses, for passing a file
-/// to the kernel. Two parts building at once must not share one.
-pub fn scratch(extension: &str) -> std::path::PathBuf {
+/// to the kernel. The file goes when this does.
+pub struct Scratch(std::path::PathBuf);
+
+impl std::ops::Deref for Scratch {
+    type Target = std::path::Path;
+    fn deref(&self) -> &std::path::Path {
+        &self.0
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+/// A new [`Scratch`] path. Two parts building at once must not share one.
+pub fn scratch(extension: &str) -> Scratch {
     use std::sync::atomic::{AtomicU64, Ordering};
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let n = NEXT.fetch_add(1, Ordering::Relaxed);
-    std::env::temp_dir().join(format!("openforge-{}-{n}.{extension}", std::process::id()))
+    let name = format!("openforge-{}-{n}.{extension}", std::process::id());
+    Scratch(std::env::temp_dir().join(name))
 }

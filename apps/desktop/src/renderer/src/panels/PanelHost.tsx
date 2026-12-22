@@ -76,6 +76,8 @@ import { AdvancedDressupPanel, BoundaryPanel, CurvePanel, SweepLoftPanel } from 
 import { ConfigurationsPanel } from './configurations'
 import { EquationsPanel } from './equations'
 import { BodiesPanel } from './bodies'
+import { AppearancePanel } from '../display/AppearancePanel'
+import { DecalPanel } from '../display/DecalPanel'
 import type { Panel } from '../store'
 import {
   ChamferPanel,
@@ -354,6 +356,10 @@ export function PanelHost({ panel }: { panel: Panel }) {
       return <Publish3dPdfPanel key={key} />
     case 'pdf_template':
       return <PdfTemplatePanel key={key} />
+    case 'appearance':
+      return <AppearancePanel key={key} />
+    case 'decal':
+      return <DecalPanel key={key} variant={panel.variant} />
     case 'undercut_analysis':
       return <UndercutPanel key={key} />
     case 'deviation_analysis':

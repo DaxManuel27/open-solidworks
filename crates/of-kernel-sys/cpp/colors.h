@@ -29,8 +29,9 @@ void paint(const Handle(TDocStd_Document) & doc, const TDF_Label &part, const To
 const XCAFPrs_Style *surface_style(const XCAFPrs_IndexedDataMapOfShapeStyle &styles, const TopoDS_Shape &shape);
 
 // Per-face colours of `shape`: each face shows the style nearest to it, from
-// itself up through its shell, solid and compounds to `inherited`.
+// itself up through its shell, solid and compounds to `inherited`. `over`, if
+// any, replaces every style but the faces' own.
 rust::Vec<double> face_colors(const XCAFPrs_IndexedDataMapOfShapeStyle &styles, const TopoDS_Shape &shape,
-                              const XCAFPrs_Style *inherited);
+                              const XCAFPrs_Style *inherited, const XCAFPrs_Style *over = nullptr);
 
 } // namespace ofk

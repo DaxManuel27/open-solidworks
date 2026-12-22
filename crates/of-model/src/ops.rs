@@ -2333,13 +2333,13 @@ fn import(fid: FeatureId, i: &Import, state: &mut State) -> RResult<()> {
         _ => "igs",
     };
     let path = crate::file::scratch(ext);
-    std::fs::write(&path, bytes).map_err(geo)?;
+    std::fs::write(&*path, bytes).map_err(geo)?;
     let p = path.to_string_lossy().to_string();
     let shape = match i.format {
         ImportFormat::Step => Shape::read_step(&p),
         _ => Shape::read_iges(&p),
     };
-    let _ = std::fs::remove_file(&path);
+    drop(path);
     let shape = shape.map_err(geo)?;
     // Faces are named by their position in the file, qualified by the file's
     // content: replacing the data with a different file reports missing

@@ -123,8 +123,16 @@ pub struct StepInstance {
     pub instance_colors: Option<Vec<FaceColor>>,
 }
 
-/// Read a STEP file with its product structure, depth first.
-pub fn read_step_assembly(path: &str) -> Result<Vec<StepInstance>> {
+/// A STEP file's product structure.
+pub struct StepStructure {
+    /// Depth first.
+    pub instances: Vec<StepInstance>,
+    /// Why the file's colours were left out, if they couldn't be read.
+    pub color_error: Option<String>,
+}
+
+/// Read a STEP file with its product structure.
+pub fn read_step_assembly(path: &str) -> Result<StepStructure> {
     let r = ffi::step_read(path)?;
     let mut out = Vec::new();
     for i in 0..ffi::step_read_count(&r) {
@@ -144,7 +152,11 @@ pub fn read_step_assembly(path: &str) -> Result<Vec<StepInstance>> {
             },
         });
     }
-    Ok(out)
+    let error = ffi::step_read_color_error(&r);
+    Ok(StepStructure {
+        instances: out,
+        color_error: (!error.is_empty()).then_some(error),
+    })
 }
 
 /// A PMI item, saved view and file in STEP AP242; see [`ffi::StepPmi`].

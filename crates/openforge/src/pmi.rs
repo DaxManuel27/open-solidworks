@@ -2,13 +2,15 @@
 //! delete 3D annotations and annotation views, and read PMI laid out for
 //! display. Annotations never rebuild the model.
 
-use of_model::Ref;
+use std::collections::HashMap;
+
 use of_model::pmi::evaluate::evaluate;
 use of_model::pmi::recognize;
 use of_model::pmi::{
     Annotation3d, AnnotationKind3d, AnnotationView, PmiFeature, PmiFeatureKind, PmiSettings,
     Recognition,
 };
+use of_model::{FaceLookup, Ref};
 use of_protocol::{ErrorCode, RpcError};
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -148,11 +150,12 @@ impl Session {
         let pmi = &model.doc.pmi;
         let s = evaluate(pmi, model.state(), model.doc.units);
         let status = of_model::pmi::scheme::status(pmi, model.state());
+        let states: HashMap<u32, _> = s.features.iter().map(|x| (x.id, x)).collect();
         json!({
             "status": status,
             "settings": pmi.settings,
             "features": pmi.features.iter().map(|f| {
-                let st = s.features.iter().find(|x| x.id == f.id);
+                let st = states.get(&f.id);
                 json!({
                     "id": f.id, "name": f.name, "feature": f,
                     "faces": st.map(|x| x.faces.clone()).unwrap_or_default(),
@@ -310,9 +313,8 @@ impl Session {
                     manual: true,
                 });
                 self.model_mut().rebuild();
-                if recognize::resolve_faces(self.model().state(), pmi.feature(id).unwrap())
-                    .is_none()
-                {
+                let mut lookup = FaceLookup::new(self.model().state());
+                if recognize::resolve_faces(&mut lookup, pmi.feature(id).unwrap()).is_none() {
                     return Err(RpcError::coded(
                         ErrorCode::UnknownRef,
                         "a face of the feature doesn't exist",

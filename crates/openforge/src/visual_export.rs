@@ -23,9 +23,11 @@ use of_protocol::{ErrorCode, RpcError};
 use serde::Serialize;
 use serde_json::{Value, json};
 
-/// Height of a stored bump map's white over its black, as a fraction of the
-/// tile. Built-in textures know their own.
-const RELIEF: f64 = 0.01;
+use crate::views;
+
+/// Height of a bump map's white over its black at a `bump_scale` of 1, as a
+/// fraction of the tile. The viewport has the same number.
+const RELIEF: f64 = 0.03;
 
 fn fail(e: impl std::fmt::Display) -> RpcError {
     let e = e.to_string();
@@ -50,6 +52,8 @@ struct Skipped {
 struct Takes {
     textures: bool,
     cameras: bool,
+    /// Clear parts of a decal come from an image of their own.
+    alpha_images: bool,
 }
 
 /// A scene ready to write.
@@ -95,6 +99,8 @@ struct Builder {
     decals: usize,
     /// Images already in the scene, or why they can't be.
     images: Vec<(TextureRef, Use, Result<usize, String>)>,
+    /// The alpha of images of `scene.images` as images there, if they have any.
+    alphas: HashMap<usize, Option<usize>>,
     /// Table of appearances behind `scene.materials`; decals have none.
     materials: Vec<(Appearance, bool, usize)>,
 }
@@ -174,11 +180,13 @@ impl Builder {
             takes: Takes {
                 textures: !matches!(format, ExportFormat::ThreeMf { .. }),
                 cameras: matches!(format, ExportFormat::Gltf { .. } | ExportFormat::Glb { .. }),
+                alpha_images: matches!(format, ExportFormat::Obj { .. }),
             },
             tolerance,
             skipped: Vec::new(),
             decals: 0,
             images: Vec::new(),
+            alphas: HashMap::new(),
             materials: Vec::new(),
         })
     }
@@ -203,6 +211,29 @@ impl Builder {
             self.scene.images.len() - 1
         });
         self.images.push((t.clone(), how, made.clone()));
+        made
+    }
+
+    /// An image in the scene holding the alpha of image `i` as greys, unless
+    /// that is opaque.
+    fn alpha(&mut self, i: usize) -> Option<usize> {
+        if let Some(a) = self.alphas.get(&i) {
+            return *a;
+        }
+        let own = &self.scene.images[i];
+        let made = image::decode(&own.data).ok().and_then(|d| match d.pixels {
+            Pixels::Rgb { alpha: Some(a), .. } if a.iter().any(|v| *v < 255) => Some(Image {
+                name: format!("{} alpha", own.name),
+                mime: "image/png",
+                data: of_model::png::encode(d.width, d.height, 1, &a).into(),
+            }),
+            _ => None,
+        });
+        let made = made.map(|image| {
+            self.scene.images.push(image);
+            self.scene.images.len() - 1
+        });
+        self.alphas.insert(i, made);
         made
     }
 
@@ -262,6 +293,7 @@ impl Builder {
             emissive: a.emissive,
             emissive_strength: a.emissive_strength,
             texture,
+            alpha: None,
             normal,
             double_sided,
             decal: false,
@@ -274,6 +306,11 @@ impl Builder {
     fn decal_material(&mut self, d: &DecalLook, stored: Stored) -> Result<usize, String> {
         let d = &d.decal;
         let texture = self.image(&d.image, Use::Decal(d.mask.clone()), stored)?;
+        let alpha = if self.takes.alpha_images {
+            self.alpha(texture)
+        } else {
+            None
+        };
         let paint = Appearance::default();
         let m = Material {
             name: d.name.clone(),
@@ -288,6 +325,7 @@ impl Builder {
             emissive: [0.0; 3],
             emissive_strength: 1.0,
             texture: Some(texture),
+            alpha,
             normal: None,
             double_sided: false,
             decal: true,
@@ -417,6 +455,15 @@ impl Builder {
                             let lift = step * (k + 1) as f64;
                             let g = &mut groups[first_decal + w].1;
                             g.triangle(&b.corners, Some(b.uv), lift);
+                            if sheet {
+                                // It shows from behind as well.
+                                let ([a, b, c], [p, q, r]) = (b.corners, b.uv);
+                                let back = [a, c, b].map(|k| Corner {
+                                    normal: -k.normal,
+                                    ..k
+                                });
+                                g.triangle(&back, Some([p, r, q]), lift);
+                            }
                         }
                     }
                 }
@@ -424,11 +471,10 @@ impl Builder {
             for (w, g) in groups[first_decal..].iter().enumerate() {
                 wanted[w].3 += g.1.out.triangles.len();
             }
-            let label = doc
-                .body_display
-                .get(&body.id)
-                .and_then(|d| d.name.clone())
-                .unwrap_or_else(|| format!("Body{}", n + 1));
+            let label = match n.checked_sub(state.bodies.len()) {
+                Some(n) => views::surface_name(doc, state, n),
+                None => views::body_name(doc, state, n),
+            };
             out.extend(self.mesh(label, groups, sheet));
         }
         for (i, m) in state.meshes.iter().enumerate() {
@@ -456,7 +502,11 @@ impl Builder {
                 out: p,
                 ..Default::default()
             };
-            out.extend(self.mesh(format!("Mesh{}", i + 1), vec![(material, group)], false));
+            out.extend(self.mesh(
+                views::mesh_name(doc, state, i),
+                vec![(material, group)],
+                false,
+            ));
         }
         for (d, _, _, triangles) in wanted {
             if triangles == 0 {
@@ -626,8 +676,8 @@ fn file(t: &TextureRef, map: TextureMap, stored: Stored) -> Result<(String, Arc<
 /// An image as it goes into the file.
 fn pixels(t: &TextureRef, how: &Use, stored: Stored) -> Result<Image, String> {
     let map = match how {
-        // Built-in textures come with the normals of their heights.
-        Use::Normal | Use::Bump => TextureMap::Normal,
+        Use::Normal => TextureMap::Normal,
+        Use::Bump => TextureMap::Bump,
         _ => TextureMap::Color,
     };
     let (mut name, data) = file(t, map, stored)?;
@@ -640,10 +690,10 @@ fn pixels(t: &TextureRef, how: &Use, stored: Stored) -> Result<Image, String> {
     let (width, height) = (decoded.width, decoded.height);
     let jpeg = matches!(decoded.pixels, Pixels::Jpeg { .. });
     match (how, decoded.pixels) {
-        (Use::Bump, Pixels::Jpeg { .. }) if t.stored().is_some() => {
+        (Use::Bump, Pixels::Jpeg { .. }) => {
             Err("its bump map is a JPEG image, which can't be turned into normals; use PNG".into())
         }
-        (Use::Bump, Pixels::Rgb { rgb, .. }) if t.stored().is_some() => {
+        (Use::Bump, Pixels::Rgb { rgb, .. }) => {
             let heights: Vec<f64> = rgb
                 .chunks_exact(3)
                 .map(|p| p.iter().map(|v| f64::from(*v)).sum::<f64>() / 765.0)
@@ -657,25 +707,24 @@ fn pixels(t: &TextureRef, how: &Use, stored: Stored) -> Result<Image, String> {
         (Use::Decal(DecalMask::Color { .. }), Pixels::Jpeg { .. }) => {
             Err("its image is a JPEG, which can't be given a colour mask; use PNG".into())
         }
-        (Use::Decal(DecalMask::Color { color, tolerance }), Pixels::Rgb { rgb, alpha }) => {
+        (Use::Decal(DecalMask::Color { color, tolerance }), Pixels::Rgb { rgb, .. }) => {
             let rgba: Vec<u8> = rgb
                 .chunks_exact(3)
-                .enumerate()
-                .flat_map(|(i, p)| {
+                .flat_map(|p| {
                     // As a fraction of the way from black to white.
                     let d: f64 = (0..3)
                         .map(|k| (f64::from(p[k]) / 255.0 - color[k]).powi(2))
                         .sum();
                     let clear = (d / 3.0).sqrt() <= *tolerance + 1e-9;
-                    let a = alpha.as_ref().map_or(255, |a| a[i]);
-                    [p[0], p[1], p[2], if clear { 0 } else { a }]
+                    // The image's own alpha doesn't count.
+                    [p[0], p[1], p[2], if clear { 0 } else { 255 }]
                 })
                 .collect();
             name.push_str(" masked");
             Ok(png(name, of_model::png::encode(width, height, 4, &rgba)))
         }
         (
-            Use::Decal(DecalMask::None),
+            Use::Color | Use::Decal(DecalMask::None),
             Pixels::Rgb {
                 rgb,
                 alpha: Some(_),
@@ -685,7 +734,7 @@ fn pixels(t: &TextureRef, how: &Use, stored: Stored) -> Result<Image, String> {
             Ok(png(name, of_model::png::encode(width, height, 3, &rgb)))
         }
         _ => {
-            if *how == Use::Normal || *how == Use::Bump {
+            if *how == Use::Normal {
                 name.push_str(" normals");
             }
             Ok(Image {

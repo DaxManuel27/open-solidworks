@@ -17,6 +17,7 @@ import type {
 import { decodeF32, decodeU32 } from '../protocol'
 import { AppearanceMaterial } from './appearance-material'
 import { withCartoon } from './cartoon'
+import { OverlayMaterials } from './overlay-materials'
 import { DecalSet, LookMaterials, faceTable, tableSlot } from './looks'
 import { Stage } from './stage'
 import { asSurface } from './surface-effects'
@@ -77,6 +78,9 @@ const SLOT = {
   look: 8,
 }
 
+/** Faces that are not drawn, but still there to pick. */
+const UNSHADED = new THREE.MeshBasicMaterial({ visible: false, side: THREE.DoubleSide })
+
 /** Lines and hiding faces of a body, in its display styles. */
 interface Passes {
   geometry: PassGeometry
@@ -109,7 +113,6 @@ interface BodyMesh {
   vertices: Float32Array
   faceCount: number
   materials: THREE.Material[]
-  decals: DecalSet | null
 }
 
 function hiddenTopology(scene: Scene): Record<Kind, Set<number>> {
@@ -209,12 +212,15 @@ export class Engine {
   private display: DisplaySettings | undefined
   /** Shared by everything drawn in lines. */
   readonly lineMaterials = new LineMaterials()
+  /** Of highlights, previews and analysis colours. */
+  readonly overlayMaterials = new OverlayMaterials()
   /** Images of appearances and decals. */
   readonly textures: TextureStore
   /** How the part looks, and the materials that show it. */
   private look: PartLook | undefined
   private readonly looks: LookMaterials
   private faceLooks: Uint32Array = new Uint32Array()
+  private readonly decals: DecalSet
   private decalGroup = new THREE.Group()
   /** Background, lights, floor and effects. */
   readonly stage: Stage
@@ -235,8 +241,6 @@ export class Engine {
     selected: null,
     hidden: false,
   }
-  /** Extra face materials by colour, for analysis overlays. */
-  private analysisMaterials = new Map<number, number>()
   readonly overlayGroup = new THREE.Group()
   private highlightGroup = new THREE.Group()
   private stdPlaneMeshes: { mesh: THREE.Mesh; ref: Ref }[] = []
@@ -258,6 +262,7 @@ export class Engine {
       () => this.requestRender(),
     )
     this.looks = new LookMaterials(this.textures)
+    this.decals = new DecalSet(this.textures)
     // Most light comes from the surroundings; the headlight shapes what faces the viewer.
     const key = new THREE.DirectionalLight(0xffffff, 1.1)
     key.position.set(0.4, 0.7, 1)
@@ -319,8 +324,10 @@ export class Engine {
   dispose(): void {
     this.darkTheme.removeEventListener('change', this.themeChanged)
     this.lineMaterials.dispose()
+    this.overlayMaterials.dispose()
     this.annotations.dispose()
     this.looks.free()
+    this.decals.free()
     this.textures.dispose()
     this.stage.dispose()
     cancelAnimationFrame(this.frame)
@@ -418,6 +425,7 @@ export class Engine {
 
   setScene(scene: Scene | null): void {
     this.clearBody()
+    if (!scene?.body) this.decals.free()
     this.bodies = scene?.bodies ?? []
     this.readLook(scene?.look)
     this.disposeThreadLines(this.datumGroup)
@@ -540,12 +548,10 @@ export class Engine {
 
   private dressBody(b: BodyMesh): void {
     // Analysis colours come after the table, and are added again as they are needed.
-    this.analysisMaterials.clear()
     b.materials.splice(SLOT.look, Infinity, ...this.looks.table)
-    b.decals ??= new DecalSet(this.textures, b.mesh.geometry, b.faceRanges)
-    if (b.decals.set(this.look?.decals ?? [])) {
+    if (this.decals.set(this.look?.decals ?? [], b.mesh.geometry, b.faceRanges)) {
       this.decalGroup.clear()
-      this.decalGroup.add(...b.decals.objects())
+      this.decalGroup.add(...this.decals.objects())
     }
   }
 
@@ -735,7 +741,6 @@ export class Engine {
     disposeUploaded(this.bodyGroup)
     this.bodyGroup.clear()
     this.decalGroup.clear()
-    this.body?.decals?.free()
     this.body = null
   }
 
@@ -752,30 +757,12 @@ export class Engine {
     geom.setAttribute('uv', new THREE.BufferAttribute(decodeF32(p.uvs), 2))
     geom.setIndex(new THREE.BufferAttribute(decodeU32(p.indices), 1))
     const faceRanges = decodeU32(p.face_ranges)
-    const mat = (c: number) =>
-      withCartoon(
-        new THREE.MeshStandardMaterial({
-          color: c,
-          metalness: 0.05,
-          roughness: 0.6,
-          polygonOffset: true,
-          polygonOffsetFactor: 1,
-          polygonOffsetUnits: 1,
-          side: THREE.DoubleSide,
-        }),
-      )
     const highlights = [COLORS.hover, COLORS.selected, COLORS.aux]
-    const glass = (c: number) => {
-      const m = mat(c)
-      Object.assign(m, { transparent: true, opacity: 0.35, depthWrite: false })
-      return m
-    }
-    const previewed = () => Object.assign(mat(COLORS.preview), { transparent: true, opacity: 0.75 })
     const materials = [
-      preview ? previewed() : this.looks.base,
-      ...highlights.map(mat),
-      new THREE.MeshBasicMaterial({ visible: false, side: THREE.DoubleSide }),
-      ...highlights.map(glass),
+      preview ? this.overlayMaterials.face(COLORS.preview, 0.75) : this.looks.base,
+      ...highlights.map((c) => this.overlayMaterials.face(c)),
+      UNSHADED,
+      ...highlights.map((c) => this.overlayMaterials.face(c, 0.35, true)),
     ]
     for (const r of faceRuns(faceRanges, (f) => (hidden.face.has(f) ? null : SLOT.base)))
       geom.addGroup(r.start, r.count, r.slot)
@@ -798,7 +785,6 @@ export class Engine {
       vertices,
       faceCount: p.face_count,
       materials,
-      decals: null,
     }
     if (preview) {
       const lines = passGeometry(passMesh(body), body.styles, 'visible', () => 'preview')
@@ -966,7 +952,7 @@ export class Engine {
       const own = b.styles.face[f]
       return !!own && isLineStyle(own)
     }
-    b.decals?.show((f) => {
+    this.decals.show((f) => {
       if (b.hidden.face.has(f) || lines(f) || style[f]! > SLOT.aux) return null
       return highlit(f) || this.previewShown ? 'faint' : 'full'
     })
@@ -1002,8 +988,6 @@ export class Engine {
     for (const a of this.highlights.aux) add(a as Pick, 0, 0)
     for (const s of this.highlights.selected) add(s, 1, 0)
     if (this.highlights.hover) add(this.highlights.hover, 2, 1)
-    const w = this.container.clientWidth
-    const h = this.container.clientHeight
     for (const [color, ids] of edgeSets) {
       if (!ids.length) continue
       const pos: number[] = []
@@ -1013,9 +997,7 @@ export class Engine {
         }
       }
       const lg = new LineSegmentsGeometry().setPositions(pos)
-      const lm = new LineMaterial({ color, linewidth: 3, depthTest: false })
-      lm.resolution.set(w, h)
-      const line = new LineSegments2(lg, lm)
+      const line = new LineSegments2(lg, this.overlayMaterials.line(color))
       line.renderOrder = 10
       this.highlightGroup.add(line)
     }
@@ -1025,10 +1007,7 @@ export class Engine {
         (i) => new THREE.Vector3(b.vertices[3 * i], b.vertices[3 * i + 1], b.vertices[3 * i + 2]),
       )
       const pg = new THREE.BufferGeometry().setFromPoints(pts)
-      const pm = new THREE.Points(
-        pg,
-        new THREE.PointsMaterial({ color, size: 9, sizeAttenuation: false, depthTest: false }),
-      )
+      const pm = new THREE.Points(pg, this.overlayMaterials.point(color))
       pm.renderOrder = 11
       this.highlightGroup.add(pm)
     }
@@ -1274,22 +1253,9 @@ export class Engine {
   // ---- Phase 6: meshes, analysis, painting and handles ----
 
   private analysisMaterial(b: BodyMesh, color: number): number {
-    const known = this.analysisMaterials.get(color)
-    if (known !== undefined && b.materials[known]) return known
-    const m = new THREE.MeshStandardMaterial({
-      color,
-      metalness: 0.05,
-      roughness: 0.6,
-      polygonOffset: true,
-      polygonOffsetFactor: 1,
-      polygonOffsetUnits: 1,
-      side: THREE.DoubleSide,
-    })
-    b.materials.push(m)
-    b.mesh.material = b.materials
-    const index = b.materials.length - 1
-    this.analysisMaterials.set(color, index)
-    return index
+    const m = this.overlayMaterials.face(color)
+    const known = b.materials.indexOf(m, SLOT.look)
+    return known < 0 ? b.materials.push(m) - 1 : known
   }
 
   /** Draw a field or zebra mesh in place of the body, reusing it when only
@@ -1338,13 +1304,7 @@ export class Engine {
       const geom = m.mesh.geometry
       const colors = a?.mesh?.body === m.id ? a.mesh.colors : null
       if (colors) {
-        const c = new Float32Array(colors.length * 3)
-        colors.forEach((v, i) => {
-          c[3 * i] = ((v >> 16) & 255) / 255
-          c[3 * i + 1] = ((v >> 8) & 255) / 255
-          c[3 * i + 2] = (v & 255) / 255
-        })
-        geom.setAttribute('color', new THREE.BufferAttribute(c, 3))
+        geom.setAttribute('color', vertexColors(colors))
         m.plain.vertexColors = true
       } else if (!m.mesh.userData.fileColors) {
         geom.deleteAttribute('color')
@@ -1357,10 +1317,10 @@ export class Engine {
   }
 
   private setMeshes(meshes: MeshBodyView[]): void {
+    // Materials stay with their body.
+    const before = new Map(this.meshBodies.map((m) => [m.id, m]))
     for (const m of this.meshBodies) {
       m.mesh.geometry.dispose()
-      m.plain.dispose()
-      m.look?.free()
       if (m.passes) disposePasses(m.passes.geometry)
     }
     this.meshGroup.clear()
@@ -1373,24 +1333,26 @@ export class Engine {
       geom.setAttribute('position', new THREE.BufferAttribute(positions, 3))
       geom.setIndex(new THREE.BufferAttribute(indices, 1))
       geom.computeVertexNormals()
-      const material = new THREE.MeshStandardMaterial({
-        color: COLORS.mesh,
-        metalness: 0.02,
-        roughness: 0.7,
-        side: THREE.DoubleSide,
-        flatShading: true,
-      })
-      const mesh = asSurface(new THREE.Mesh(geom, withCartoon(material)))
+      const known = before.get(view.id)
+      before.delete(view.id)
+      const material =
+        known?.plain ??
+        withCartoon(
+          new THREE.MeshStandardMaterial({
+            color: COLORS.mesh,
+            metalness: 0.02,
+            roughness: 0.7,
+            side: THREE.DoubleSide,
+            flatShading: true,
+          }),
+        )
+      if (material.vertexColors !== !!view.colors) {
+        material.vertexColors = !!view.colors
+        material.needsUpdate = true
+      }
+      const mesh = asSurface(new THREE.Mesh(geom, material))
       if (view.colors) {
-        const raw = decodeU32(view.colors)
-        const c = new Float32Array(raw.length * 3)
-        raw.forEach((v, i) => {
-          c[3 * i] = ((v >> 16) & 255) / 255
-          c[3 * i + 1] = ((v >> 8) & 255) / 255
-          c[3 * i + 2] = (v & 255) / 255
-        })
-        geom.setAttribute('color', new THREE.BufferAttribute(c, 3))
-        material.vertexColors = true
+        geom.setAttribute('color', vertexColors(decodeU32(view.colors)))
         mesh.userData.fileColors = true
       }
       mesh.userData.meshBody = view.id
@@ -1399,7 +1361,7 @@ export class Engine {
         id: view.id,
         mesh,
         plain: material,
-        look: null,
+        look: known?.look ?? null,
         passes: null,
         positions,
         indices,
@@ -1407,6 +1369,10 @@ export class Engine {
       this.meshBodies.push(body)
       this.styleMeshBody(body)
       this.dressMeshBody(body)
+    }
+    for (const m of before.values()) {
+      m.plain.dispose()
+      m.look?.free()
     }
     if (this.analysis) this.setAnalysis(this.analysis)
   }
@@ -1690,6 +1656,14 @@ export class Engine {
   }
 }
 
+/** Colours as 0xRRGGBB, in the linear values three.js takes from vertices. */
+function vertexColors(colors: ArrayLike<number>): THREE.BufferAttribute {
+  const out = new Float32Array(colors.length * 3)
+  const color = new THREE.Color()
+  for (let i = 0; i < colors.length; i++) color.setHex(colors[i]!).toArray(out, 3 * i)
+  return new THREE.BufferAttribute(out, 3)
+}
+
 /** Chain lines along axes, a little longer than the faces they belong to. */
 export function axisLines(axes: [Vec3, Vec3][], size: number): THREE.LineSegments {
   const points = axes.flatMap(([a, b]) => {
@@ -1714,12 +1688,10 @@ export function axisLines(axes: [Vec3, Vec3][], size: number): THREE.LineSegment
   return lines
 }
 
-/** Free what `uploadBody` made; passes share materials, bodies have their own. */
+/** Free the geometry `uploadBody` made; its materials are kept for the next. */
 function disposeUploaded(group: THREE.Group): void {
   group.traverse((o) => {
-    const { geometry, material } = o as Partial<THREE.Mesh>
-    geometry?.dispose()
-    if (Array.isArray(material)) for (const m of material) m.dispose()
+    ;(o as Partial<THREE.Mesh>).geometry?.dispose()
   })
 }
 
