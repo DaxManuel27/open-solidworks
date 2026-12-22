@@ -74,6 +74,7 @@ import { AdvancedDressupPanel, BoundaryPanel, CurvePanel, SweepLoftPanel } from 
 import { ConfigurationsPanel } from './configurations'
 import { EquationsPanel } from './equations'
 import { BodiesPanel } from './bodies'
+import { RecordPanel, RenderPanel, SolarPanel } from './render'
 import type { Panel } from '../store'
 import {
   ChamferPanel,
@@ -350,6 +351,12 @@ export function PanelHost({ panel }: { panel: Panel }) {
       return <AnnotationViewPanel key={key} />
     case 'publish_3d_pdf':
       return <Publish3dPdfPanel key={key} />
+    case 'render':
+      return <RenderPanel key={key} />
+    case 'record_video':
+      return <RecordPanel key={key} />
+    case 'solar_access':
+      return <SolarPanel key={key} />
     case 'pdf_template':
       return <PdfTemplatePanel key={key} />
     case 'undercut_analysis':

@@ -205,6 +205,10 @@ const paths = {
   compareBodies: 'M3 5h8v8H3z M13 11h8v8h-8z M11 9h4v2 M9 15h4',
   saveBodies: 'M4 3h12l3 3v15H4z M7 3v5h8V3 M8 14h8v7H8z',
   mirrorPart: 'M12 2v20 M3 7h6v10H3z M15 7h6v10h-6z M7 12h2 M15 12h2',
+  render: 'M4 5h16v12H4z M8 21h8 M12 17v4 M7 14l4-5 3 3 2-2 2 4',
+  recordVideo: 'M3 6h12v12H3z M15 10l6-3v10l-6-3z',
+  solarAccess:
+    'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z M12 2v3 M12 19v3 M2 12h3 M19 12h3 M5 5l2 2 M17 17l2 2 M19 5l-2 2 M7 17l-2 2',
   instant3d: 'M4 20V10h10v10z M9 10V3 M7 5l2-2 2 2',
 } as const
 

@@ -13,6 +13,7 @@ import { HeadsUpToolbar } from './toolbars/HeadsUpToolbar'
 import { FeatureTree } from './FeatureTree'
 import { PmiTree } from './PmiTree'
 import { PanelHost } from './panels/PanelHost'
+import { RecordingBadge } from './panels/render'
 import { SketchPanel } from './panels/sketch'
 import { type ViewName, useStore } from './store'
 import { Viewport } from './viewport/Viewport'
@@ -255,6 +256,7 @@ export function App() {
           <span title="Units (Tools ▸ Units)">{unitLabel}</span>
         )}
       </footer>
+      <RecordingBadge />
       <div className="toasts">
         {toasts.map((t) => (
           <div

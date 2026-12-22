@@ -245,6 +245,8 @@ export class Engine {
   private previewShown = false
   /** Called after the camera moves, for HTML overlays. */
   onCamera: () => void = () => {}
+  /** Called while the frame just drawn can still be copied from the canvas. */
+  onDrawn: (() => void) | null = null
 
   constructor(private readonly container: HTMLElement) {
     this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true })
@@ -382,6 +384,7 @@ export class Engine {
   private render(): void {
     if (this.viewCamera.tick(performance.now())) this.requestRender()
     this.draw()
+    this.onDrawn?.()
     this.onCamera()
   }
 

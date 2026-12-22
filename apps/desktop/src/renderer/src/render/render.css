@@ -1,0 +1,107 @@
+/* The render window, and what recording adds to the document's window. */
+.render-window {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.render-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+}
+
+.render-bar .spacer {
+  flex: 1;
+}
+
+.render-bar .check {
+  margin: 0;
+}
+
+.render-status {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.render-window progress {
+  display: block;
+  width: 100%;
+  height: 3px;
+  border: none;
+  background: var(--line);
+  accent-color: var(--accent);
+}
+
+.render-window progress::-webkit-progress-bar {
+  background: var(--line);
+}
+
+.render-window progress::-webkit-progress-value {
+  background: var(--accent);
+}
+
+.render-stage {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  place-items: center;
+  padding: 12px;
+}
+
+.render-stage > div {
+  display: contents;
+}
+
+/* Squares show where a picture is clear. */
+.render-stage canvas {
+  max-width: 100%;
+  max-height: 100%;
+  min-height: 0;
+  background: repeating-conic-gradient(#d4d4d4 0% 25%, #ffffff 0% 50%) 0 0 / 16px 16px;
+  box-shadow: 0 2px 12px rgb(0 0 0 / 30%);
+}
+
+.render-error {
+  color: var(--danger);
+}
+
+.recording-badge {
+  position: fixed;
+  left: 50%;
+  bottom: 40px;
+  transform: translateX(-50%);
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px 5px 12px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel-2);
+  box-shadow: 0 2px 8px rgb(0 0 0 / 20%);
+  font-variant-numeric: tabular-nums;
+}
+
+.recording-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--danger);
+}
+
+.solar-time {
+  display: flex;
+  justify-content: space-between;
+  font-variant-numeric: tabular-nums;
+}
+
+.solar-time strong {
+  font-weight: 600;
+}
