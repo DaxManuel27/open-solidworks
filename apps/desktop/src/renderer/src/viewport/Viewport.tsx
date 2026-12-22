@@ -160,7 +160,7 @@ export function Viewport() {
     const spatial = new SpatialSketcher(engine, () => engine.onCamera())
     spatialRef.current = spatial
     asmRef.current = new AssemblyView(engine)
-    const navTools = new NavTools(engine, asmRef.current)
+    const navTools = new NavTools(engine, asmRef.current, sketcher)
     navRef.current = navTools
     const detach = attachNavigation(engine.viewCamera, navTools)
     let labelFrame = 0
@@ -183,7 +183,11 @@ export function Viewport() {
     }
   }, [])
 
+  // Before the effect that carries out view commands: opening a document sends one.
+  useEffect(() => navRef.current?.documentChanged(), [generation])
+
   useEffect(() => {
+    navRef.current?.modelChanged()
     if (asmScene) return
     engineRef.current?.setScene(scene)
   }, [scene, asmScene])
@@ -719,13 +723,19 @@ export function Viewport() {
       else if (!useStore.getState().pickTarget) useStore.getState().clearSelection()
     }
 
+    // The release will never come: let go of the view.
+    const onCancel = () => {
+      navTools.endDrag()
+      nav = null
+      down = null
+    }
+
     const onWheel = (e: WheelEvent) => {
       e.preventDefault()
       const factor = Math.exp(
         (e.ctrlKey ? e.deltaY * 0.01 : e.deltaY * 0.0015) * (e.deltaMode === 1 ? 20 : 1),
       )
       engine.zoom(factor, e.clientX, e.clientY)
-      if (sketcher.active) sketcher.redraw()
     }
 
     const onDbl = () => void sketcher.onDoubleClick()
@@ -737,6 +747,7 @@ export function Viewport() {
     canvas.addEventListener('pointerdown', onDown)
     canvas.addEventListener('pointermove', onMove)
     canvas.addEventListener('pointerup', onUp)
+    canvas.addEventListener('pointercancel', onCancel)
     canvas.addEventListener('wheel', onWheel, { passive: false })
     canvas.addEventListener('dblclick', onDbl)
     canvas.addEventListener('contextmenu', onContext)
@@ -763,6 +774,7 @@ export function Viewport() {
       canvas.removeEventListener('pointerdown', onDown)
       canvas.removeEventListener('pointermove', onMove)
       canvas.removeEventListener('pointerup', onUp)
+      canvas.removeEventListener('pointercancel', onCancel)
       canvas.removeEventListener('wheel', onWheel)
       canvas.removeEventListener('dblclick', onDbl)
       canvas.removeEventListener('contextmenu', onContext)

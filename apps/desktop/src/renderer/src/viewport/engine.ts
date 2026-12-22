@@ -11,6 +11,7 @@ import type { PmiState } from '../protocol'
 import { loadDraftingFont } from '../fonts'
 import { type Topology, entityPoints, faceFrame } from './entity-geometry'
 import { STANDARD_VIEWS, boxCorners } from './orientation'
+import { type Nearness, segmentNearness } from './segment'
 import { ViewCamera } from './view-camera'
 import type { CameraPose } from '../../../shared/tools.gen'
 
@@ -759,6 +760,35 @@ export class Engine {
     return { x: ((v.x + 1) / 2) * w, y: ((1 - v.y) / 2) * h }
   }
 
+  /** How near a line passes to a point of the canvas. */
+  nearSegment(x: number, y: number, p: THREE.Vector3, q: THREE.Vector3): Nearness | null {
+    const { width, height } = this.viewSize
+    return segmentNearness(this.camera, width, height, x, y, p, q)
+  }
+
+  /** Objects under the cursor; thin ones count within `slack` pixels of it. */
+  private hitsNear(
+    objects: THREE.Object3D[],
+    clientX: number,
+    clientY: number,
+    slack: number,
+  ): THREE.Intersection[] {
+    const caster = this.raycastFrom(clientX, clientY)
+    // The raycaster takes one distance for every depth: ask for the most, then check each hit.
+    const threshold =
+      slack *
+      Math.max(this.pixel, ...boxCorners(this.bounds).map((p) => this.viewCamera.pixelAt(p)))
+    caster.params.Line = { threshold }
+    caster.params.Points = { threshold }
+    return caster
+      .intersectObjects(objects, true)
+      .filter(
+        (h) =>
+          h.object instanceof THREE.Mesh ||
+          caster.ray.distanceToPoint(h.point) <= slack * this.viewCamera.pixelAt(h.point),
+      )
+  }
+
   /** Nearest face hit under the cursor: face index and world point. */
   hitFace(clientX: number, clientY: number): { index: number; point: THREE.Vector3 } | null {
     if (!this.body) return null
@@ -774,14 +804,25 @@ export class Engine {
     this.surfaces.push(list)
   }
 
-  /** The nearest surface of any kind under a screen point. */
-  surfaceAt(clientX: number, clientY: number): THREE.Vector3 | null {
-    const objects = [
+  private allSurfaces(): THREE.Object3D[] {
+    return [
       ...(this.body ? [this.body.mesh] : []),
       ...this.meshBodies.map((m) => m.mesh),
       ...this.surfaces.flatMap((list) => list()),
     ]
-    return this.raycastFrom(clientX, clientY).intersectObjects(objects, false)[0]?.point ?? null
+  }
+
+  /** The nearest surface of any kind under a screen point. */
+  surfaceAt(clientX: number, clientY: number): THREE.Vector3 | null {
+    const caster = this.raycastFrom(clientX, clientY)
+    return caster.intersectObjects(this.allSurfaces(), false)[0]?.point ?? null
+  }
+
+  /** How far from `target` toward the viewer the last surface is, with a little to spare. */
+  clearance(target: THREE.Vector3, back: THREE.Vector3): number {
+    const hits = new THREE.Raycaster(target, back).intersectObjects(this.allSurfaces(), false)
+    const last = hits.at(-1)
+    return last ? last.distance + this.size * 0.05 : 0
   }
 
   /** The part body's topology, for measuring picked entities. */
@@ -863,16 +904,9 @@ export class Engine {
             b.edgePoints[3 * i + 4],
             b.edgePoints[3 * i + 5],
           )
-          const sp = this.toScreen(p)
-          const sq = this.toScreen(q)
-          const dx = sq.x - sp.x
-          const dy = sq.y - sp.y
-          const len2 = dx * dx + dy * dy
-          const t =
-            len2 > 0 ? Math.max(0, Math.min(1, ((mx - sp.x) * dx + (my - sp.y) * dy) / len2)) : 0
-          const d = Math.hypot(sp.x + t * dx - mx, sp.y + t * dy - my)
-          if (d < bestD && depth(p.lerp(q, t)) <= faceDepth + tol) {
-            bestD = d
+          const near = this.nearSegment(mx, my, p, q)
+          if (near && near.distance < bestD && near.depth <= faceDepth + tol) {
+            bestD = near.distance
             best = e
           }
         }
@@ -880,15 +914,9 @@ export class Engine {
       if (best >= 0) return { kind: 'edge', index: best }
     }
     if (face && kinds.includes('face')) return { kind: 'face', index: face.index }
-    this.raycaster.setFromCamera(this.ndc(clientX, clientY), this.camera)
     if (kinds.includes('datum') && this.datumMeshes.length) {
-      this.raycaster.params.Line = { threshold: this.pixel * 5 }
-      this.raycaster.params.Points = { threshold: this.pixel * 5 }
-      const hits = this.raycaster.intersectObjects(
-        this.datumMeshes.map((d) => d.object),
-        true,
-      )
-      const hit = hits[0]
+      const objects = this.datumMeshes.map((d) => d.object)
+      const hit = this.hitsNear(objects, clientX, clientY, 5)[0]
       if (hit) {
         const d = this.datumMeshes.find(
           (x) => x.object === hit.object || x.object.children.includes(hit.object),
@@ -898,7 +926,9 @@ export class Engine {
     }
     if (kinds.includes('std_plane') && this.planeGroup.visible) {
       for (const { mesh } of this.stdPlaneMeshes) mesh.updateMatrixWorld()
-      const hits = this.raycaster.intersectObjects(this.stdPlaneMeshes.map((s) => s.mesh))
+      const hits = this.raycastFrom(clientX, clientY).intersectObjects(
+        this.stdPlaneMeshes.map((s) => s.mesh),
+      )
       const hit = hits[0]
       if (hit) {
         const sp = this.stdPlaneMeshes.find((s) => s.mesh === hit.object)
@@ -1134,9 +1164,7 @@ export class Engine {
   /** Whether the cursor is on the drag arrow. */
   onHandle(clientX: number, clientY: number): boolean {
     if (!this.handleGroup.children.length) return false
-    this.raycaster.setFromCamera(this.ndc(clientX, clientY), this.camera)
-    this.raycaster.params.Line = { threshold: this.pixel * 6 }
-    return this.raycaster.intersectObjects(this.handleGroup.children, true).length > 0
+    return this.hitsNear(this.handleGroup.children, clientX, clientY, 6).length > 0
   }
 
   /** How far along the line (origin, dir) the cursor is, in model units. */

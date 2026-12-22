@@ -10,6 +10,7 @@ import {
 import { createPortal } from 'react-dom'
 import { type CommandId, executeCommand, useCommands } from './commands'
 import { CommandIcon, type IconId } from './icons'
+import { activeEngine } from '../viewport/active'
 
 export type Presentation = 'icon' | 'large' | 'compact'
 export type Control =
@@ -255,7 +256,9 @@ export function ToolbarControl({ control }: { control: Control }) {
                   disabled={!!c.reason}
                   title={`${c.label}${c.shortcut ? ` (${c.shortcut})` : ''}${c.reason ? ` — ${c.reason}` : ''}`}
                   onClick={() => {
-                    close()
+                    close(!c.view)
+                    // Arrow keys turn the view next, rather than move along the toolbar.
+                    if (c.view) activeEngine()?.canvas.focus({ preventScroll: true })
                     void executeCommand(id)
                   }}
                 >

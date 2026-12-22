@@ -597,7 +597,11 @@ export const commands = {
     run: () => useNavigation.getState().tools?.zoomToSelection(),
     unavailable: (s) =>
       noModel(s) ??
-      (!(s.assembly ? s.asmSelection.length + s.asmComponents.length : s.selection.length)
+      (!(
+        (s.assembly ? s.asmSelection.length + s.asmComponents.length : s.selection.length) ||
+        s.pmiSelection !== null ||
+        (s.sketch && s.sketchSelection.length)
+      )
         ? 'Select something to zoom to'
         : undefined),
   },

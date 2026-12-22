@@ -24,8 +24,8 @@ export async function visualsSmoke(context) {
   }
 }
 
-async function navigation({ js, call, click, wait, win, temp }) {
-  console.log('Visuals smoke: orientations, view cube, zoom, rotate, roll, perspective')
+/** Ways to drive and measure the viewport. */
+async function viewportKit({ js, click, wait, win }) {
   const frame = () =>
     js('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))')
   const store = (expr) =>
@@ -100,6 +100,31 @@ async function navigation({ js, call, click, wait, win, temp }) {
   const canvas = await nav(
     '(() => { const r = e.canvas.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height } })()',
   )
+
+  return {
+    canvas,
+    clickAt,
+    drag,
+    frame,
+    input,
+    key,
+    menu,
+    nav,
+    noErrors,
+    onScreen,
+    pose,
+    shot,
+    store,
+    view,
+  }
+}
+
+async function navigation(context) {
+  const { js, call, click, wait, win, temp } = context
+  console.log('Visuals smoke: orientations, view cube, zoom, rotate, roll, perspective')
+  const kit = await viewportKit(context)
+  const { canvas, clickAt, drag, frame, key, menu, nav } = kit
+  const { noErrors, onScreen, pose, shot, store, view } = kit
 
   // A 60 × 40 × 20 block with a hole, off the origin.
   await store(`s.run('doc.new').then(() => true)`)
@@ -294,7 +319,65 @@ async function navigation({ js, call, click, wait, win, temp }) {
   p = await pose()
   nearVec(p.back, [0, 0, 1], 1e-6, 'Alt rolls')
   nearVec(p.up, [-Math.sin(Math.PI / 12), Math.cos(Math.PI / 12), 0], 1e-6, 'clockwise')
+
+  // A held key is one step of the history, however long it is held.
+  before = await view('front')
+  await key('ArrowRight')
+  for (let i = 0; i < 60; i++) await key('ArrowRight', { repeat: true })
+  await pose()
+  await click('Previous View')
+  nearVec((await pose()).back, before.back, 1e-6, 'one step back past a held key')
+
+  // After a menu pick the keyboard turns the view, not the toolbar.
+  await menu('Orientation', 'Front')
+  await pose()
+  win.webContents.focus()
+  for (const type of ['keyDown', 'keyUp'])
+    win.webContents.sendInputEvent({ type, keyCode: 'Right' })
+  await wait(async () => (await pose()).back[0] < -0.2, 'a real arrow key after a menu pick')
+
+  // Normal To squares up a rolled view before it flips.
+  await select(faceAt([60, 20, 10]))
+  await click('Normal To')
+  await wait(async () => (await pose()).back[0] > 0.999, 'normal to')
+  const level = (await pose()).up
+  await key('ArrowRight', { altKey: true })
+  assert.ok(dot((await pose()).up, level) < 0.99, 'rolled')
+  await click('Normal To')
+  await wait(async () => dot((await pose()).up, level) > 1 - 1e-6, 'squared up')
+  near((await pose()).back[0], 1, 1e-6, 'still the same side')
+  await click('Normal To')
+  await wait(async () => (await pose()).back[0] < -0.999, 'then the far side')
+  await store(`(s.clearSelection(), true)`)
+
+  // Tab reaches the view cube; Enter looks from its nearest region.
+  await view('front')
+  await key('ArrowRight')
+  await pose()
+  await js(
+    `(() => { const c = document.querySelector('.view-cube'); c.focus(); c.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })) })()`,
+  )
+  nearVec((await pose()).back, [0, 0, 1], 1e-6, 'Enter on the cube')
   await noErrors('navigation')
+
+  // Previous View brings the projection back too, so the eye never ends up in the model.
+  await view('front')
+  await nav('(v.zoom(0.1, v.target.clone()), true)')
+  before = await pose()
+  await view('fit')
+  await nav('(e.setPerspective(true), true)')
+  assert.ok((await pose()).fov, 'perspective')
+  await click('Previous View')
+  after = await pose()
+  assert.equal(after.fov, undefined, 'the earlier view was orthographic')
+  near(after.halfHeight, before.halfHeight, 1e-6, 'and as close')
+  await view('front')
+  await nav(
+    '(e.goToPose({ position: [30, 20, 200], target: [30, 20, 20], up: [0, 1, 0], fov: 0.6 }), true)',
+  )
+  near((await pose()).fov, 0.6, 1e-9, 'a perspective pose')
+  await click('Previous View')
+  assert.equal((await pose()).fov, undefined, 'orthographic before the pose')
 
   // Perspective keeps the size of what is in the middle and still picks.
   await view('iso')
@@ -328,6 +411,37 @@ async function navigation({ js, call, click, wait, win, temp }) {
   await clickAt(...(await onScreen([45, 25, 20])))
   await wait(() => store('s.selection.length === 1'), 'a face picked in perspective')
   assert.equal(await store('s.selection[0].pick.index'), topIndex, 'the face under the cursor')
+  // Zooming to a corner on the far side keeps the eye outside the model.
+  await nav(
+    `(e.goToPose({ position: [-300, 200, 200], target: [30, 20, 10], up: [0, 1, 0], fov: 0.5 }), true)`,
+  )
+  await pose()
+  const far = await nav(`(() => {
+    const p = e.topology().vertices
+    for (let i = 0; i < p.length; i += 3) if (p[i] > 59.9 && p[i + 1] < 0.1 && p[i + 2] < 0.1) return i / 3
+  })()`)
+  await store(`s.pick({ kind: 'vertex', index: ${far} }, false).then(() => true)`)
+  await menu('Zoom to Area menu', 'Zoom to Selection')
+  p = await pose()
+  nearVec(p.target, [60, 0, 0], 1e-3, 'zoomed to the far corner')
+  assert.ok(
+    p.position.some((v, i) => v < 0 || v > [60, 40, 20][i]),
+    `the eye is outside the block: ${p.position}`,
+  )
+  await store(`(s.clearSelection(), true)`)
+  // An edge that runs past the eye can still be picked where it is seen.
+  await nav(
+    `(e.goToPose({ position: [30, 42, 24], target: [60, 40, 20], up: [0, 1, 0], fov: 0.5 }), true)`,
+  )
+  await pose()
+  const along = await onScreen([50, 40, 20])
+  assert.equal(
+    (await nav(`e.pick(${along.join(',')}, ['edge'])`))?.kind,
+    'edge',
+    'an edge from behind the eye',
+  )
+  await nav(`(e.setPerspective(true), true)`)
+  await view('iso')
   // The wheel keeps the point under the cursor where it is, however close.
   // Mouse events have whole pixels, so take the point under one.
   at = (await onScreen([45, 25, 20])).map(Math.round)
@@ -357,6 +471,19 @@ async function navigation({ js, call, click, wait, win, temp }) {
   await menu('Orientation', 'Perspective')
   await stored(false, 'orthographic is stored again')
   await noErrors('perspective')
+
+  // Another document starts with no tool, pivot or earlier views.
+  await menu('Zoom to Area menu', 'Rotate About Entity')
+  assert.equal(await nav('n.tool'), 'rotate_about')
+  assert.ok(await nav('v.canGoBack'))
+  const block = join(temp, 'visuals-first.ofp')
+  await call('doc.save', { path: block })
+  await store(`s.newDoc().then(() => true)`)
+  await pose()
+  assert.equal(await nav('n.tool'), null, 'the tool ended with its document')
+  assert.equal(await nav('v.canGoBack'), false, 'no views of the last document')
+  await store(`s.run('doc.open', { path: ${JSON.stringify(block)} }).then(() => true)`)
+  await pose()
 
   // Assemblies: frame and turn about a component, face a picked plane.
   const path = join(temp, 'visuals-block.ofp')

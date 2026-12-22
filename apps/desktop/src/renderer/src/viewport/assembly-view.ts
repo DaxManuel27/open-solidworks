@@ -356,16 +356,9 @@ export class AssemblyView {
           for (let i = r[e]!; i + 1 < r[e + 1]!; i++) {
             a.set(pts[3 * i]!, pts[3 * i + 1]!, pts[3 * i + 2]!).applyMatrix4(p.matrix)
             b.set(pts[3 * i + 3]!, pts[3 * i + 4]!, pts[3 * i + 5]!).applyMatrix4(p.matrix)
-            const sa = this.engine.toScreen(a)
-            const sb = this.engine.toScreen(b)
-            const dx = sb.x - sa.x
-            const dy = sb.y - sa.y
-            const len2 = dx * dx + dy * dy
-            const t =
-              len2 > 0 ? Math.max(0, Math.min(1, ((mx - sa.x) * dx + (my - sa.y) * dy) / len2)) : 0
-            const d = Math.hypot(sa.x + t * dx - mx, sa.y + t * dy - my)
-            if (d < bestD && depth(a.clone().lerp(b, t)) <= faceDepth + tol) {
-              bestD = d
+            const near = this.engine.nearSegment(mx, my, a, b)
+            if (near && near.distance < bestD && near.depth <= faceDepth + tol) {
+              bestD = near.distance
               best = { component: p.key, kind: 'edge', index: e }
             }
           }

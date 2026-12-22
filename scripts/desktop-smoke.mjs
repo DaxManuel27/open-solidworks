@@ -23,6 +23,7 @@ process.env.OPENFORGE_CORE ??= join(
   'target/debug',
   process.platform === 'win32' ? 'openforge.exe' : 'openforge',
 )
+console.log(`Core: ${process.env.OPENFORGE_CORE}`)
 const temp = mkdtempSync(join(tmpdir(), 'openforge-smoke-'))
 app.setPath('userData', join(temp, 'profile'))
 app.setAppPath(join(root, 'apps/desktop'))
