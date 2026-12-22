@@ -103,8 +103,12 @@ export function leaveCamera(): void {
 }
 
 function moved(s: Session): void {
-  if (cameraOf(s.id)?.locked) return
+  const camera = cameraOf(s.id)
+  if (camera?.locked) return
   clearTimeout(s.timer)
+  s.timer = 0
+  // Following the document isn't moving by hand: the next edit must not wait for it.
+  if (camera && samePose(s.view.pose(s.view.settled), cameraPose(camera))) return
   s.timer = window.setTimeout(() => {
     if (pressed || s.view.moving) moved(s)
     else store(s)
