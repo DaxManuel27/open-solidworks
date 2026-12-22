@@ -226,6 +226,16 @@ impl Gltf {
         }
     }
 
+    /// The pixels behind a `{index}` of a texture.
+    fn image(&self, texture: &Value) -> Pixels {
+        let t = &self.doc["textures"][texture["index"].as_u64().unwrap() as usize];
+        let i = &self.doc["images"][t["source"].as_u64().unwrap() as usize];
+        let v = &self.doc["bufferViews"][i["bufferView"].as_u64().unwrap() as usize];
+        let at = v["byteOffset"].as_u64().unwrap() as usize;
+        let len = v["byteLength"].as_u64().unwrap() as usize;
+        image::decode(&self.bytes[at..at + len]).unwrap().pixels
+    }
+
     fn primitive(&self, material: &str) -> (&Value, &Value) {
         let mut all = self.doc["meshes"]
             .as_array()
@@ -400,15 +410,7 @@ fn decals_that_cannot_be_written_are_reported() {
     // The colour mask became the image's alpha: all of the logo is white.
     let g = Gltf::read(&glb);
     let (_, m) = g.primitive("Keyed");
-    let t = m["pbrMetallicRoughness"]["baseColorTexture"]["index"]
-        .as_u64()
-        .unwrap();
-    let source = g.doc["textures"][t as usize]["source"].as_u64().unwrap();
-    let i = &g.doc["images"][source as usize];
-    let v = &g.doc["bufferViews"][i["bufferView"].as_u64().unwrap() as usize];
-    let at = v["byteOffset"].as_u64().unwrap() as usize;
-    let img = image::decode(&g.bytes[at..at + v["byteLength"].as_u64().unwrap() as usize]).unwrap();
-    let Pixels::Rgb { alpha, .. } = img.pixels else {
+    let Pixels::Rgb { alpha, .. } = g.image(&m["pbrMetallicRoughness"]["baseColorTexture"]) else {
         panic!("a PNG")
     };
     assert_eq!(alpha.unwrap(), [0; 16]);
@@ -636,4 +638,187 @@ fn mesh_bodies_keep_their_colours() {
     let (p, _) = g.primitive("Oak");
     let uvs = g.floats(&p["attributes"]["TEXCOORD_0"]);
     assert!(uvs.iter().any(|v| *v != uvs[0]));
+}
+
+/// Heights leave as normals of a relief 3 % of the tile deep, as the viewport
+/// shows them, whether the map is stored or built in.
+#[test]
+fn bump_maps_are_three_percent_of_the_tile_deep() {
+    // The slope along u in each pixel of a normal map, and its greatest.
+    let slopes = |image: Pixels| -> Vec<f64> {
+        let Pixels::Rgb { rgb, .. } = image else {
+            panic!("not a PNG");
+        };
+        rgb.chunks_exact(3)
+            .map(|p| {
+                let [x, _, z] = std::array::from_fn(|k| f64::from(p[k]) / 127.5 - 1.0);
+                -x / z
+            })
+            .collect()
+    };
+    // Black to white and back over the tile: 2 up per tile, then 2 down.
+    let n = 64;
+    let grey: Vec<u8> = (0..n * n)
+        .map(|i| {
+            let u = f64::from(i % n) / f64::from(n);
+            ((1.0 - (2.0 * u - 1.0).abs()) * 255.0).round() as u8
+        })
+        .collect();
+    let file = of_model::png::encode(n, n, 1, &grey);
+    let mut s = part();
+    let v = ok(
+        &mut s,
+        "appearance.texture.add",
+        json!({ "data": image::encode_base64(&file), "name": "Ridge" }),
+    );
+    let id = v["texture"]["id"].clone();
+    ok(
+        &mut s,
+        "appearance.assign",
+        json!({ "targets": [{ "type": "part" }], "appearance": {
+            "name": "Ridged", "bump_map": { "type": "stored", "id": id }, "bump_scale": 2.0,
+        } }),
+    );
+    let dir = Dir::new("bump-gltf");
+    let glb = dir.0.join("p.glb");
+    ok(&mut s, "export", json!({ "path": glb }));
+    let g = Gltf::read(&glb);
+    let normal = &g.primitive("Ridged").1["normalTexture"];
+    assert_eq!(normal["scale"], 2.0);
+    let rows = slopes(g.image(normal));
+    let middle = |from: usize| rows[from + 4..from + 28].iter().sum::<f64>() / 24.0;
+    assert!((middle(0) - 0.06).abs() < 0.005, "{}", middle(0));
+    assert!((middle(32) + 0.06).abs() < 0.005, "{}", middle(32));
+
+    let knurl = TextureRef::Builtin {
+        name: "knurl".into(),
+    };
+    let made = pixels(&knurl, &Use::Bump, &|_| None).unwrap();
+    let heights = textures::png("knurl", TextureMap::Bump).unwrap();
+    let Pixels::Rgb { rgb, .. } = image::decode(&heights).unwrap().pixels else {
+        panic!("not a PNG");
+    };
+    let h = |x: usize| f64::from(rgb[x * 3]) / 255.0;
+    let got = slopes(image::decode(&made.data).unwrap().pixels);
+    for (x, got) in got.iter().enumerate().take(500).skip(1) {
+        let want = (h(x + 1) - h(x - 1)) / 2.0 * f64::from(textures::SIZE) * 0.03;
+        assert!((got - want).abs() < 0.03 * (1.0 + want * want), "{x}");
+    }
+}
+
+/// Only a mask makes a decal clear, and OBJ readers get that as greys: they
+/// would take an opaque image's own colours for its alpha.
+#[test]
+fn obj_decals_are_clear_only_where_masked() {
+    let dir = Dir::new("obj-alpha");
+    let mut s = part();
+    let image = logo(&mut s);
+    let color = |c: [f64; 3]| json!({ "type": "color", "color": c, "tolerance": 0.1 });
+    for (name, mask) in [
+        ("Whole", json!({ "type": "none" })),
+        ("Alpha", json!({ "type": "image_alpha" })),
+        ("White", color([1.0; 3])),
+        // Matches nothing, and the image's own clear border doesn't count.
+        ("Black", color([0.0; 3])),
+    ] {
+        ok(
+            &mut s,
+            "appearance.decal.add",
+            json!({ "image": image, "faces": [{ "type": "face", "name": "2.end" }],
+                    "name": name, "mask": mask }),
+        );
+    }
+    let path = dir.0.join("p.obj");
+    ok(&mut s, "export", json!({ "path": path }));
+    let mtl = std::fs::read_to_string(dir.0.join("p.mtl")).unwrap();
+    let line = |material: &str, key: &str| {
+        let own = mtl.split("newmtl ").find(|m| m.starts_with(material));
+        let mut lines = own.unwrap().lines();
+        lines
+            .find_map(|l| l.strip_prefix(key))
+            .map(|f| f.trim().to_string())
+    };
+    let greys = |file: String| {
+        let data = std::fs::read(dir.0.join(file)).unwrap();
+        let Pixels::Rgb { rgb, alpha: None } = image::decode(&data).unwrap().pixels else {
+            panic!("greys without alpha")
+        };
+        rgb.chunks_exact(3).map(|p| p[0]).collect::<Vec<u8>>()
+    };
+    for name in ["Whole", "Black"] {
+        assert!(line(name, "map_Kd").is_some());
+        assert_eq!(line(name, "map_d"), None, "{name}");
+    }
+    let border: Vec<u8> = (0..16)
+        .map(|i| if [5, 6, 9, 10].contains(&i) { 255 } else { 0 })
+        .collect();
+    assert_eq!(greys(line("Alpha", "map_d").unwrap()), border);
+    assert_eq!(greys(line("White", "map_d").unwrap()), [0; 16]);
+}
+
+#[test]
+fn a_base_textures_alpha_is_left_out() {
+    let dir = Dir::new("base-alpha");
+    let mut s = part();
+    let image = logo(&mut s);
+    ok(
+        &mut s,
+        "appearance.assign",
+        json!({ "targets": [{ "type": "part" }], "appearance": {
+            "name": "Film", "texture": image, "opacity": 0.5,
+        } }),
+    );
+    let glb = dir.0.join("p.glb");
+    ok(&mut s, "export", json!({ "path": glb }));
+    let g = Gltf::read(&glb);
+    let (_, m) = g.primitive("Film");
+    assert_eq!(m["alphaMode"], "BLEND");
+    let pixels = g.image(&m["pbrMetallicRoughness"]["baseColorTexture"]);
+    assert!(matches!(pixels, Pixels::Rgb { alpha: None, .. }));
+}
+
+#[test]
+fn surface_bodies_have_their_names_and_decals_on_both_sides() {
+    let dir = Dir::new("sheet");
+    let mut s = part();
+    let top = json!({ "type": "face", "name": "2.end" });
+    let f = json!({ "type": "offset_surface", "faces": [top], "distance": 5 });
+    ok(&mut s, "feature.add", json!({ "feature": f }));
+    let name = {
+        let state = s.visible();
+        assert_eq!(state.surfaces.len(), 1);
+        let faces = &state.everything().unwrap().names.faces;
+        let own = faces.iter().map(|n| n[0].clone());
+        own.into_iter().find(|n| n.starts_with("5.")).unwrap()
+    };
+    let image = logo(&mut s);
+    ok(
+        &mut s,
+        "appearance.decal.add",
+        json!({ "image": image, "faces": [{ "type": "face", "name": name }], "name": "Badge",
+                "mapping": { "kind": "projection", "origin": [10, 10, 10], "size": [5, 5] } }),
+    );
+    let glb = dir.0.join("p.glb");
+    ok(&mut s, "export", json!({ "path": glb }));
+    let g = Gltf::read(&glb);
+    g.check();
+    let names: Vec<&Value> = g.doc["meshes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| &m["name"])
+        .collect();
+    assert_eq!(names, ["Body 1", "Surface-Body 1"]);
+    let (p, _) = g.primitive("Badge");
+    let at = g.floats(&p["attributes"]["POSITION"]);
+    let normals = g.floats(&p["attributes"]["NORMAL"]);
+    let side = |up: bool| -> Vec<f32> {
+        let on = at.iter().zip(&normals).filter(|(_, n)| (n[2] > 0.0) == up);
+        on.map(|(p, _)| p[2] * 1000.0).collect()
+    };
+    let (front, back) = (side(true), side(false));
+    assert_eq!(front.len(), back.len());
+    assert!(!front.is_empty());
+    assert!(front.iter().all(|z| *z > 10.005), "{front:?}");
+    assert!(back.iter().all(|z| *z < 9.995), "{back:?}");
 }

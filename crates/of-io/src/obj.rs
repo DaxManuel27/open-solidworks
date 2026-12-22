@@ -4,7 +4,7 @@
 
 use std::fmt::Write;
 
-use crate::scene::{File, Material, Scene};
+use crate::scene::{File, Material, Scene, encoded, linear};
 
 /// A name without spaces or characters OBJ readers trip over.
 fn word(name: &str) -> String {
@@ -45,11 +45,9 @@ fn mtl(m: &Material, name: &str, images: &[String]) -> String {
     let _ = writeln!(out, "Ks {}", three(specular));
     let _ = writeln!(out, "Ns {shine:.2}");
     if m.emissive != [0.0; 3] {
-        let _ = writeln!(
-            out,
-            "Ke {}",
-            three(m.emissive.map(|c| c * m.emissive_strength))
-        );
+        // The strength multiplies light, not the encoded colour.
+        let light = |c: f64| encoded(linear(c) * m.emissive_strength);
+        let _ = writeln!(out, "Ke {}", three(m.emissive.map(light)));
     }
     let _ = writeln!(out, "Ni {:.4}", m.ior);
     let _ = writeln!(out, "d {:.4}", m.opacity * (1.0 - 0.8 * m.transmission));
@@ -64,10 +62,10 @@ fn mtl(m: &Material, name: &str, images: &[String]) -> String {
     }
     if let Some(t) = m.texture {
         let _ = writeln!(out, "map_Kd {}", images[t]);
-        if m.decal {
-            // The image's alpha channel.
-            let _ = writeln!(out, "map_d {}", images[t]);
-        }
+    }
+    if let Some(t) = m.alpha {
+        // Greys: readers take a colour channel of it, not its alpha.
+        let _ = writeln!(out, "map_d {}", images[t]);
     }
     if let Some((t, scale)) = m.normal {
         let _ = writeln!(out, "norm -bm {scale:.4} {}", images[t]);
@@ -164,4 +162,34 @@ pub fn write(scene: &Scene, stem: &str) -> (Vec<u8>, Vec<File>) {
             .zip(scene.images.iter().map(|i| i.data.to_vec())),
     );
     (out.into_bytes(), beside)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn emission_is_scaled_as_light() {
+        let m = Material {
+            name: "Lamp".into(),
+            color: [0.0; 3],
+            opacity: 1.0,
+            metalness: 0.0,
+            roughness: 0.5,
+            transmission: 0.0,
+            ior: 1.5,
+            clearcoat: 0.0,
+            clearcoat_roughness: 0.0,
+            emissive: [0.5, 1.0, 0.0],
+            emissive_strength: 0.5,
+            texture: None,
+            alpha: None,
+            normal: None,
+            double_sided: false,
+            decal: false,
+        };
+        // Half the light of white is 0.735 in sRGB.
+        let text = mtl(&m, "Lamp", &[]);
+        assert!(text.contains("Ke 0.36078 0.73536 0.00000\n"), "{text}");
+    }
 }

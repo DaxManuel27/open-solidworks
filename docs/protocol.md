@@ -201,11 +201,14 @@ parts and assemblies, hidden bodies and components included, and answers
 
 - glTF is in metres with the model's axes (Y up). Its materials use `KHR_materials_transmission`,
   `_ior`, `_clearcoat` and `_emissive_strength`. Texture coordinates are baked with the formulas
-  above, and triangles split where the mapping has a seam. Bump maps become normal maps. Decals are
-  primitives of their own, just off their faces, cut at the image's edges and blended. The
+  above, and triangles split where the mapping has a seam. Bump maps become normal
+  maps, white 3 % of the tile above black at `bump_scale` 1. Decals are
+  primitives of their own, just off their faces, cut at the image's edges and blended; on surface
+  bodies they are on both sides. An image's own alpha counts only for an `image_alpha` mask. The
   document's cameras are included; lights and the scene are not. Each component is a node, and
   instances that look the same share a mesh. A `.gltf` holds its data and images inside.
 - OBJ is in mm and writes `name.mtl` and `name-<image>.png|jpg` beside it, spaces in names as `_`.
+  The clear parts of a decal are an image of greys (`map_d`); an opaque one has none.
 - 3MF is in mm: one object per body with a base colour per face, or the colours of a scanned mesh.
   Textured faces get the texture's average colour.
 - On mesh bodies a `surface` mapping is written as `box`, as they have no surface of their own. A
@@ -218,7 +221,10 @@ body whose faces all have a colour into one body assignment, plus one face assig
 each face that differs, and answers `color_import: {bodies, faces, unmatched}` or
 `{error}` when the colours couldn't be read; there is none when the file has no colours.
 `asm.import_step` does the same in each part file, and gives a component override to an
-instance in one colour of its own.
+instance in one colour of its own. An instance's colour replaces its part's and its bodies', but
+not that of faces that differ from the rest of the part. Its
+`color_import: {bodies, faces, unmatched, components, error?}` counts over all part files and the
+component overrides; with `error`, some or all colours were left out.
 
 `openforge call FILE TOOL [JSON] [--save]` runs any catalog tool from the command line.
 
